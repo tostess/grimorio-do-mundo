@@ -35,7 +35,7 @@ export function GuestBattleView() {
     return () => { cancelled = true; };
   }, [map?.imageRefId, imageVersion]);
 
-  // Mesma estratégia do GuestMapView: reage ao log de MAP_IMAGE_END, sem polling
+  // Reage ao log de MAP_IMAGE_END, sem polling
   useEffect(() => {
     if (imageEl || !map?.imageRefId) return;
     const last = session.log[0];
@@ -73,9 +73,12 @@ export function GuestBattleView() {
   return (
     <div className={styles.root}>
       <div className={styles.toolbar}>
-        <span className={styles.title}>⚔️ {map.name}</span>
+        <span className={styles.title}>🗺️ {map.name}</span>
         <div className={styles.spacer} />
         {map.imageRefId && !imageEl && <span className={styles.transferHint}>⏳ Recebendo imagem...</span>}
+        {myTokens.length > 0 && myTokens.every(t => t.locked) && (
+          <span className={styles.transferHint}>🔒 Aguardando o mestre liberar seu token</span>
+        )}
         <button className="btn btn-sm" onClick={stage.fitToScreen} title="Ajustar à tela">🔍</button>
       </div>
 
@@ -122,7 +125,7 @@ export function GuestBattleView() {
                 token={token}
                 map={map}
                 stageScale={stage.stageScale}
-                draggable
+                draggable={!token.locked}
                 isActiveTurn={isTokenActive(token)}
                 onMoved={(col, row) => moveBattleToken(token.id, col, row)}
               />

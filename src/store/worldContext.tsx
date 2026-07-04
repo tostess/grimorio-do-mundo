@@ -15,6 +15,7 @@ interface WorldContextType {
   checkpoints: Checkpoint[];
   dbReady: boolean;
   createWorld: (name: string) => string;
+  registerWorld: (meta: WorldMeta) => void;
   deleteWorld: (id: string) => void;
   renameWorld: (id: string, name: string) => void;
   switchWorld: (id: string) => void;
@@ -72,6 +73,17 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       return [...prev, meta];
     });
     return id;
+  }, []);
+
+  // Registra metadata de um mundo com id determinístico (ex: mundo-demo de onboarding),
+  // sem gerar estado default — o chamador é responsável por persistir o AppState via saveWorldStateDB.
+  const registerWorld = useCallback((meta: WorldMeta) => {
+    upsertWorldDB(meta).catch(console.error);
+    setWorlds(prev =>
+      prev.some(w => w.id === meta.id)
+        ? prev.map(w => (w.id === meta.id ? meta : w))
+        : [...prev, meta],
+    );
   }, []);
 
   const deleteWorld = useCallback((id: string) => {
@@ -162,6 +174,7 @@ export function WorldProvider({ children }: { children: ReactNode }) {
       checkpoints,
       dbReady,
       createWorld,
+      registerWorld,
       deleteWorld,
       renameWorld,
       switchWorld,

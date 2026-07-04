@@ -3,6 +3,8 @@ export interface AvatarEntry {
   name: string;
   dataUrl: string;
   createdAt: string;
+  // id do AvatarPreset de origem (src/utils/avatarPresets.ts), se importado da galeria de predefinidos
+  sourceId?: string;
 }
 
 const IDB_NAME = 'grimorio-avatars';
@@ -55,11 +57,23 @@ export async function deleteAvatar(id: string): Promise<void> {
   });
 }
 
-export function readFileAsDataUrl(file: File): Promise<string> {
+function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as string);
     reader.onerror = reject;
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(blob);
   });
+}
+
+export function readFileAsDataUrl(file: File): Promise<string> {
+  return blobToDataUrl(file);
+}
+
+// Converte um asset bundled (import.meta.glob) em data URL — mesmo formato de um upload manual,
+// garantindo que o avatar viaje inteiro no ASSIGN_CHARACTER/STATE_SYNC (sem depender de URL de build)
+export async function fetchAsDataUrl(url: string): Promise<string> {
+  const res = await fetch(url);
+  const blob = await res.blob();
+  return blobToDataUrl(blob);
 }

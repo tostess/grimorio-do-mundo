@@ -1,4 +1,3 @@
-import type { MapMarker } from './worldmap';
 import type { BattleMapRecord } from './map';
 
 export type SessionRole = 'host' | 'guest' | 'offline';
@@ -52,6 +51,17 @@ export interface CombatState {
   entries: InitiativeEntry[];
 }
 
+// Roster de NPCs do mestre — só local, nunca sincronizado com guests (não entra em SessionSnapshot)
+export interface SessionNpc {
+  id: string;
+  name: string;
+  hp: number;
+  hpMax: number;
+  ac: number;
+  color: string;
+  conditions: string[];
+}
+
 export interface AudioState {
   active: Record<string, { playing: boolean; volume: number; loop: boolean }>;
 }
@@ -68,41 +78,11 @@ export interface LogEntry {
   diceBreakdown?: string;
 }
 
-export interface Token {
-  id: string;
-  characterId: string | null;
-  name: string;
-  x: number;
-  y: number;
-  color: string;
-  initials: string;
-}
-
-export interface PlayerPin {
-  peerId: string;
-  playerName: string;
-  color: string;
-  x: number;
-  y: number;
-}
-
-export interface SharedMap {
-  mapId: string;
-  imageRefId: string;
-  width: number;
-  height: number;
-  markers: MapMarker[];
-}
-
 export interface SessionSnapshot {
   peers: PeerInfo[];
   assignedCharacters: Record<string, AssignedCharacter>;
   combat: CombatState;
   audioState: AudioState;
-  tokens: Token[];
-  activeMapId: string | null;
-  sharedMap: SharedMap | null;
-  playerPins: Record<string, PlayerPin>;
   // Grid de batalha ativo (Fase 9) — apenas o mapa ativo vai no snapshot
   battle: BattleMapRecord | null;
 }
@@ -118,14 +98,12 @@ export interface SessionState {
   assignedCharacters: Record<string, AssignedCharacter>;
   combat: CombatState;
   audioState: AudioState;
-  tokens: Token[];
-  activeMapId: string | null;
-  sharedMap: SharedMap | null;
-  playerPins: Record<string, PlayerPin>;
   // Grid de batalha (Fase 9): host mantém todos os mapas; guest só o ativo
   battleMaps: BattleMapRecord[];
   activeBattleMapId: string | null;
   log: LogEntry[];
+  // Roster de NPCs do mestre (local, ver comentário no tipo SessionNpc)
+  npcs: SessionNpc[];
 }
 
 export const INITIAL_SESSION_STATE: SessionState = {
@@ -139,11 +117,34 @@ export const INITIAL_SESSION_STATE: SessionState = {
   assignedCharacters: {},
   combat: { active: false, round: 0, currentTurnIndex: 0, entries: [] },
   audioState: { active: {} },
-  tokens: [],
-  activeMapId: null,
-  sharedMap: null,
-  playerPins: {},
   battleMaps: [],
   activeBattleMapId: null,
   log: [],
+  npcs: [],
 };
+
+// ── Sessões retomáveis (Fase 9.5) ─────────────────────────────────────────────
+// Exceção consciente ao princípio "SessionState é efêmero": o host persiste em
+// SQLite o que permite CONTINUAR uma sessão em outra noite — grids (tokens +
+// névoa), vínculos de ficha (por nome de jogador, já que peerIds mudam) e log.
+// Peers conectados e combate ativo continuam 100% efêmeros.
+
+export interface PersistedSessionData {
+  battleMaps: BattleMapRecord[];
+  activeBattleMapId: string | null;
+  // key: playerName em lowercase — permite reatribuição automática na reconexão
+  assignmentsByPlayer: Record<string, AssignedCharacter>;
+  log: LogEntry[];
+  npcs: SessionNpc[];
+}
+
+export interface SessionRecord {
+  id: string;
+  worldId: string;
+  name: string;
+  // código curto do host — reutilizado ao retomar, então link/QR antigos continuam válidos
+  code: string;
+  createdAt: string;
+  updatedAt: string;
+  data: PersistedSessionData;
+}

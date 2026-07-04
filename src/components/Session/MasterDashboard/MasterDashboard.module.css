@@ -152,6 +152,90 @@
   transition: width 0.3s, background 0.3s;
 }
 
+/* ── Collapsible sections (jogadores / NPCs) ─────────────────────────────── */
+
+.sectionBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.sectionBlock + .sectionBlock {
+  margin-top: 0.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.sectionHeader {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0;
+  background: none;
+  border: none;
+  text-align: left;
+  cursor: pointer;
+}
+.sectionChevron {
+  font-size: 0.6rem;
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+.sectionCount {
+  color: var(--text-muted);
+  font-weight: 400;
+  font-size: 0.8rem;
+}
+
+/* ── NPC roster ───────────────────────────────────────────────────────────── */
+
+.npcCard {
+  border-color: rgba(107, 58, 138, 0.4);
+}
+.npcCard:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--bg-card), var(--accent) 6%);
+}
+
+.tokenDotLg {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-gold);
+  flex-shrink: 0;
+}
+
+.npcCardActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.npcForm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.5rem;
+  background: var(--bg-card);
+  border: 1px dashed var(--border-gold);
+  border-radius: 6px;
+}
+.npcFormRow {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+}
+.npcFormRow select {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.28rem 0.4rem;
+  font-size: 0.75rem;
+}
+
 /* ── Peer cards ───────────────────────────────────────────────────────────── */
 
 .peerCount { color: var(--text-muted); font-weight: 400; font-size: 0.8rem; }

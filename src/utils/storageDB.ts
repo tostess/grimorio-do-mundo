@@ -1,5 +1,6 @@
 import type { AppState, WorldMeta, Checkpoint } from '../types';
 import type { Character } from '../types/character';
+import type { SessionRecord, PersistedSessionData } from '../types/session';
 import { dbRun, dbQuery, dbExec, persistDB } from './db';
 import { migrateState, migrateLegacyIfNeeded, loadWorlds, loadActiveWorldId, loadWorldState, loadCheckpoints } from './storage';
 import { createDefaultState } from '../data/defaultState';
@@ -33,6 +34,7 @@ export async function deleteWorldFromDB(id: string): Promise<void> {
   await dbRun('DELETE FROM worlds WHERE id = ?', [id]);
   await dbRun('DELETE FROM world_states WHERE world_id = ?', [id]);
   await dbRun('DELETE FROM checkpoints WHERE world_id = ?', [id]);
+  await dbRun('DELETE FROM sessions WHERE world_id = ?', [id]);
 }
 
 // ── Active world ──────────────────────────────────────────────────────────────
@@ -212,5 +214,47 @@ export async function upsertCharacterDB(char: Character): Promise<void> {
 
 export async function deleteCharacterDB(id: string): Promise<void> {
   await dbRun('DELETE FROM characters WHERE id = ?', [id]);
+  persistDB().catch(console.warn);
+}
+
+// ── Sessões retomáveis (Fase 9.5) ─────────────────────────────────────────────
+
+export async function loadSessionsDB(worldId: string): Promise<SessionRecord[]> {
+  const rows = await dbQuery<{
+    id: string; world_id: string; name: string; code: string;
+    created_at: string; updated_at: string; data_json: string;
+  }>(
+    `SELECT id, world_id, name, code, created_at, updated_at, data_json
+     FROM sessions WHERE world_id = ? ORDER BY updated_at DESC`,
+    [worldId],
+  );
+  return rows.flatMap(r => {
+    try {
+      return [{
+        id: r.id as string,
+        worldId: r.world_id as string,
+        name: r.name as string,
+        code: r.code as string,
+        createdAt: r.created_at as string,
+        updatedAt: r.updated_at as string,
+        data: JSON.parse(r.data_json as string) as PersistedSessionData,
+      }];
+    } catch {
+      return [];
+    }
+  });
+}
+
+export async function upsertSessionDB(record: SessionRecord): Promise<void> {
+  await dbRun(
+    `INSERT OR REPLACE INTO sessions (id, world_id, name, code, created_at, updated_at, data_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [record.id, record.worldId, record.name, record.code, record.createdAt, record.updatedAt, JSON.stringify(record.data)],
+  );
+  persistDB().catch(console.warn);
+}
+
+export async function deleteSessionDB(id: string): Promise<void> {
+  await dbRun('DELETE FROM sessions WHERE id = ?', [id]);
   persistDB().catch(console.warn);
 }

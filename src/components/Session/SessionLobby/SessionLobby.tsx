@@ -1,7 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useSessionStore } from '../../../store/sessionContext';
+import { useWorldStore } from '../../../store/worldContext';
 import { parseJoinCode } from '../../../net/qr';
 import type { SessionMessage } from '../../../net/protocol';
+import type { SessionRecord } from '../../../types/session';
+import { loadSessionsDB, deleteSessionDB } from '../../../utils/storageDB';
 import { MasterDashboard } from '../MasterDashboard/MasterDashboard';
 import styles from './SessionLobby.module.css';
 
@@ -161,11 +164,29 @@ function JoinForm() {
 
 function OfflineView() {
   const { openSession } = useSessionStore();
+  const { activeWorldId } = useWorldStore();
+  const [savedSessions, setSavedSessions] = useState<SessionRecord[]>([]);
   const [opened, setOpened] = useState(false);
 
-  function handleOpen() {
-    openSession();
+  useEffect(() => {
+    if (!activeWorldId) return;
+    loadSessionsDB(activeWorldId).then(setSavedSessions).catch(console.warn);
+  }, [activeWorldId]);
+
+  function handleNew() {
+    openSession({ worldId: activeWorldId });
     setOpened(true);
+  }
+
+  function handleResume(record: SessionRecord) {
+    openSession({ worldId: activeWorldId, resume: record });
+    setOpened(true);
+  }
+
+  function handleDelete(record: SessionRecord) {
+    if (!confirm(`Excluir a sessão "${record.name}"? Grids, tokens e vínculos salvos serão perdidos.`)) return;
+    deleteSessionDB(record.id).catch(console.warn);
+    setSavedSessions(prev => prev.filter(s => s.id !== record.id));
   }
 
   return (
@@ -176,9 +197,34 @@ function OfflineView() {
           Abra uma sessão para conectar jogadores em tempo real via P2P.
           O dispositivo do mestre é a fonte da verdade — nenhum dado passa por servidor.
         </p>
-        <button className="btn btn-primary" onClick={handleOpen} disabled={opened}>
-          ⚔️ Abrir Sessão
+        <button className="btn btn-primary" onClick={handleNew} disabled={opened}>
+          ⚔️ Nova Sessão
         </button>
+
+        {savedSessions.length > 0 && (
+          <div className={styles.sessionList}>
+            <span className={styles.sessionListLabel}>Continuar sessão anterior</span>
+            {savedSessions.map(record => (
+              <div key={record.id} className={styles.sessionCard}>
+                <div className={styles.sessionCardInfo}>
+                  <span className={styles.sessionCardName}>{record.name}</span>
+                  <span className={styles.sessionCardMeta}>
+                    {new Date(record.updatedAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                    {' · '}{record.data.battleMaps.length} grid{record.data.battleMaps.length !== 1 ? 's' : ''}
+                    {' · '}{Object.keys(record.data.assignmentsByPlayer).length} ficha{Object.keys(record.data.assignmentsByPlayer).length !== 1 ? 's' : ''} vinculada{Object.keys(record.data.assignmentsByPlayer).length !== 1 ? 's' : ''}
+                    {' · '}código {record.code.toUpperCase()}
+                  </span>
+                </div>
+                <button className="btn btn-sm btn-primary" onClick={() => handleResume(record)} disabled={opened}>
+                  ▶ Continuar
+                </button>
+                <button className="btn btn-sm btn-danger" onClick={() => handleDelete(record)} title="Excluir sessão salva">
+                  🗑️
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className={styles.divider} />

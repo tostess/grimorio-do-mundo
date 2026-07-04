@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { useSessionStore } from '../../../store/sessionContext';
 import { CONDITION_LABELS } from '../../../types/character';
 import { SessionLobby } from '../SessionLobby/SessionLobby';
-import { GuestMapView } from '../../WorldMap/GuestMapView';
 import { GuestBattleView } from '../BattleMap/GuestBattleView';
 import styles from './SessionGuestShell.module.css';
 
@@ -39,7 +38,7 @@ function initials(name: string): string {
     .join('') || '?';
 }
 
-type GuestTab = 'session' | 'character' | 'map' | 'battle';
+type GuestTab = 'session' | 'character' | 'battle';
 
 function GuestCharacterView() {
   const { session } = useSessionStore();
@@ -190,25 +189,18 @@ export function SessionGuestShell() {
           Ficha
         </button>
         <button
-          className={`${styles.tab} ${activeTab === 'map' ? styles.tabActive : ''}`}
-          onClick={() => setActiveTab('map')}
-        >
-          🗺️ Mapa
-        </button>
-        <button
           className={`${styles.tab} ${activeTab === 'battle' ? styles.tabActive : ''}`}
           onClick={() => setActiveTab('battle')}
         >
-          ⚔️ Grid
+          🗺️ Mapa
         </button>
       </nav>
 
       <AudioUnlockBanner />
-      {/* Map/battle tabs need overflow:hidden + flex to let canvas fill the area */}
-      <main className={`${styles.main} ${activeTab === 'map' || activeTab === 'battle' ? styles.mainMap : ''}`}>
+      {/* Battle tab needs overflow:hidden + flex to let canvas fill the area */}
+      <main className={`${styles.main} ${activeTab === 'battle' ? styles.mainMap : ''}`}>
         {activeTab === 'session' && <SessionLobby />}
         {activeTab === 'character' && <GuestCharacterView />}
-        {activeTab === 'map' && <GuestMapView />}
         {activeTab === 'battle' && <GuestBattleView />}
       </main>
     </div>

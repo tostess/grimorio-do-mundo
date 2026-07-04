@@ -160,6 +160,10 @@ npm run dev
 
 ### ✅ Fase 4 — Mapa do Mundo Interativo & Worldbuilding Avançado — NÚCLEO CONCLUÍDO (21/06/2026)
 
+> **REMOVIDO na Fase 11 (03/07/2026)** — o Mapa do Mundo (worldbuilding offline) foi eliminado;
+> o mestre agora só cria mapa dentro da sessão (grid de batalha unificado). Ver seção
+> "✅ Fase 11 — Consolidação de Mapa, Controle de Tokens & NPCs" para o novo design.
+
 **Foco imediato desta fase: Mapa do Mundo interativo.** Os demais itens (árvore genealógica,
 relações de eventos, gerador de NPC) ficam como sub-itens posteriores. A integração D&D 5e
 (bestiário) foi absorvida pela Fase 10.
@@ -219,7 +223,8 @@ relações de eventos, gerador de NPC) ficam como sub-itens posteriores. A integ
 - [x] Build verificado: `npm run build` passou (01/07/2026)
 
 #### Próxima sessão
-- Núcleo do Mapa do Mundo concluído; Fase 9 (BattleMap) concluída em 02/07/2026 — **próxima etapa: Fase 9.5** (grid substitui mapa na sessão + sessões em abas/retomáveis)
+- Fase 9.5 concluída em 02/07/2026 — **próxima etapa: Fase 10** (Bestiário 5e & Polimento)
+- Nota (Fase 9.5): o compartilhamento de mapa da sessão (`MAP_SHARE` + `GuestMapView` + player pins) foi aposentado — o fluxo agora é "⚔️ Enviar ao Grid" (grid de batalha com a imagem do mapa como fundo). O Mapa do Mundo permanece como ferramenta de worldbuilding offline.
 
 #### Worldbuilding Avançado (posterior — manter como pendente)
 - [ ] Árvore genealógica de personagens/facções
@@ -410,23 +415,123 @@ CharacterList (state: characters[], selectedId, subView)
 - Destaque do combatente ativo: anel dourado tracejado estático com glow (sem `Konva.Animation` — evita redraw contínuo do canvas)
 - Nota: `BattleMap` de sessão e mapa interativo do mundo (Fase 4) são componentes distintos; integração (linkar batalha a ponto do mapa-mundo) planejada para Fase 11+
 
-### Fase 9.5 — Grid substitui Mapa na Sessão + Sessões em Abas & Retomáveis (⏭️ PRÓXIMA ETAPA — registrada 02/07/2026, NÃO INICIADA)
+### ✅ Fase 9.5 — Grid substitui Mapa na Sessão + Sessões Retomáveis — CONCLUÍDA (02/07/2026)
 
-**Direção definida pelo usuário após a Fase 9. Executar antes da Fase 10.**
+#### 1. Grid substituiu o sistema de mapa da sessão
+- [x] Fluxo "⚔️ Enviar ao Grid" no Mapa do Mundo (antes "🌐 Compartilhar"): cria/ativa um **grid de batalha** (id determinístico `bmap_wm_<mapId>`) com a imagem do mapa como fundo; marcadores revelados viram tokens fixos (NPC, cor/ícone do marcador); cada jogador conectado ganha um token próprio (substitui os antigos pins); imagem enviada via `pushBattleMapImage`. Se o grid já existe, apenas reativa e reenvia a imagem — tokens/névoa já movidos **não são sobrescritos**
+- [x] `GuestMapView.tsx` deletado; guest agora tem aba única "🗺️ Mapa & Grid" (`GuestBattleView`) cobrindo exploração + combate
+- [x] Mensagens `MAP_SHARE`, `PLAYER_PIN_UPDATE`, `PLAYER_PIN_CLEAR` **removidas** do protocolo (host e guest rodam sempre a mesma versão do app, servida da mesma URL — sem risco de incompatibilidade); `MAP_IMAGE_*` mantidas como transporte de imagem do grid
+- [x] Tipos `PlayerPin`, `SharedMap` e `Token` (legado, nunca usado) removidos de `session.ts`; campos `tokens`/`activeMapId`/`sharedMap`/`playerPins` removidos de `SessionState` e `SessionSnapshot`
+- [x] Mapa do Mundo (aba 🗺️) permanece intacto como ferramenta de worldbuilding offline
+- [x] `MasterDashboard` abre direto no grid quando há mapa de batalha ativo (ex: logo após "Enviar ao Grid")
 
-#### 1. Substituir o sistema de mapa da sessão pelo sistema de grid
-O compartilhamento de mapa da sessão (Fase 4.5: `MAP_SHARE` + `GuestMapView` + player pins) e o grid de batalha (Fase 9: `BATTLE_MAP_SHARE` + `GuestBattleView`) são basicamente a mesma coisa — o grid é a versão mais interativa dentro da sessão. O grid deve **substituir** o sistema de mapa na sessão:
+#### 2. Sessões retomáveis
+- [x] Nova tabela SQLite `sessions` (`id, world_id, name, code, created_at, updated_at, data_json`) + índice `idx_sessions_world`; CRUD em `storageDB.ts` (`loadSessionsDB`, `upsertSessionDB`, `deleteSessionDB`); `deleteWorldFromDB` limpa as sessões do mundo
+- [x] Tipos `SessionRecord` + `PersistedSessionData` em `session.ts` — **o que persiste**: grids (mapas + tokens + névoa), `activeBattleMapId`, vínculos de ficha por **nome de jogador** (`assignmentsByPlayer`, key lowercase — peerIds mudam entre sessões), log (últimas 100 entradas) e o **código curto** do host. **O que continua efêmero**: peers conectados e combate ativo
+- [x] `openSession(options?)` aceita `{ worldId, resume }`: com `worldId` a sessão vira retomável (auto-save); com `resume` reutiliza o **mesmo código** (links/QR antigos continuam válidos) e restaura grids + vínculos + log via action `RESTORE_SESSION`
+- [x] Auto-save com debounce de 1,5 s no host (`useEffect` sobre battleMaps/assignedCharacters/log) + flush final no `closeSession`
+- [x] Auto-reatribuição de ficha: quando um peer conecta com `playerName` que casa com um vínculo persistido, o host chama `assignCharacter` automaticamente (guard `autoAssignAttemptedRef` evita loop)
+- [x] `SessionLobby/OfflineView`: "⚔️ Nova Sessão" + lista "Continuar sessão anterior" (nome, data, nº de grids/fichas, código, ▶ Continuar, 🗑️ excluir)
+- [x] `ConnectionBar` mostra o nome da sessão ativa (`activeSessionName`)
+- [x] Build verificado: `npm run build` passou (02/07/2026)
 
-- [ ] O fluxo "🌐 Compartilhar" do Mapa do Mundo passa a criar/ativar um **grid** com a imagem do mapa como fundo (em vez de `MAP_SHARE`) — marcadores revelados podem virar elementos do grid; pins dos jogadores viram tokens
-- [ ] Aposentar a vista `GuestMapView` e a aba "🗺️ Mapa" do guest — a aba "⚔️ Grid" cobre os dois casos (exploração + combate)
-- [ ] Avaliar deprecação das mensagens `MAP_SHARE` / `PLAYER_PIN_UPDATE` / `PLAYER_PIN_CLEAR` (manter `MAP_IMAGE_*`, que é o transporte de imagem usado pelo grid)
-- [ ] O Mapa do Mundo (aba 🗺️ do mestre, Fase 4) **permanece** como ferramenta de worldbuilding offline — a substituição é apenas na camada de sessão
+**Desvios/decisões:**
+- "Sessões em abas" implementado como picker de cards dentro da aba "⚔️ Sessão" (Nova / Continuar) — as sessões salvas não viram abas no menu principal do app
+- Imagens dos grids **não** entram no `data_json` — continuam no IndexedDB `grimorio-maps` do mestre; ao retomar, o mestre usa "📤 Reenviar imagem" (ou "Enviar ao Grid") para late joiners
+- Retomar reutiliza o código PeerJS salvo; se o id ainda estiver em uso no broker (host antigo aberto em outra aba), o PeerJS emite erro — caso raro aceito
+- Renomear sessão não implementado (nome automático "Sessão de DD/MM/AAAA")
 
-#### 2. Sessões em abas + iniciar nova ou continuar a anterior
-- [ ] As sessões devem ficar **em abas**, e não no menu principal
-- [ ] Ao abrir a área de sessão, o mestre escolhe: **"Nova sessão"** ou **"Continuar sessão anterior"**
-- [ ] Continuar a anterior exige persistir o estado da última sessão do mundo (hoje `SessionState` é 100% efêmero): código/host, mapas de batalha + tokens + névoa, atribuições de fichas, e possivelmente log — definir o que persiste (provável: nova tabela SQLite ou key no `world_states`) e o que continua efêmero (peers conectados, combate ativo)
-- [ ] Revisitar a exceção "SessionState é efêmero" em Convenções de Código ao implementar — a persistência de sessão retomável é uma exceção consciente nova que precisa ser documentada
+### ✅ Fase 11 — Consolidação de Mapa, Controle de Tokens & NPCs — CONCLUÍDA (03/07/2026)
+
+**Motivação:** a Fase 9.5 ainda deixava dois sistemas de mapa coexistindo — o Mapa do Mundo
+(Fase 4, worldbuilding offline) e o Grid de Batalha (Fase 9, dentro da sessão), ligados pela ponte
+"Enviar ao Grid". Esta fase elimina a duplicação: **o mestre só cria mapa dentro da sessão**, e
+mestre/jogador veem a mesma coisa chamada simplesmente "Mapa". Também fecha três lacunas de
+controle de mesa: token de jogador travado por padrão, retrato da ficha como ícone do token,
+edição de HP/condições fora de combate, e um roster de NPCs na lateral do mestre.
+
+#### 1. Mapa do Mundo (Fase 4) removido por completo
+- [x] Deletados: `src/types/worldmap.ts`, `src/components/WorldMap/` (`WorldMap.tsx` + `.module.css`)
+- [x] `src/types/index.ts`: removidos `WorldMap` (import/re-export), `GrimoireEvent.mapMarkerId`, `AppState.worldMaps`/`activeMapId`, `'map'` de `TabId`/`TABS`
+- [x] `src/store/reducer.ts`: removidas actions `ADD_WORLD_MAP`/`UPDATE_WORLD_MAP`/`DELETE_WORLD_MAP`/`SET_ACTIVE_MAP`/`ADD_MARKER`/`UPDATE_MARKER`/`DELETE_MARKER` e seus `case`; `src/store/context.tsx` (`UNDO_TRACKED`) idem
+- [x] `src/utils/storage.ts` (`migrateState`) e `src/data/defaultState.ts`: removidos `worldMaps`/`activeMapId`/`mapMarkerId`
+- [x] `EventModal.tsx`: removido o seletor "📍 Local no Mapa" e o default `mapMarkerId`
+- [x] `App.tsx`: removida a rota da aba `'map'` → `WorldMapView`
+- [x] Mantidos intocados (compartilhados com o grid): `src/utils/mapStorage.ts`, `src/utils/gridMath.ts`, `src/types/map.ts`, `konva`/`react-konva`
+- [x] Build verificado: `npm run build` passou (03/07/2026)
+
+#### 2. Nomenclatura unificada — "Mapa"
+- [x] Botão `⚔️🗺️ Grid de Batalha` na `ConnectionBar` do `MasterDashboard` → `🗺️ Mapa`
+- [x] Título do toolbar em `BattleMapView.tsx` (`⚔️ Grid de Batalha` → `🗺️ Mapa`) e `GuestBattleView.tsx` (`⚔️` → `🗺️`)
+- [x] Aba do guest em `SessionGuestShell.tsx`: `🗺️ Mapa & Grid` → `🗺️ Mapa`
+- [x] Tipos/componentes internos (`BattleMap`, `MapToken`, `BattleMapView`, `GuestBattleView`) mantêm os nomes — só rótulos visíveis mudaram
+
+#### 3. Token: trava de movimento + retrato do personagem
+- [x] `MapToken` (`types/map.ts`) ganha `locked: boolean` (só relevante quando `peerId !== null`; token de jogador nasce `true`) e `avatarDataUrl: string | null` (cópia do avatar da ficha no momento da criação do token)
+- [x] `BattleMapView.tsx` (`TokenPanel.addPlayerToken`): popula `avatarDataUrl` a partir de `session.assignedCharacters[peerId].avatarDataUrl` (já sincronizado — sem props novas); botão 🔒/🔓 por token de jogador na lista "No mapa (N)", reaproveitando `setBattleTokens`
+- [x] `BattleCanvas.tsx` (`BattleTokenNode`): quando `avatarDataUrl` existe, renderiza `Konva.Image` recortado em círculo (clip) no lugar do círculo colorido; fallback para círculo+iniciais mantido; badge "🔒" sobre tokens de jogador travados; hit-region da imagem/borda ajustado para não quebrar o drag
+- [x] `GuestBattleView.tsx`: `draggable` do próprio token passa de sempre-`true` para `!token.locked`; hint "🔒 Aguardando o mestre liberar seu token" quando todos os próprios tokens estão travados
+- [x] `sessionContext.tsx`: checagem autoritativa de `TOKEN_MOVE` no host ganha `&& !token.locked` (mesmo com UI escondendo o drag, um client modificado não consegue mover); `normalizeBattleMaps()` aplica defaults (`locked: Boolean(peerId)`, `avatarDataUrl: null`) em grids de sessões retomadas de antes desses campos existirem
+
+#### 4. Edição de HP/condições do jogador a qualquer momento
+- [x] Achado-chave: `InitiativeEntry` de jogador sempre nasce com `id: peer.peerId` (`InitiativeTracker.openSetup`) — `HP_UPDATE`/`CONDITION_CHANGE` já são endereçáveis por peer dentro ou fora de combate, sem mudança de protocolo
+- [x] `sessionContext.tsx`: nova função pura `computeEntryOrPeerPatch()` — se não há `InitiativeEntry` com aquele id (fora de combate), aplica o patch direto em `assignedCharacters[peerId]` (e em `myCharacter`, se for o próprio); reaproveitada pelo reducer (`UPDATE_ENTRY`) e por `applyHp`/`applyConditions` para montar o snapshot fresco (corrige uma lacuna de staleness pré-existente em `_getSnapshot()`)
+- [x] `MasterDashboard.tsx` (`PeersPanel`): removido o gate `hasCombat && entry` — HP bar, badges de condição, formulário de dano/cura e grade de condições agora renderizam sempre que há `entry` (combate) OU `assignedCharacters[peerId]` (fora de combate); todas as edições disparam por `peer.peerId` (nunca mais por `entry.id`)
+- [x] Nova função `persistCharacterPatch()` em `MasterDashboard.tsx` grava a ficha no SQLite a cada edição de HP/condição (não só ao encerrar combate como antes)
+
+#### 5. Roster de NPCs na lateral do mestre
+- [x] Novo tipo `SessionNpc { id, name, hp, hpMax, ac, color, conditions }` em `types/session.ts`; `SessionState.npcs`/`PersistedSessionData.npcs` — **estado local do mestre, nunca sincronizado com guests** (não entra em `SessionSnapshot`)
+- [x] `sessionContext.tsx`: actions `ADD_NPC`/`UPDATE_NPC`/`DELETE_NPC` (mutação pura local) + funções de contexto `addNpc`/`updateNpc`/`deleteNpc`; incluído no auto-save/retomada de sessão (Fase 9.5)
+- [x] `MasterDashboard.tsx`: nova `NpcSection`, renderizada dentro da mesma coluna de 280px do `PeersPanel`, **abaixo** da lista de jogadores; ambas as seções (Jogadores/NPCs) colapsáveis independentemente via cabeçalho com chevron (mesmo padrão visual de `Prompts.tsx`)
+- [x] Card de NPC: nome, HP com ±1 rápido, CA, grade de condições (mesma UI da `PeersPanel`), botão excluir; ações rápidas "⚔️ Iniciativa" (empurra o NPC para `combat.entries` via `startCombat`, só com combate ativo) e "🗺️ Mapa" (cria um `MapToken` no grid ativo via `setBattleTokens`) — ambas são snapshots de um tiro só, sem sincronização contínua de volta ao roster, consistente com os outros dois conceitos de NPC já existentes (`InitiativeEntry`/`MapToken` ad-hoc, mantidos intocados)
+
+**Desvios do design original:**
+- Não foi criado um `ConditionEditor` compartilhado entre `PeersPanel` e `NpcSection` — a grade de condições foi duplicada (mesma marcação/CSS) por simplicidade; unificação fica para um refactor futuro se a duplicação incomodar
+- `NpcSection` nasce colapsada por padrão (`collapsed: true`); `PeersPanel` nasce expandida — reflete o uso típico (jogadores são o foco principal ao abrir o painel)
+
+### ✅ Fase 12 — Mundo-Demo de Onboarding (Vháleth) — CONCLUÍDA (03/07/2026)
+
+**Motivação:** dar a um usuário novo uma campanha completa e populada (não um mundo vazio) para
+explorar todos os recursos do app com um clique — linha do tempo, eras, tipos, calendário
+customizado, fichas 5e — sem exigir preenchimento manual.
+
+- [x] `src/data/demoWorld.ts` — `DEMO_WORLD_ID = 'world_demo_vhaleth'` (id determinístico) +
+  `createDemoWorldState(): AppState`: mescla `{ ...createDefaultState(), setup, eras, customTypes,
+  significance, events (30), counters }` do mundo "Vháleth — O Trono de Cinzas" e passa o resultado
+  por `migrateState()`. Preserva os 400 prompts e as 190 ideias do `createDefaultState()`. Calendário
+  customizado de 8 meses (Gélido…Bruma, 350 dias/ano); data atual 12/Bruma/298. 5 eras, 8
+  `customTypes`, `significance` reaproveita `DEFAULT_SIGNIFICANCE` (os valores do payload batem 1:1).
+- [x] `src/data/demoCharacters.ts` — `createDemoCharacters(): Character[]`: 5 PCs + 3 NPCs-chave
+  (rei moribundo, vilão político, o "Arauto Pálido" como bloco de monstro), todos com `worldId:
+  DEMO_WORLD_ID` e ids prefixados `vhaleth-*` (namespace isolado, já que a tabela `characters` só
+  tem PK por `id`, sem escopo por mundo). Helpers locais (`skillsFrom`, `savesFrom`, `slotsFrom`,
+  `atk`, `spell`, `resource`) traduzem os dados de referência para os tipos reais de
+  `src/types/character.ts` (`CharacterSkills`/`savingThrows` como *Records*, não arrays/labels;
+  `notes` no lugar de `masterNotes`; `speed` em pés; `rechargeOn` no enum `'short'|'long'|'dawn'|'other'`).
+  Avatares ficam `undefined` (galeria de avatares é opcional, preenchida depois pelo usuário).
+- [x] `src/store/worldContext.tsx`: nova função de contexto `registerWorld(meta: WorldMeta)` —
+  faz `upsertWorldDB(meta)` + insere/atualiza o mundo na lista local `worlds`, **sem** gerar um
+  `AppState` default (diferente de `createWorld`, que sempre cria com id gerado por `Date.now()`).
+  Necessária porque nenhuma função existente aceitava um `id` determinístico para o mundo.
+- [x] `src/components/WorldSelector/WorldSelector.tsx`: botão "✨ Carregar mundo de exemplo
+  (Vháleth)" no rodapé (ao lado de "Nova Campanha"/"Importar JSON"). `handleLoadDemoWorld()`:
+  `registerWorld(meta)` → `saveWorldStateDB(DEMO_WORLD_ID, state)` → `upsertCharacterDB(char)` em
+  loop para as 8 fichas → `switchWorld(DEMO_WORLD_ID)`. Usa diretamente `saveWorldStateDB`/
+  `upsertCharacterDB` de `storageDB.ts` (mesmas funções que o resto do app já usa para persistir
+  estado/fichas — nenhuma escrita SQLite nova fora da fila `_enqueue()`).
+- [x] **Idempotência:** id fixo `world_demo_vhaleth`. Se o mundo já existe na lista `worlds`, o
+  clique apenas chama `switchWorld` (reabre) — nunca sobrescreve. Decisão: preferi "reabrir sempre"
+  em vez de um diálogo "recriar/substituir" para manter a UI simples; como consequência, clicar de
+  novo **não** reverte edições que o usuário tenha feito no mundo-demo (comportamento esperado: é
+  a campanha dele agora).
+- [x] Build verificado: `npm run build` passou, sem `any`, sem erros de tipo (03/07/2026)
+
+**Desvio encontrado (não corrigido, fora de escopo):** o fluxo "↑ Importar JSON" pré-existente do
+`WorldSelector` chama `saveWorldState` (localStorage, de `utils/storage.ts`) em vez de
+`saveWorldStateDB` (SQLite) para persistir o estado importado. Como `AppProvider` só lê de
+`loadWorldStateDB` (SQLite), o JSON importado é efetivamente descartado e o mundo abre com estado
+default. O botão do mundo-demo **não** replica esse bug — usa `saveWorldStateDB` diretamente.
+Fica registrado para um fix futuro caso o "Importar JSON" volte a ser tocado.
 
 ### Fase 10 — Bestiário 5e & Polimento (PENDENTE)
 
@@ -488,26 +593,17 @@ O compartilhamento de mapa da sessão (Fase 4.5: `MAP_SHARE` + `GuestMapView` + 
 - Formato livre, mas recomendado: "emoji + texto".
 - Tipos padrão do sistema nunca são deletados; apenas customTypes são gerenciados.
 
-### Mapa do Mundo vs BattleMap
+### Mapa (Sessão)
 
-**Distinção crítica entre dois tipos de mapa no app:**
+**Desde a Fase 11, existe um único sistema de mapa — o antigo Mapa do Mundo (Fase 4, worldbuilding
+offline) foi removido.** O mestre só cria/edita mapa dentro de uma sessão ativa; mestre e jogador
+veem a mesma coisa, rotulada simplesmente "🗺️ Mapa" nas duas UIs.
 
-| | Mapa do Mundo (Fase 4) | BattleMap / Grid Tático (Fase 9) |
-|---|---|---|
-| Propósito | Worldbuilding: geografia, reinos, locais | Combate tático: grid, tokens, fog of war |
-| Persistência | `AppState.worldMaps[]` (SQLite via `world_states`) | `SessionState.tokens` (efêmero) |
-| Owner | Mestre (modo offline e online) | Mestre durante sessão ativa |
-| Componente | `src/components/WorldMap/` | `src/components/Session/BattleMap/` |
-| Canvas | Konva (mesma lib) | Konva (mesma lib) |
-| Integração | Aba 🗺️ Mapa; marcadores vinculados a eventos da Timeline | Aba Sessão; tokens vinculados a fichas D&D |
-
-Integração entre os dois (abrir batalha a partir de local do mapa-mundo) planejada para Fase 11+.
-
-### Mapa do Mundo — Regras
-- **Posição dos marcadores**: sempre como fração da imagem (0–1), nunca pixels absolutos. Garante que trocar a imagem-base não quebra posições dos marcadores.
-- **Imagem-base**: binário (ArrayBuffer) no IndexedDB `grimorio-maps`. Os metadados e marcadores ficam no `AppState` (SQLite).
-- **Múltiplos mapas**: cada mundo pode ter N mapas independentes (continente, cidade, masmorra). `activeMapId` determina qual está visível.
-- **Link marcador↔evento**: `MapMarker.linkedEventIds[]` + `GrimoireEvent.mapMarkerId` são bidirecionais mas não auto-sincronizados — o mestre gerencia os dois campos.
+- **Persistência**: `SessionState.battleMaps[]` (RAM) + tabela SQLite `sessions` para retomar entre noites de jogo (Fase 9.5). Imagem-base em binário no IndexedDB `grimorio-maps`.
+- **Owner**: mestre, durante sessão ativa. Componente: `src/components/Session/BattleMap/` (`BattleMapView` mestre, `GuestBattleView` jogador, `BattleCanvas` compartilhado). Canvas: Konva.
+- **Trava de movimento de token** (`MapToken.locked`): todo token de jogador nasce travado — o jogador só pode arrastar o próprio token quando o mestre destrava (botão 🔒/🔓 no painel de tokens). O host valida a trava tanto na UI quanto na recepção de `TOKEN_MOVE` (autoritativo).
+- **Retrato do personagem no token** (`MapToken.avatarDataUrl`): token de jogador exibe o avatar da ficha vinculada (círculo recortado via Konva `clipFunc`), com fallback para círculo colorido + iniciais quando não há avatar.
+- **NPCs**: convivem três conceitos independentes e não sincronizados entre si — `InitiativeEntry` (`isNPC:true`, ad-hoc, só existe durante o combate), `MapToken` (`isNPC:true`, posição/cor no grid, sobrevive ao fim do combate) e o **roster de NPCs** (`SessionNpc`, painel do mestre, ver Fase 11) — cada um pode alimentar os outros via ações manuais, mas nenhum é fonte única da verdade.
 
 ### Sessão Ao Vivo (Mesa Digital)
 
@@ -635,20 +731,24 @@ Rolagem de dados da ficha (atributos, perícias, ataques): `parseDiceRoll()` loc
 
 ---
 
-### Fluxo 3 — Sincronização HP ao Fim do Combate
+### Fluxo 3 — Sincronização HP/Condições (a qualquer momento, desde a Fase 11)
 
-**Disparador:** mestre clica "Encerrar" no `InitiativeTracker`.
+**Antes da Fase 11**, HP e condições só eram editáveis com combate ativo, e a ficha só era
+persistida no SQLite ao encerrar o combate. **Desde a Fase 11**, a edição funciona igual dentro
+ou fora de combate, e cada edição persiste imediatamente:
 
 ```
-[Encerrar chamado]
-  → host coleta entries com characterId !== undefined
-  → para cada entry com characterId:
-      upsertCharacterDB({ ...char, hpCurrent: entry.hp, conditions: entry.conditions })  ← fire-and-forget
-  → endCombat()
-
-[Condições ao fim do combate:]
-  → condições em InitiativeEntry.conditions são escritas em Character.conditions
+[Mestre edita HP/condição no PeersPanel — com ou sem combate ativo]
+  → applyHp(peer.peerId, novoHp) / applyConditions(peer.peerId, next)
+  → dispatch UPDATE_ENTRY → computeEntryOrPeerPatch():
+      com combat.entries[id] existente  → edita a InitiativeEntry (como antes)
+      sem entry (fora de combate)       → edita assignedCharacters[peerId] direto
+  → broadcast HP_UPDATE/CONDITION_CHANGE { targetId: peer.peerId, ... } (sem mudança de protocolo —
+    entryId de jogador sempre é peer.peerId)
+  → PeersPanel chama persistCharacterPatch(char.id, { hpCurrent | conditions })  ← fire-and-forget no SQLite
 ```
+
+**Ao encerrar combate:** o fluxo antigo (coletar `combat.entries` com `characterId` e persistir) continua existindo como rede de segurança, mas já é redundante na prática — cada edição durante o combate já persistiu individualmente via o fluxo acima.
 
 Design futuro: modal de confirmação com tabela de diferenças e broadcast dedicado `HP_SYNC`.
 
@@ -739,16 +839,17 @@ Itens intencionalmente adiados para refactor futuro:
 ```
 src/
   types/
-    index.ts              — Tipos do grimório (WorldMeta, Checkpoint, GrimoireEvent, AppState incl. worldMaps/activeMapId, etc.)
-    worldmap.ts           — (Fase 4) WorldMap, MapMarker, MarkerKind, MARKER_LABELS, MARKER_ICONS
-    session.ts            — (Fase 5) SessionState (incl. myCharacterId), PeerInfo, CombatState, Token, AudioState, LogEntry, SessionSnapshot, InitiativeEntry
+    index.ts              — Tipos do grimório (WorldMeta, Checkpoint, GrimoireEvent, AppState, etc.)
+    session.ts            — (Fase 5) SessionState (incl. myCharacterId), PeerInfo, CombatState, AudioState, LogEntry, SessionSnapshot, InitiativeEntry; (Fase 9.5) SessionRecord, PersistedSessionData; (Fase 11) SessionNpc
     character.ts          — (Fase 6) Character, Ability5e, Skill5e, Attack, Spell, Condition5e, etc.
-    map.ts                — (Fase 9) BattleMap, MapToken, FogCell, GridType, Measurement, TOKEN_COLORS, BattleMapRecord
+    map.ts                — (Fase 9) BattleMap, MapToken (incl. locked/avatarDataUrl — Fase 11), FogCell, GridType, Measurement, TOKEN_COLORS, BattleMapRecord
   data/
     prompts.ts            — Os 400 prompts de worldbuilding
     eventIdeas.ts         — As 190 ideias de eventos
     defaultState.ts       — Estado inicial da aplicação (createDefaultState)
     audioManifest.ts      — Manifesto de faixas bundled (CC0/CC-BY) com licença obrigatória (Fase 8)
+    demoWorld.ts          — (Fase 12) createDemoWorldState(): AppState do mundo-demo "Vháleth"
+    demoCharacters.ts     — (Fase 12) createDemoCharacters(): as 8 fichas do mundo-demo
     bestiary.ts           — (Fase 10) ~50 monstros SRD 5e com stat blocks
   net/                    — Camada de transporte P2P — separada de src/store/
     protocol.ts           — SessionMessage discriminated union (todas as mensagens)
@@ -764,11 +865,11 @@ src/
     dateUtils.ts          — dateToAbsoluteDays, formatDuration, etc.
     storage.ts            — localStorage multi-mundo (legado, apenas leitura)
     db.ts                 — wa-sqlite singleton + _enqueue() FIFO
-    storageDB.ts          — CRUD async por entidade (worlds, states, checkpoints, characters)
+    storageDB.ts          — CRUD async por entidade (worlds, states, checkpoints, characters, sessions)
     dice.ts               — Parser de notação de dados: rollDice(), rollModifier() (Fase 6)
     gridMath.ts           — Matemática de grade quadrada/hexagonal: cellCenter, pointToCell, cellDistance, gridDims (Fase 9)
     avatarStorage.ts      — CRUD de avatares em IndexedDB grimorio-avatars (Fase 6)
-    mapStorage.ts         — CRUD de imagens de mapa em IndexedDB grimorio-maps (meta + data stores) (Fase 4)
+    mapStorage.ts         — CRUD de imagens de mapa em IndexedDB grimorio-maps (meta + data stores) (Fase 9)
     audio.ts              — AudioManager singleton sobre Howler: play, stop, crossfade, unlock, refreshMeta (Fase 8)
     audioStorage.ts       — CRUD de áudio em IndexedDB grimorio-audio (meta + data stores) (Fase 8)
   components/
@@ -781,23 +882,21 @@ src/
     Prompts/              — Os 400 prompts com checkboxes
     EventIdeas/           — As 190 ideias categorizadas
     TypesData/            — Gestão de eras, tipos e significâncias
-    WorldSelector/        — Tela de seleção/gestão de campanhas (landing + overlay)
+    WorldSelector/        — Tela de seleção/gestão de campanhas (landing + overlay); botão "✨ Carregar mundo de exemplo" (Fase 12)
     WorldHistory/         — Painel lateral de checkpoints (histórico de versões)
-    WorldMap/             — (Fase 4) Canvas Konva: mapa do mundo, marcadores, zoom/pan, popover, gerenciador, compartilhamento P2P, pins dos jogadores
-      GuestMapView.tsx    — View read-only para guests: imagem recebida via P2P, marcadores revealed, player pins draggable
     Characters/           — Fichas D&D 5e (Fase 6 — implementado)
       AvatarGallery/      — Upload/gestão de avatares (IDB grimorio-avatars)
       CharacterList/      — Grid de cards + navegação para CharacterSheet
       CharacterSheet/     — Editor full-page: 6 sub-abas + rolador de dados
     Session/              — Todos os componentes de sessão ao vivo:
       SessionLobby/       — Host: QR + link + código + peers + log + chat. Guest: form entrada. Offline: botão abrir sessão
-      SessionGuestShell/  — Shell enxuto para guests: header status + aba Sessão
-      MasterDashboard/    — (Fase 7) Painel do mestre: Peers, Iniciativa, Log
+      SessionGuestShell/  — Shell enxuto para guests: header status + aba Sessão + aba "🗺️ Mapa"
+      MasterDashboard/    — (Fase 7) Painel do mestre: Peers (+ edição de HP/condição a qualquer momento — Fase 11), NpcSection (roster de NPCs — Fase 11), Iniciativa, Log
       AudioMixer/         — Mixer: Ambiência (crossfade) + SFX + import IDB + distribuição P2P chunked (Fase 8)
-      BattleMap/          — (Fase 9) Canvas Konva: grid quadrado/hex, tokens, fog of war, régua
-        BattleCanvas.tsx    — Shared host/guest: useBattleStage (pan/zoom/pinch), GridShape, FogShapes, BattleTokenNode
-        BattleMapView.tsx   — Vista do mestre: criar/trocar mapas, ferramentas, névoa, tokens
-        GuestBattleView.tsx — Vista do jogador: read-only + próprio token draggable
+      BattleMap/          — (Fase 9) Canvas Konva: grid quadrado/hex, tokens, fog of war, régua — único sistema de mapa do app desde a Fase 11 (Mapa do Mundo removido)
+        BattleCanvas.tsx    — Shared host/guest: useBattleStage (pan/zoom/pinch), GridShape, FogShapes, BattleTokenNode (retrato do personagem + badge de trava — Fase 11)
+        BattleMapView.tsx   — Vista do mestre: criar/trocar mapas, ferramentas, névoa, tokens, trava de movimento por jogador (Fase 11)
+        GuestBattleView.tsx — Vista do jogador: read-only + próprio token draggable somente quando destravado pelo mestre (Fase 11)
       Bestiary/           — (Fase 10) Bestiário 5e pesquisável
       CombatReport/       — (Fase 10) Modal de fim de sessão → salvar como evento na Timeline
   styles/
@@ -838,6 +937,8 @@ src/
 | `active_world` | `singleton=1, world_id` (sempre 1 linha) |
 | `world_states` | `world_id (PK), state_json` — AppState serializado |
 | `checkpoints` | `id, world_id, label, timestamp, event_count, state_json` |
+| `characters` | `id, world_id, player_name, data_json` — fichas D&D 5e (Fase 6) |
+| `sessions` | `id, world_id, name, code, created_at, updated_at, data_json` — sessões retomáveis (Fase 9.5) |
 
 **localStorage (legado, apenas leitura)** — migrado automaticamente para SQLite na primeira abertura:
 
@@ -936,10 +1037,10 @@ StrictMode
   - `qrcode` — Geração de QR (Fase 5): UX em mesa presencial depende de scan rápido; URL de texto seria fallback, não opção principal.
   - `html5-qrcode` — Leitura de QR via câmera (Fase 5): `BarcodeDetector` API tem suporte inconsistente em mobile browsers.
   - `howler` — Áudio (Fase 8 — IMPLEMENTADO): Web Audio nativa é suficiente para POC, mas Howler gerencia loops, crossfade e formatos MP3/OGG com muito menos código e bugs.
-  - `konva` + `react-konva` — Canvas (Fases 4 e 9): Canvas2D nativo não tem hit-testing de layers, pinch-zoom nem arraste fácil. Fase 4 (Mapa do Mundo): zoom/pan + marcadores arrastáveis. Fase 9 (BattleMap): fog of war por clipping layer. Konva resolve ambos de forma robusta.
+  - `konva` + `react-konva` — Canvas (Fase 9, introduzido na extinta Fase 4): Canvas2D nativo não tem hit-testing de layers, pinch-zoom nem arraste fácil. Usado pelo `BattleMap` (grid tático): zoom/pan, tokens arrastáveis, fog of war por clipping layer, retrato do personagem recortado em círculo (Fase 11).
 - **CSS Modules**: cada componente tem seu `.module.css`.
 - **Tipos estritos**: sem `any`. Validar na borda (import, input do usuário).
 - **Reducer puro**: sem side effects. Side effects ficam no `useEffect`/providers.
 - **Componentes de apresentação**: não alteram state, apenas leem e disparam actions.
-- **`SessionState` é efêmero**: nunca persista estado de combate/iniciativa/peers/tokens no `AppState` do mundo. A única exceção é o snapshot de fim de sessão (Fase 10) que converte dados de combate em `GrimoireEvent` via `ADD_EVENT` — aí sim entra no `AppState`.
+- **`SessionState` é efêmero**: nunca persista estado de combate/iniciativa/peers no `AppState` do mundo. **Exceções conscientes:** (1) sessões retomáveis (Fase 9.5) — o host salva grids (tokens + névoa), vínculos de ficha por nome de jogador e log na tabela SQLite `sessions` (nunca no `AppState`); peers conectados e combate ativo continuam 100% efêmeros; (2) o snapshot de fim de sessão (Fase 10) que converte dados de combate em `GrimoireEvent` via `ADD_EVENT` — aí sim entra no `AppState`.
 - **Todas as ops SQLite via `_enqueue()`**: usar exclusivamente `dbRun`, `dbQuery`, `dbExec` de `db.ts`. Nunca chamar `_sqlite3.exec()` ou `prepare_v2()` diretamente — corrompe o `tmpPtr` compartilhado do wa-sqlite em chamadas concorrentes.

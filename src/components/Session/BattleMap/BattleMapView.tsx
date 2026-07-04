@@ -173,6 +173,8 @@ function TokenPanel({
       y: cell.row,
       size: 1,
       isNPC: false,
+      locked: true,
+      avatarDataUrl: assigned?.avatarDataUrl ?? null,
     };
     setBattleTokens(map.id, [...tokens, token]);
   }
@@ -191,6 +193,8 @@ function TokenPanel({
       y: cell.row,
       size: Math.max(1, parseInt(npcSize, 10) || 1),
       isNPC: true,
+      locked: false,
+      avatarDataUrl: null,
     };
     setBattleTokens(map.id, [...tokens, token]);
     setNpcName('');
@@ -241,6 +245,13 @@ function TokenPanel({
                 <span className={styles.tokenDot} style={{ background: t.color }} />
                 <span className={styles.tokenName}>{t.name}</span>
                 {t.isNPC && <span className={styles.npcBadge}>NPC</span>}
+                {t.peerId && (
+                  <button className="btn btn-sm"
+                    title={t.locked ? 'Destravar movimento do jogador' : 'Travar movimento do jogador'}
+                    onClick={() => setBattleTokens(map.id, tokens.map(x => x.id === t.id ? { ...x, locked: !x.locked } : x))}>
+                    {t.locked ? '🔒' : '🔓'}
+                  </button>
+                )}
                 <button className={`btn btn-sm ${styles.removeBtn}`}
                   onClick={() => setBattleTokens(map.id, tokens.filter(x => x.id !== t.id))}>✕</button>
               </div>
@@ -477,7 +488,7 @@ export function BattleMapView() {
   return (
     <div className={styles.root}>
       <div className={styles.toolbar}>
-        <span className={styles.title}>⚔️ Grid de Batalha</span>
+        <span className={styles.title}>🗺️ Mapa</span>
 
         <select
           className={styles.mapSelect}

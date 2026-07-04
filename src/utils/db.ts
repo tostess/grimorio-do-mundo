@@ -91,6 +91,16 @@ async function _boot(): Promise<void> {
       data_json TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_characters_world ON characters (world_id);
+    CREATE TABLE IF NOT EXISTS sessions (
+      id TEXT PRIMARY KEY,
+      world_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      code TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      data_json TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sessions_world ON sessions (world_id, updated_at DESC);
   `);
 }
 

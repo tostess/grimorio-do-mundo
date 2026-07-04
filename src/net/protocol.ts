@@ -1,4 +1,4 @@
-import type { SessionSnapshot, PeerInfo, InitiativeEntry, PlayerPin, SharedMap } from '../types/session';
+import type { SessionSnapshot, PeerInfo, InitiativeEntry } from '../types/session';
 import type { BattleMapRecord } from '../types/map';
 
 export type SessionMessage =
@@ -27,15 +27,13 @@ export type SessionMessage =
   | { type: 'COMBAT_END' }
   | { type: 'TURN_ADVANCE'; currentTurnIndex: number; round: number }
   | { type: 'CHAT_MESSAGE'; peerId: string; playerName: string; text: string }
-  // Mapa do Mundo — compartilhamento com guests (Fase 4.5)
-  | { type: 'MAP_SHARE'; sharedMap: SharedMap }
+  // Transporte de imagem de mapa via chunking ~64 KB (usado pelo grid de batalha).
+  // Fase 9.5: MAP_SHARE e PLAYER_PIN_* foram aposentados — o grid substituiu o
+  // compartilhamento de mapa da sessão; apenas o transporte MAP_IMAGE_* permanece.
   | { type: 'MAP_IMAGE_BEGIN'; imageRefId: string; mime: string; totalBytes: number; totalChunks: number }
   | { type: 'MAP_IMAGE_CHUNK'; imageRefId: string; index: number; data: string /* base64 */ }
   | { type: 'MAP_IMAGE_END'; imageRefId: string }
   | { type: 'MAP_IMAGE_ACK'; imageRefId: string }
-  // Pins dos jogadores (posição livre no mapa, efêmera, não persiste no AppState)
-  | { type: 'PLAYER_PIN_UPDATE'; pin: PlayerPin }
-  | { type: 'PLAYER_PIN_CLEAR'; peerId: string }
   // Grid de batalha (Fase 9) — estado completo do mapa ativo (null = grid desativado).
   // TOKEN_MOVE e FOG_UPDATE (acima) fazem as atualizações leves; imagem viaja via MAP_IMAGE_*
   | { type: 'BATTLE_MAP_SHARE'; battle: BattleMapRecord | null };

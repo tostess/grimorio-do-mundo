@@ -32,6 +32,10 @@ export interface MapToken {
   y: number;
   size: number;
   isNPC: boolean;
+  // Só relevante quando peerId !== null: jogador só arrasta o próprio token quando o mestre destrava
+  locked: boolean;
+  // Cópia do avatar do personagem no momento da criação do token (retrato no grid)
+  avatarDataUrl: string | null;
 }
 
 export interface FogCell {

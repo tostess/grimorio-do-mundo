@@ -90,6 +90,47 @@
   color: var(--text-dim);
 }
 
+/* ── Presets ──────────────────────────────────────────────────────────────── */
+
+.presetsSection {
+  margin-bottom: 1.75rem;
+}
+
+.presetsTitle {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--gold);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-family: serif;
+  margin: 0 0 0.75rem;
+}
+
+.presetAddBtn {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--bg);
+  color: var(--gold-light);
+  border: none;
+  border-top: 1px solid var(--border-gold);
+  padding: 0.4rem 0.5rem;
+  font-size: 0.72rem;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition);
+}
+
+.presetAddBtn:hover:not(:disabled) {
+  background: var(--gold-dark);
+  color: #000;
+}
+
+.presetAddBtn:disabled {
+  cursor: default;
+  color: var(--text-dim);
+}
+
 /* ── Grid ─────────────────────────────────────────────────────────────────── */
 
 .grid {

@@ -1,6 +1,9 @@
 import { useState, useRef } from 'react';
 import { useWorldStore } from '../../store/worldContext';
 import { importState, saveWorldState } from '../../utils/storage';
+import { saveWorldStateDB, upsertCharacterDB } from '../../utils/storageDB';
+import { createDemoWorldState, DEMO_WORLD_ID, DEMO_WORLD_NAME } from '../../data/demoWorld';
+import { createDemoCharacters } from '../../data/demoCharacters';
 import type { WorldMeta } from '../../types';
 import styles from './WorldSelector.module.css';
 
@@ -80,9 +83,10 @@ interface SelectorProps {
 }
 
 export function WorldSelector({ onClose }: SelectorProps = {}) {
-  const { worlds, createWorld, deleteWorld, renameWorld, switchWorld } = useWorldStore();
+  const { worlds, createWorld, registerWorld, deleteWorld, renameWorld, switchWorld } = useWorldStore();
   const [newName, setNewName] = useState('');
   const [creating, setCreating] = useState(false);
+  const [loadingDemo, setLoadingDemo] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   function select(id: string) {
@@ -96,6 +100,36 @@ export function WorldSelector({ onClose }: SelectorProps = {}) {
     select(id);
     setNewName('');
     setCreating(false);
+  }
+
+  async function handleLoadDemoWorld() {
+    // Idempotente: já existindo, apenas reabre — nunca sobrescreve edições do usuário.
+    if (worlds.some(w => w.id === DEMO_WORLD_ID)) {
+      select(DEMO_WORLD_ID);
+      return;
+    }
+    setLoadingDemo(true);
+    try {
+      const state = createDemoWorldState();
+      const now = new Date().toISOString();
+      const meta: WorldMeta = {
+        id: DEMO_WORLD_ID,
+        name: DEMO_WORLD_NAME,
+        createdAt: now,
+        updatedAt: now,
+        eventCount: state.events.length,
+      };
+      registerWorld(meta);
+      await saveWorldStateDB(DEMO_WORLD_ID, state);
+      for (const char of createDemoCharacters()) {
+        await upsertCharacterDB(char);
+      }
+      select(DEMO_WORLD_ID);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Falha ao carregar o mundo de exemplo.');
+    } finally {
+      setLoadingDemo(false);
+    }
   }
 
   function handleImportWorld(e: React.ChangeEvent<HTMLInputElement>) {
@@ -168,6 +202,14 @@ export function WorldSelector({ onClose }: SelectorProps = {}) {
                 title="Importar campanha de arquivo JSON"
               >
                 ↑ Importar JSON
+              </button>
+              <button
+                className="btn btn-ghost"
+                onClick={handleLoadDemoWorld}
+                disabled={loadingDemo}
+                title="Carrega uma campanha de exemplo completa (linha do tempo, casas, fichas) para conhecer o app"
+              >
+                {loadingDemo ? 'Carregando…' : '✨ Carregar mundo de exemplo (Vháleth)'}
               </button>
               <input
                 ref={fileInputRef}

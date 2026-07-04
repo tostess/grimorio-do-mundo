@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { Shape, Rect, Line, Circle, Text, Group } from 'react-konva';
+import { Shape, Rect, Line, Circle, Text, Group, Image as KonvaImage } from 'react-konva';
 import type Konva from 'konva';
 import type { KonvaEventObject } from 'konva/lib/Node';
 import type { BattleMap, MapToken, FogCell } from '../../../types/map';
@@ -221,6 +221,16 @@ export function BattleTokenNode({
   const fs = Math.max(8, map.cellSize * 0.3 * token.size);
   const labelFs = Math.max(7, Math.min(12 / stageScale, map.cellSize * 0.24));
 
+  const [avatarImg, setAvatarImg] = useState<HTMLImageElement | null>(null);
+  useEffect(() => {
+    if (!token.avatarDataUrl) { setAvatarImg(null); return; }
+    let cancelled = false;
+    const img = new window.Image();
+    img.onload = () => { if (!cancelled) setAvatarImg(img); };
+    img.src = token.avatarDataUrl;
+    return () => { cancelled = true; };
+  }, [token.avatarDataUrl]);
+
   return (
     <Group
       x={center.x}
@@ -246,27 +256,51 @@ export function BattleTokenNode({
           listening={false}
         />
       )}
+      {avatarImg ? (
+        <Group clipFunc={ctx => { ctx.arc(0, 0, r, 0, Math.PI * 2, false); }} listening={false}>
+          <KonvaImage image={avatarImg} x={-r} y={-r} width={r * 2} height={r * 2} />
+        </Group>
+      ) : (
+        <Circle
+          radius={r}
+          fill={token.color}
+          shadowBlur={5}
+          shadowOpacity={0.5}
+          listening={false}
+        />
+      )}
       <Circle
         radius={r}
-        fill={token.color}
         stroke={token.isNPC ? '#c04040' : '#fff'}
         strokeWidth={2 / stageScale}
-        shadowBlur={5}
-        shadowOpacity={0.5}
+        shadowBlur={avatarImg ? 5 : 0}
+        shadowOpacity={avatarImg ? 0.5 : 0}
       />
-      <Text
-        text={token.initials}
-        fontSize={fs}
-        fontStyle="bold"
-        fill="#fff"
-        align="center"
-        verticalAlign="middle"
-        width={r * 2}
-        height={r * 2}
-        offsetX={r}
-        offsetY={r}
-        listening={false}
-      />
+      {!avatarImg && (
+        <Text
+          text={token.initials}
+          fontSize={fs}
+          fontStyle="bold"
+          fill="#fff"
+          align="center"
+          verticalAlign="middle"
+          width={r * 2}
+          height={r * 2}
+          offsetX={r}
+          offsetY={r}
+          listening={false}
+        />
+      )}
+      {token.locked && token.peerId && (
+        <Text
+          text="🔒"
+          fontSize={Math.max(9, fs * 0.7)}
+          x={r * 0.5}
+          y={-r * 1.05}
+          offsetX={fs * 0.35}
+          listening={false}
+        />
+      )}
       <Text
         text={token.name}
         fontSize={labelFs}

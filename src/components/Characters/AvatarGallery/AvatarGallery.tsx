@@ -4,8 +4,10 @@ import {
   saveAvatar,
   deleteAvatar,
   readFileAsDataUrl,
+  fetchAsDataUrl,
   type AvatarEntry,
 } from '../../../utils/avatarStorage';
+import { AVATAR_PRESETS, type AvatarPreset } from '../../../utils/avatarPresets';
 import styles from './AvatarGallery.module.css';
 
 export function AvatarGallery() {
@@ -13,6 +15,7 @@ export function AvatarGallery() {
   const [selected, setSelected] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [dragging, setDragging] = useState(false);
+  const [importingId, setImportingId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -21,6 +24,25 @@ export function AvatarGallery() {
       setLoading(false);
     });
   }, []);
+
+  async function importPreset(preset: AvatarPreset) {
+    if (avatars.some(a => a.sourceId === preset.id) || importingId) return;
+    setImportingId(preset.id);
+    try {
+      const dataUrl = await fetchAsDataUrl(preset.url);
+      const entry: AvatarEntry = {
+        id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        name: preset.label,
+        dataUrl,
+        createdAt: new Date().toISOString(),
+        sourceId: preset.id,
+      };
+      await saveAvatar(entry);
+      setAvatars(prev => [...prev, entry]);
+    } finally {
+      setImportingId(null);
+    }
+  }
 
   async function importFiles(files: FileList | File[]) {
     const list = Array.from(files).filter(f => f.type.startsWith('image/'));
@@ -105,12 +127,31 @@ export function AvatarGallery() {
         </div>
       )}
 
+      {AVATAR_PRESETS.length > 0 && (
+        <div className={styles.presetsSection}>
+          <h4 className={styles.presetsTitle}>Predefinidos</h4>
+          <div className={styles.grid}>
+            {AVATAR_PRESETS.map(preset => (
+              <PresetCard
+                key={preset.id}
+                preset={preset}
+                added={avatars.some(a => a.sourceId === preset.id)}
+                importing={importingId === preset.id}
+                onImport={() => importPreset(preset)}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {AVATAR_PRESETS.length > 0 && <h4 className={styles.presetsTitle}>Meus Avatares</h4>}
+
       {avatars.length === 0 ? (
         <div className={styles.empty}>
           <div className={styles.emptyIcon}>🖼️</div>
           <p className={styles.emptyTitle}>Nenhum avatar ainda</p>
           <p className={styles.emptyHint}>
-            Clique em "Adicionar Avatares" ou arraste imagens para cá.
+            Clique em "Adicionar Avatares", arraste imagens para cá, ou use um predefinido acima.
           </p>
         </div>
       ) : (
@@ -127,6 +168,32 @@ export function AvatarGallery() {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+interface PresetCardProps {
+  preset: AvatarPreset;
+  added: boolean;
+  importing: boolean;
+  onImport: () => void;
+}
+
+function PresetCard({ preset, added, importing, onImport }: PresetCardProps) {
+  return (
+    <div className={`${styles.card} ${added ? styles.selected : ''}`} title={preset.label}>
+      <div className={styles.imgWrap}>
+        <img src={preset.url} alt={preset.label} className={styles.img} loading="lazy" />
+        {added && <div className={styles.selectedBadge}>✓</div>}
+      </div>
+      <button
+        className={styles.presetAddBtn}
+        onClick={onImport}
+        disabled={added || importing}
+      >
+        {added ? 'Adicionado' : importing ? 'Adicionando...' : '+ Usar'}
+      </button>
+      <div className={styles.name}>{preset.label}</div>
     </div>
   );
 }

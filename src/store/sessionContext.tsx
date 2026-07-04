@@ -4,10 +4,9 @@ import {
 } from 'react';
 import type {
   SessionState, SessionRole, PeerInfo, SessionSnapshot, LogEntry,
-  CombatState, InitiativeEntry, AssignedCharacter, PlayerPin, SharedMap,
+  CombatState, InitiativeEntry, AssignedCharacter, SessionRecord, SessionNpc,
 } from '../types/session';
 import type { SessionMessage } from '../net/protocol';
-import type { MapMarker } from '../types/worldmap';
 import type { BattleMap, BattleMapRecord, MapToken, FogCell } from '../types/map';
 import { SessionHost } from '../net/SessionHost';
 import { SessionGuest } from '../net/SessionGuest';
@@ -16,9 +15,7 @@ import { INITIAL_SESSION_STATE } from '../types/session';
 import { audioManager, type PlayOptions } from '../utils/audio';
 import { addAudioDB, type AudioMeta } from '../utils/audioStorage';
 import { addMapImageDB } from '../utils/mapStorage';
-
-// Paleta de cores por slot de jogador (até 6)
-const PIN_COLORS = ['#e63946', '#457b9d', '#2a9d8f', '#e9c46a', '#f4a261', '#a8dadc'];
+import { upsertSessionDB } from '../utils/storageDB';
 
 // ── Dice parser ───────────────────────────────────────────────────────────────
 
@@ -77,9 +74,7 @@ type SessionAction =
   | { type: 'ADVANCE_TURN'; currentTurnIndex: number; round: number }
   | { type: 'SET_AUDIO_TRACK'; trackId: string; state: { playing: boolean; volume: number; loop: boolean } }
   | { type: 'CLEAR_AUDIO_TRACK'; trackId: string }
-  | { type: 'SET_SHARED_MAP'; sharedMap: SharedMap | null }
-  | { type: 'SET_PLAYER_PIN'; pin: PlayerPin }
-  | { type: 'CLEAR_PLAYER_PIN'; peerId: string }
+  | { type: 'RESTORE_SESSION'; battleMaps: BattleMapRecord[]; activeBattleMapId: string | null; log: LogEntry[]; npcs: SessionNpc[] }
   | { type: 'ADD_BATTLE_MAP'; record: BattleMapRecord }
   | { type: 'DELETE_BATTLE_MAP'; mapId: string }
   | { type: 'SET_ACTIVE_BATTLE_MAP'; mapId: string | null }
@@ -88,7 +83,76 @@ type SessionAction =
   | { type: 'MOVE_BATTLE_TOKEN'; tokenId: string; x: number; y: number }
   | { type: 'SET_FOG'; mapId: string; revealed: FogCell[] }
   | { type: 'APPLY_BATTLE'; battle: BattleMapRecord | null }
+  | { type: 'ADD_NPC'; npc: SessionNpc }
+  | { type: 'UPDATE_NPC'; id: string; patch: Partial<SessionNpc> }
+  | { type: 'DELETE_NPC'; id: string }
   | { type: 'RESET' };
+
+// Reaproveitada pelo reducer (UPDATE_ENTRY) e por applyHp/applyConditions, que precisam
+// do resultado fresco (não o sessionRef.current, ainda não re-renderizado) para o snapshot
+function computeEntryOrPeerPatch(
+  state: Pick<SessionState, 'combat' | 'assignedCharacters' | 'myPeerId' | 'myCharacter'>,
+  id: string,
+  patch: Partial<InitiativeEntry>,
+): { combat: CombatState; assignedCharacters: Record<string, AssignedCharacter>; myCharacter: AssignedCharacter | null } {
+  const hasEntry = state.combat.entries.some(e => e.id === id);
+  if (!hasEntry) {
+    // Fora de combate: entryId é o peerId (ver InitiativeTracker.openSetup) — edita a ficha atribuída direto
+    const assigned = state.assignedCharacters[id];
+    if (!assigned) {
+      return { combat: state.combat, assignedCharacters: state.assignedCharacters, myCharacter: state.myCharacter };
+    }
+    const updated: AssignedCharacter = {
+      ...assigned,
+      ...(patch.hp !== undefined ? { hpCurrent: patch.hp } : {}),
+      ...(patch.hpMax !== undefined ? { hpMax: patch.hpMax } : {}),
+      ...(patch.ac !== undefined ? { armorClass: patch.ac } : {}),
+      ...(patch.conditions !== undefined ? { conditions: patch.conditions } : {}),
+    };
+    const assignedCharacters = { ...state.assignedCharacters, [id]: updated };
+    return { combat: state.combat, assignedCharacters, myCharacter: state.myPeerId === id ? updated : state.myCharacter };
+  }
+  const entries = state.combat.entries.map(e => e.id === id ? { ...e, ...patch } : e);
+  const combat: CombatState = { ...state.combat, entries };
+  const updatedEntry = entries.find(e => e.id === id);
+  if (!updatedEntry?.characterId) {
+    return { combat, assignedCharacters: state.assignedCharacters, myCharacter: state.myCharacter };
+  }
+  const assignedCharacters = { ...state.assignedCharacters };
+  for (const [peerId, char] of Object.entries(assignedCharacters)) {
+    if (char.id === updatedEntry.characterId) {
+      assignedCharacters[peerId] = {
+        ...char,
+        hpCurrent: updatedEntry.hp,
+        hpMax: updatedEntry.hpMax,
+        armorClass: updatedEntry.ac,
+        conditions: updatedEntry.conditions,
+      };
+    }
+  }
+  const myCharacter = state.myCharacter?.id === updatedEntry.characterId
+    ? {
+        ...state.myCharacter,
+        hpCurrent: updatedEntry.hp,
+        hpMax: updatedEntry.hpMax,
+        armorClass: updatedEntry.ac,
+        conditions: updatedEntry.conditions,
+      }
+    : state.myCharacter;
+  return { combat, assignedCharacters, myCharacter };
+}
+
+// Sessões retomadas de antes de MapToken.locked/avatarDataUrl existirem: aplica defaults
+function normalizeBattleMaps(records: BattleMapRecord[]): BattleMapRecord[] {
+  return records.map(r => ({
+    ...r,
+    tokens: r.tokens.map(t => ({
+      ...t,
+      locked: t.locked ?? Boolean(t.peerId),
+      avatarDataUrl: t.avatarDataUrl ?? null,
+    })),
+  }));
+}
 
 function sessionReducer(state: SessionState, action: SessionAction): SessionState {
   switch (action.type) {
@@ -141,35 +205,8 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
     case 'SET_COMBAT':
       return { ...state, combat: action.combat };
     case 'UPDATE_ENTRY': {
-      const entries = state.combat.entries.map(e =>
-        e.id === action.entryId ? { ...e, ...action.patch } : e,
-      );
-      const updatedEntry = entries.find(e => e.id === action.entryId);
-      if (!updatedEntry?.characterId) {
-        return { ...state, combat: { ...state.combat, entries } };
-      }
-      const assignedCharacters = { ...state.assignedCharacters };
-      for (const [peerId, char] of Object.entries(assignedCharacters)) {
-        if (char.id === updatedEntry.characterId) {
-          assignedCharacters[peerId] = {
-            ...char,
-            hpCurrent: updatedEntry.hp,
-            hpMax: updatedEntry.hpMax,
-            armorClass: updatedEntry.ac,
-            conditions: updatedEntry.conditions,
-          };
-        }
-      }
-      const myCharacter = state.myCharacter?.id === updatedEntry.characterId
-        ? {
-            ...state.myCharacter,
-            hpCurrent: updatedEntry.hp,
-            hpMax: updatedEntry.hpMax,
-            armorClass: updatedEntry.ac,
-            conditions: updatedEntry.conditions,
-          }
-        : state.myCharacter;
-      return { ...state, assignedCharacters, myCharacter, combat: { ...state.combat, entries } };
+      const { combat, assignedCharacters, myCharacter } = computeEntryOrPeerPatch(state, action.entryId, action.patch);
+      return { ...state, combat, assignedCharacters, myCharacter };
     }
     case 'ADVANCE_TURN':
       return { ...state, combat: { ...state.combat, currentTurnIndex: action.currentTurnIndex, round: action.round } };
@@ -183,15 +220,14 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
       delete active[action.trackId];
       return { ...state, audioState: { active } };
     }
-    case 'SET_SHARED_MAP':
-      return { ...state, sharedMap: action.sharedMap };
-    case 'SET_PLAYER_PIN':
-      return { ...state, playerPins: { ...state.playerPins, [action.pin.peerId]: action.pin } };
-    case 'CLEAR_PLAYER_PIN': {
-      const pins = { ...state.playerPins };
-      delete pins[action.peerId];
-      return { ...state, playerPins: pins };
-    }
+    case 'RESTORE_SESSION':
+      return {
+        ...state,
+        battleMaps: action.battleMaps,
+        activeBattleMapId: action.activeBattleMapId,
+        log: [...action.log].slice(0, 200),
+        npcs: action.npcs,
+      };
     case 'ADD_BATTLE_MAP':
       return {
         ...state,
@@ -245,6 +281,12 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
         battleMaps: action.battle ? [action.battle] : [],
         activeBattleMapId: action.battle?.map.id ?? null,
       };
+    case 'ADD_NPC':
+      return { ...state, npcs: [...state.npcs, action.npc] };
+    case 'UPDATE_NPC':
+      return { ...state, npcs: state.npcs.map(n => n.id === action.id ? { ...n, ...action.patch } : n) };
+    case 'DELETE_NPC':
+      return { ...state, npcs: state.npcs.filter(n => n.id !== action.id) };
     case 'RESET':
       return INITIAL_SESSION_STATE;
     default:
@@ -254,12 +296,20 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
 
 // ── Context ───────────────────────────────────────────────────────────────────
 
+interface OpenSessionOptions {
+  // Mundo dono da sessão — habilita a persistência retomável (Fase 9.5)
+  worldId?: string | null;
+  // Retomar uma sessão anterior: reutiliza o código e restaura grids/vínculos/log
+  resume?: SessionRecord;
+}
+
 interface SessionContextType {
   session: SessionState;
   audioAssetsVersion: number;
   audioTransferProgress: Record<string, Record<string, number>>;
   mapTransferProgress: Record<string, number>;
-  openSession: () => string;
+  activeSessionName: string | null;
+  openSession: (options?: OpenSessionOptions) => string;
   joinSession: (hostId: string, playerName: string) => void;
   closeSession: () => void;
   sendMessage: (msg: SessionMessage) => void;
@@ -272,9 +322,6 @@ interface SessionContextType {
   applyHp: (entryId: string, hp: number) => void;
   applyConditions: (entryId: string, conditions: string[]) => void;
   assignCharacter: (peerId: string, characterId: string | null, character: AssignedCharacter | null) => void;
-  // Mapa (host only)
-  shareMap: (sharedMap: SharedMap, imageBuffer: ArrayBuffer, mime: string) => Promise<void>;
-  updateSharedMarkers: (markers: MapMarker[]) => void;
   // Grid de batalha (Fase 9)
   createBattleMap: (map: BattleMap, tokens?: MapToken[]) => void;
   activateBattleMap: (mapId: string | null) => void;
@@ -284,9 +331,10 @@ interface SessionContextType {
   moveBattleToken: (tokenId: string, x: number, y: number) => void;
   setFogCells: (mapId: string, revealed: FogCell[]) => void;
   pushBattleMapImage: (imageRefId: string, mime: string, buffer: ArrayBuffer) => Promise<void>;
-  // Pins (host e guest)
-  updateMyPin: (x: number, y: number) => void;
-  clearMyPin: () => void;
+  // Roster de NPCs (só do mestre, local — nunca sincronizado com guests)
+  addNpc: (npc: Omit<SessionNpc, 'id'>) => void;
+  updateNpc: (id: string, patch: Partial<SessionNpc>) => void;
+  deleteNpc: (id: string) => void;
   // Audio
   playAudioTrack: (trackId: string, options?: PlayOptions) => Promise<void>;
   stopAudioTrack: (trackId: string) => void;
@@ -320,6 +368,39 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const pendingTransfersRef = useRef<Map<string, PendingTransfer>>(new Map());
   const pendingMapChunksRef = useRef<Map<string, { chunks: Map<number, string>; totalChunks: number; mime: string }>>(new Map());
 
+  // ── Sessão retomável (Fase 9.5) — só existe quando o host abriu com worldId ──
+  const sessionMetaRef = useRef<{ id: string; worldId: string; name: string; code: string; createdAt: string } | null>(null);
+  // playerName lowercase → ficha; fonte da verdade dos vínculos persistidos
+  const assignmentsRef = useRef<Record<string, AssignedCharacter>>({});
+  // peers já processados pela auto-reatribuição (evita loop de re-assign)
+  const autoAssignAttemptedRef = useRef<Set<string>>(new Set());
+  // assignCharacter é definido depois de openSession — ref para uso no onPeersChange
+  const assignCharacterRef = useRef<((peerId: string, characterId: string | null, character: AssignedCharacter | null) => void) | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [activeSessionName, setActiveSessionName] = useState<string | null>(null);
+
+  const _persistSessionNow = useCallback(() => {
+    const meta = sessionMetaRef.current;
+    if (!meta) return;
+    const cur = sessionRef.current;
+    const record: SessionRecord = {
+      id: meta.id,
+      worldId: meta.worldId,
+      name: meta.name,
+      code: meta.code,
+      createdAt: meta.createdAt,
+      updatedAt: new Date().toISOString(),
+      data: {
+        battleMaps: cur.battleMaps,
+        activeBattleMapId: cur.activeBattleMapId,
+        assignmentsByPlayer: assignmentsRef.current,
+        log: cur.log.slice(0, 100),
+        npcs: cur.npcs,
+      },
+    };
+    upsertSessionDB(record).catch(console.warn);
+  }, []);
+
   const _addLog = useCallback((
     peerId: string,
     playerName: string,
@@ -341,29 +422,64 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const openSession = useCallback((): string => {
+  const openSession = useCallback((options: OpenSessionOptions = {}): string => {
     hostRef.current?.destroy();
     guestRef.current?.destroy();
     hostRef.current = null;
     guestRef.current = null;
 
-    const code = generateShortCode();
-    const emptySnapshot: SessionSnapshot = {
+    const resume = options.resume ?? null;
+    const code = resume?.code ?? generateShortCode();
+
+    // Metadados da sessão retomável — só quando há mundo dono
+    const worldId = resume?.worldId ?? options.worldId ?? null;
+    if (worldId) {
+      const now = new Date().toISOString();
+      sessionMetaRef.current = resume
+        ? { id: resume.id, worldId: resume.worldId, name: resume.name, code, createdAt: resume.createdAt }
+        : {
+            id: 'sess_' + Date.now().toString(36),
+            worldId,
+            name: `Sessão de ${new Date().toLocaleDateString('pt-BR')}`,
+            code,
+            createdAt: now,
+          };
+      setActiveSessionName(sessionMetaRef.current.name);
+    } else {
+      sessionMetaRef.current = null;
+      setActiveSessionName(null);
+    }
+    assignmentsRef.current = resume ? { ...resume.data.assignmentsByPlayer } : {};
+    autoAssignAttemptedRef.current = new Set();
+
+    const normalizedBattleMaps = resume ? normalizeBattleMaps(resume.data.battleMaps) : [];
+    const resumedBattle = resume?.data.activeBattleMapId
+      ? normalizedBattleMaps.find(b => b.map.id === resume.data.activeBattleMapId) ?? null
+      : null;
+
+    const initialSnapshot: SessionSnapshot = {
       peers: [],
       assignedCharacters: {},
       combat: { active: false, round: 0, currentTurnIndex: 0, entries: [] },
       audioState: { active: {} },
-      tokens: [],
-      activeMapId: null,
-      sharedMap: null,
-      playerPins: {},
-      battle: null,
+      battle: resumedBattle,
     };
 
     hostRef.current = new SessionHost(
       code,
-      emptySnapshot,
-      peers => dispatch({ type: 'SET_PEERS', peers }),
+      initialSnapshot,
+      peers => {
+        dispatch({ type: 'SET_PEERS', peers });
+        // Auto-reatribuição por nome de jogador (sessão retomada / reconexão)
+        for (const peer of peers) {
+          if (!peer.connected || peer.characterId) continue;
+          if (autoAssignAttemptedRef.current.has(peer.peerId)) continue;
+          const char = assignmentsRef.current[peer.playerName.trim().toLowerCase()];
+          if (!char) continue;
+          autoAssignAttemptedRef.current.add(peer.peerId);
+          setTimeout(() => assignCharacterRef.current?.(peer.peerId, char.id, char), 0);
+        }
+      },
       (from, msg) => {
         if (msg.type === 'DICE_ROLL' || msg.type === 'CHAT_MESSAGE') {
           hostRef.current?.broadcast(msg, from);
@@ -383,29 +499,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             return { ...prev, [msg.assetId]: { ...assetProgress, [from]: 1 } };
           });
         }
-        // Pin do jogador: host atualiza snapshot + broadcast para todos
-        if (msg.type === 'PLAYER_PIN_UPDATE') {
-          dispatch({ type: 'SET_PLAYER_PIN', pin: msg.pin });
-          hostRef.current?.broadcast(msg, from);
-          const snap = sessionRef.current;
-          const battle = snap.activeBattleMapId
-            ? snap.battleMaps.find(b => b.map.id === snap.activeBattleMapId) ?? null
-            : null;
-          hostRef.current?.updateSnapshot({
-            ...snap, battle, playerPins: { ...snap.playerPins, [msg.pin.peerId]: msg.pin },
-          } as SessionSnapshot);
-        }
-        if (msg.type === 'PLAYER_PIN_CLEAR') {
-          dispatch({ type: 'CLEAR_PLAYER_PIN', peerId: msg.peerId });
-          hostRef.current?.broadcast(msg, from);
-          const snap = sessionRef.current;
-          const battle = snap.activeBattleMapId
-            ? snap.battleMaps.find(b => b.map.id === snap.activeBattleMapId) ?? null
-            : null;
-          const pins = { ...snap.playerPins };
-          delete pins[msg.peerId];
-          hostRef.current?.updateSnapshot({ ...snap, battle, playerPins: pins } as SessionSnapshot);
-        }
         if (msg.type === 'MAP_IMAGE_ACK') {
           setMapTransferProgress(prev => {
             const next = { ...prev };
@@ -413,12 +506,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             return next;
           });
         }
-        // Host autoritativo: guest só move o próprio token (peerId do dono)
+        // Host autoritativo: guest só move o próprio token (peerId do dono), e só se destravado
         if (msg.type === 'TOKEN_MOVE') {
           const cur = sessionRef.current;
           const rec = cur.activeBattleMapId ? cur.battleMaps.find(b => b.map.id === cur.activeBattleMapId) : null;
           const token = rec?.tokens.find(t => t.id === msg.tokenId);
-          if (rec && token && token.peerId === from) {
+          if (rec && token && token.peerId === from && !token.locked) {
             dispatch({ type: 'MOVE_BATTLE_TOKEN', tokenId: msg.tokenId, x: msg.x, y: msg.y });
             hostRef.current?.broadcast(msg, from);
             const movedTokens = rec.tokens.map(t => t.id === msg.tokenId ? { ...t, x: msg.x, y: msg.y } : t);
@@ -432,7 +525,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     );
 
     dispatch({ type: 'OPEN', code });
-    _addLog('host', 'Sistema', 'system', `Sessão aberta com código: ${code}`);
+    if (resume) {
+      dispatch({
+        type: 'RESTORE_SESSION',
+        battleMaps: normalizedBattleMaps,
+        activeBattleMapId: resume.data.activeBattleMapId,
+        log: resume.data.log,
+        npcs: resume.data.npcs ?? [],
+      });
+      _addLog('host', 'Sistema', 'system', `Sessão "${resume.name}" retomada com código: ${code}`);
+    } else {
+      _addLog('host', 'Sistema', 'system', `Sessão aberta com código: ${code}`);
+    }
     return code;
   }, [_addLog]);
 
@@ -580,11 +684,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             pendingTransfersRef.current.delete(msg.assetId);
             guestRef.current?.send({ type: 'AUDIO_ASSET_ACK', assetId: msg.assetId, received: transfer.totalChunks });
           })();
-        } else if (msg.type === 'MAP_SHARE') {
-          // Marcadores podem ser re-broadcast do mesmo mapa — loga só quando o mapa muda
-          const isNewMap = sessionRef.current.sharedMap?.mapId !== msg.sharedMap.mapId;
-          dispatch({ type: 'SET_SHARED_MAP', sharedMap: msg.sharedMap });
-          if (isNewMap) _addLog('system', 'Sistema', 'system', 'Mestre compartilhou o mapa da sessão.');
         } else if (msg.type === 'MAP_IMAGE_BEGIN') {
           pendingMapChunksRef.current.set(msg.imageRefId, {
             chunks: new Map(),
@@ -607,10 +706,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             const result = new Uint8Array(totalLen);
             let offset = 0;
             for (const part of parts) { result.set(new Uint8Array(part), offset); offset += part.byteLength; }
-            const sharedMap = sessionRef.current.sharedMap;
+            const battleMap = sessionRef.current.battleMaps.find(b => b.map.imageRefId === msg.imageRefId)?.map;
             try {
               await addMapImageDB(
-                { id: msg.imageRefId, name: 'mapa-sessao', mime: transfer.mime, width: sharedMap?.width ?? 0, height: sharedMap?.height ?? 0, createdAt: new Date().toISOString() },
+                { id: msg.imageRefId, name: 'mapa-sessao', mime: transfer.mime, width: battleMap?.width ?? 0, height: battleMap?.height ?? 0, createdAt: new Date().toISOString() },
                 result.buffer,
               );
               _addLog('system', 'Sistema', 'system', 'Imagem do mapa recebida e pronta para visualização.');
@@ -618,10 +717,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             pendingMapChunksRef.current.delete(msg.imageRefId);
             guestRef.current?.send({ type: 'MAP_IMAGE_ACK', imageRefId: msg.imageRefId });
           })();
-        } else if (msg.type === 'PLAYER_PIN_UPDATE') {
-          dispatch({ type: 'SET_PLAYER_PIN', pin: msg.pin });
-        } else if (msg.type === 'PLAYER_PIN_CLEAR') {
-          dispatch({ type: 'CLEAR_PLAYER_PIN', peerId: msg.peerId });
         } else if (msg.type === 'BATTLE_MAP_SHARE') {
           const prevId = sessionRef.current.activeBattleMapId;
           dispatch({ type: 'APPLY_BATTLE', battle: msg.battle });
@@ -652,13 +747,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const closeSession = useCallback(() => {
     sessionStorage.removeItem('grimorio_join_host');
     sessionStorage.removeItem('grimorio_join_name');
+    // Flush final da sessão retomável antes de derrubar o host
+    if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
+    _persistSessionNow();
+    sessionMetaRef.current = null;
+    setActiveSessionName(null);
     audioManager.stopAll();
     hostRef.current?.destroy();
     guestRef.current?.destroy();
     hostRef.current = null;
     guestRef.current = null;
     dispatch({ type: 'RESET' });
-  }, []);
+  }, [_persistSessionNow]);
 
   const sendMessage = useCallback((msg: SessionMessage) => {
     guestRef.current?.send(msg);
@@ -702,9 +802,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // ── Combat helpers (host only) ──────────────────────────────────────────────
 
   const _getSnapshot = useCallback((): SessionSnapshot => {
-    const { peers, assignedCharacters, combat, audioState, tokens, activeMapId, sharedMap, playerPins, battleMaps, activeBattleMapId } = sessionRef.current;
+    const { peers, assignedCharacters, combat, audioState, battleMaps, activeBattleMapId } = sessionRef.current;
     const battle = activeBattleMapId ? battleMaps.find(b => b.map.id === activeBattleMapId) ?? null : null;
-    return { peers, assignedCharacters, combat, audioState, tokens, activeMapId, sharedMap, playerPins, battle };
+    return { peers, assignedCharacters, combat, audioState, battle };
   }, []);
 
   const startCombat = useCallback((entries: InitiativeEntry[]) => {
@@ -748,21 +848,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const applyHp = useCallback((entryId: string, hp: number) => {
     dispatch({ type: 'UPDATE_ENTRY', entryId, patch: { hp } });
     hostRef.current?.broadcast({ type: 'HP_UPDATE', targetId: entryId, hp });
-    const combat = {
-      ...sessionRef.current.combat,
-      entries: sessionRef.current.combat.entries.map(e => e.id === entryId ? { ...e, hp } : e),
-    };
-    hostRef.current?.updateSnapshot({ ..._getSnapshot(), combat });
+    const { combat, assignedCharacters } = computeEntryOrPeerPatch(sessionRef.current, entryId, { hp });
+    hostRef.current?.updateSnapshot({ ..._getSnapshot(), combat, assignedCharacters });
   }, [_getSnapshot]);
 
   const applyConditions = useCallback((entryId: string, conditions: string[]) => {
     dispatch({ type: 'UPDATE_ENTRY', entryId, patch: { conditions } });
     hostRef.current?.broadcast({ type: 'CONDITION_CHANGE', targetId: entryId, conditions });
-    const combat = {
-      ...sessionRef.current.combat,
-      entries: sessionRef.current.combat.entries.map(e => e.id === entryId ? { ...e, conditions } : e),
-    };
-    hostRef.current?.updateSnapshot({ ..._getSnapshot(), combat });
+    const { combat, assignedCharacters } = computeEntryOrPeerPatch(sessionRef.current, entryId, { conditions });
+    hostRef.current?.updateSnapshot({ ..._getSnapshot(), combat, assignedCharacters });
   }, [_getSnapshot]);
 
   const assignCharacter = useCallback((
@@ -772,6 +866,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   ) => {
     hostRef.current?.assignCharacter(peerId, characterId);
     dispatch({ type: 'ASSIGN_CHARACTER', peerId, characterId, character });
+    // Registra o vínculo por nome de jogador para a sessão retomável (Fase 9.5)
+    const peer = sessionRef.current.peers.find(p => p.peerId === peerId);
+    if (peer) {
+      const key = peer.playerName.trim().toLowerCase();
+      if (character) assignmentsRef.current[key] = character;
+      else delete assignmentsRef.current[key];
+    }
     const nextSnapshot = _getSnapshot();
     nextSnapshot.peers = nextSnapshot.peers.map(p =>
       p.peerId === peerId ? { ...p, characterId } : p,
@@ -788,80 +889,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       character ? `${character.name} vinculada a um jogador.` : 'Ficha desvinculada de um jogador.',
     );
   }, [_addLog, _getSnapshot]);
-
-  // ── Map helpers ─────────────────────────────────────────────────────────────
-
-  const shareMap = useCallback(async (sharedMap: SharedMap, imageBuffer: ArrayBuffer, mime: string): Promise<void> => {
-    if (!hostRef.current) return;
-    dispatch({ type: 'SET_SHARED_MAP', sharedMap });
-    hostRef.current.broadcast({ type: 'MAP_SHARE', sharedMap } satisfies SessionMessage);
-    hostRef.current.updateSnapshot({ ..._getSnapshot(), sharedMap });
-
-    const targets = sessionRef.current.peers.filter(p => p.connected).map(p => p.peerId);
-    if (targets.length === 0) return;
-
-    const initial: Record<string, number> = {};
-    for (const pid of targets) initial[pid] = 0;
-    setMapTransferProgress(initial);
-
-    await hostRef.current.pushMapImage(
-      sharedMap.imageRefId,
-      mime,
-      imageBuffer,
-      (peerId, sent, total) => {
-        setMapTransferProgress(prev => ({ ...prev, [peerId]: sent / total }));
-      },
-      targets,
-    );
-
-    setTimeout(() => setMapTransferProgress({}), 3000);
-    _addLog('system', 'Sistema', 'system', 'Mapa compartilhado com os jogadores.');
-  }, [_addLog, _getSnapshot]);
-
-  // Atualiza só os marcadores do mapa já compartilhado — sem reenviar a imagem
-  const updateSharedMarkers = useCallback((markers: MapMarker[]): void => {
-    const cur = sessionRef.current;
-    if (cur.role !== 'host' || !cur.sharedMap || !hostRef.current) return;
-    const sharedMap: SharedMap = { ...cur.sharedMap, markers };
-    dispatch({ type: 'SET_SHARED_MAP', sharedMap });
-    hostRef.current.broadcast({ type: 'MAP_SHARE', sharedMap } satisfies SessionMessage);
-    hostRef.current.updateSnapshot({ ..._getSnapshot(), sharedMap });
-  }, [_getSnapshot]);
-
-  const updateMyPin = useCallback((x: number, y: number): void => {
-    const cur = sessionRef.current;
-    const peerId = cur.myPeerId ?? 'host';
-    const playerName = cur.role === 'host' ? 'Mestre' : cur.myPlayerName;
-    // Cor baseada no índice do peer na lista (ou índice 0 para host)
-    const peerIdx = cur.peers.findIndex(p => p.peerId === peerId);
-    const color = cur.role === 'host' ? '#c9a84c' : PIN_COLORS[peerIdx >= 0 ? peerIdx % PIN_COLORS.length : 0];
-    const pin: PlayerPin = { peerId, playerName, color, x, y };
-
-    dispatch({ type: 'SET_PLAYER_PIN', pin });
-
-    const msg: SessionMessage = { type: 'PLAYER_PIN_UPDATE', pin };
-    if (cur.role === 'host') {
-      hostRef.current?.broadcast(msg);
-      hostRef.current?.updateSnapshot({ ..._getSnapshot(), playerPins: { ...cur.playerPins, [peerId]: pin } });
-    } else {
-      guestRef.current?.send(msg);
-    }
-  }, [_getSnapshot]);
-
-  const clearMyPin = useCallback((): void => {
-    const cur = sessionRef.current;
-    const peerId = cur.myPeerId ?? 'host';
-    dispatch({ type: 'CLEAR_PLAYER_PIN', peerId });
-    const msg: SessionMessage = { type: 'PLAYER_PIN_CLEAR', peerId };
-    if (cur.role === 'host') {
-      hostRef.current?.broadcast(msg);
-      const pins = { ...cur.playerPins };
-      delete pins[peerId];
-      hostRef.current?.updateSnapshot({ ..._getSnapshot(), playerPins: pins });
-    } else {
-      guestRef.current?.send(msg);
-    }
-  }, [_getSnapshot]);
 
   // ── Battle map helpers (Fase 9) ─────────────────────────────────────────────
 
@@ -948,6 +975,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       targets,
     );
     setTimeout(() => setMapTransferProgress({}), 3000);
+  }, []);
+
+  // ── Roster de NPCs (local ao mestre, nunca sincronizado) ────────────────────
+
+  const addNpc = useCallback((npc: Omit<SessionNpc, 'id'>): void => {
+    dispatch({
+      type: 'ADD_NPC',
+      npc: { ...npc, id: 'npc_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) },
+    });
+  }, []);
+
+  const updateNpc = useCallback((id: string, patch: Partial<SessionNpc>): void => {
+    dispatch({ type: 'UPDATE_NPC', id, patch });
+  }, []);
+
+  const deleteNpc = useCallback((id: string): void => {
+    dispatch({ type: 'DELETE_NPC', id });
   }, []);
 
   // ── Audio helpers ───────────────────────────────────────────────────────────
@@ -1052,6 +1096,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     audioManager.unlock();
   }, []);
 
+  // onPeersChange (definido dentro de openSession) precisa de assignCharacter,
+  // que só existe depois — a ref fecha o ciclo sem reordenar as declarações
+  assignCharacterRef.current = assignCharacter;
+
+  // Auto-save da sessão retomável: debounce após qualquer mudança relevante do host
+  useEffect(() => {
+    if (session.role !== 'host' || !sessionMetaRef.current) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      _persistSessionNow();
+    }, 1500);
+    return () => {
+      if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
+    };
+  }, [session.role, session.battleMaps, session.activeBattleMapId, session.assignedCharacters, session.log, session.npcs, _persistSessionNow]);
+
   // Cleanup on unmount
   useEffect(() => {
     return () => {
@@ -1067,6 +1128,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       audioAssetsVersion,
       audioTransferProgress,
       mapTransferProgress,
+      activeSessionName,
       openSession,
       joinSession,
       closeSession,
@@ -1079,8 +1141,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       applyHp,
       applyConditions,
       assignCharacter,
-      shareMap,
-      updateSharedMarkers,
       createBattleMap,
       activateBattleMap,
       deleteBattleMap,
@@ -1089,8 +1149,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       moveBattleToken,
       setFogCells,
       pushBattleMapImage,
-      updateMyPin,
-      clearMyPin,
+      addNpc,
+      updateNpc,
+      deleteNpc,
       playAudioTrack,
       stopAudioTrack,
       setAudioVolume,
