@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import {
   ABILITIES, ABILITY_LABELS, ABILITY_SHORT,
-  SKILL_LIST, CONDITIONS, CONDITION_LABELS,
+  SKILL_LIST, CONDITIONS, CONDITION_LABELS, CONDITION_DESCRIPTIONS,
   SPELL_SCHOOLS,
   abilityMod, skillMod, savingThrowMod, formatMod, profBonus,
   type Character, type Attack, type Spell, type ClassResource,
@@ -369,7 +369,11 @@ function TabCombate({ char, update, roll }: {
         <h4 className={styles.sectionTitle}>Condições</h4>
         <div className={styles.conditionGrid}>
           {CONDITIONS.map(c => (
-            <label key={c} className={`${styles.conditionChip} ${char.conditions.includes(c) ? styles.conditionActive : ''}`}>
+            <label
+              key={c}
+              className={`${styles.conditionChip} ${char.conditions.includes(c) ? styles.conditionActive : ''}`}
+              title={CONDITION_DESCRIPTIONS[c]}
+            >
               <input type="checkbox" checked={char.conditions.includes(c)} onChange={() => toggleCondition(c)} />
               {CONDITION_LABELS[c]}
             </label>

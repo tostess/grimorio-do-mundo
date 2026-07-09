@@ -11,6 +11,8 @@
   --text-dim: #5a5048;
   --accent: #6b3a8a;
   --accent-light: #8b5aaa;
+  /* texto de badges sobre fundo roxo translúcido — --accent-light sozinho não passa 4.5:1 */
+  --accent-lighter: #c9a8e8;
   --border: #2a2a3a;
   --border-gold: #3a2e14;
   --red: #7a2525;
@@ -33,6 +35,20 @@
 
 html, body {
   height: 100%;
+}
+
+/* Conteúdo só para leitores de tela — usado para descrever canvas Konva (tokens do
+   mapa de batalha), que não expõe nós DOM individuais a tecnologias assistivas */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 body {

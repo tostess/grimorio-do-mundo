@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useSessionStore } from '../../../store/sessionContext';
 import { useWorldStore } from '../../../store/worldContext';
 import { loadCharactersDB, upsertCharacterDB } from '../../../utils/storageDB';
@@ -6,13 +6,14 @@ import { loadAvatars, type AvatarEntry } from '../../../utils/avatarStorage';
 import { buildSessionUrl, generateQRDataUrl } from '../../../net/qr';
 import type { AssignedCharacter, InitiativeEntry, SessionNpc } from '../../../types/session';
 import type { Character, Condition5e } from '../../../types/character';
-import { CONDITIONS, CONDITION_LABELS } from '../../../types/character';
-import type { SessionMessage } from '../../../net/protocol';
+import { CONDITIONS, CONDITION_LABELS, CONDITION_DESCRIPTIONS } from '../../../types/character';
 import type { MapToken } from '../../../types/map';
 import { TOKEN_COLORS, tokenInitials } from '../../../types/map';
 import { gridDims } from '../../../utils/gridMath';
 import { AudioMixer } from '../AudioMixer/AudioMixer';
 import { BattleMapView } from '../BattleMap/BattleMapView';
+import { Bestiary } from '../Bestiary/Bestiary';
+import { CombatReport, type CombatReportData } from '../CombatReport/CombatReport';
 import styles from './MasterDashboard.module.css';
 
 function initials(name: string): string {
@@ -131,20 +132,13 @@ function DiceRoller() {
 // ── Log Panel ─────────────────────────────────────────────────────────────────
 
 function LogPanel() {
-  const { session, broadcastFromHost, sendMessage } = useSessionStore();
+  const { session, sendChatMessage } = useSessionStore();
   const [chatInput, setChatInput] = useState('');
 
   function sendChat(e: React.FormEvent) {
     e.preventDefault();
     if (!chatInput.trim()) return;
-    const msg: SessionMessage = {
-      type: 'CHAT_MESSAGE',
-      peerId: session.myPeerId ?? 'host',
-      playerName: 'Mestre',
-      text: chatInput.trim(),
-    };
-    broadcastFromHost(msg);
-    sendMessage(msg);
+    sendChatMessage(chatInput);
     setChatInput('');
   }
 
@@ -190,7 +184,7 @@ function PeersPanel({
   avatars: AvatarEntry[];
   onPersistCharacterUpdate: (characterId: string, patch: Partial<Character>) => void;
 }) {
-  const { session, applyHp, applyConditions, assignCharacter } = useSessionStore();
+  const { session, applyHp, applyConditions, assignCharacter, removePeer } = useSessionStore();
   const [dmgTarget, setDmgTarget] = useState<string | null>(null);
   const [dmgValue, setDmgValue] = useState('');
   const [condTarget, setCondTarget] = useState<string | null>(null);
@@ -259,6 +253,23 @@ function PeersPanel({
                   )}
                 </div>
 
+                {!peer.connected ? (
+                  <div className={styles.connStatusRow}>
+                    <span className={styles.disconnectedTag}>⚠️ Desconectado — aguardando reconexão</span>
+                    <button
+                      className={`btn btn-sm ${styles.removeBtn}`}
+                      onClick={() => { if (confirm(`Remover ${peer.playerName} da sessão? Ele precisará entrar de novo.`)) removePeer(peer.peerId); }}
+                      title="Remover definitivamente (ele não vai voltar sozinho)"
+                    >
+                      Remover
+                    </button>
+                  </div>
+                ) : !session.combat.active && (
+                  <span className={peer.ready ? styles.readyTag : styles.notReadyTag}>
+                    {peer.ready ? '✅ Pronto' : '⏳ Aguardando'}
+                  </span>
+                )}
+
                 <label className={styles.assignRow}>
                   <span>Ficha</span>
                   <select
@@ -289,7 +300,7 @@ function PeersPanel({
                     {curConditions.length > 0 && (
                       <div className={styles.condBadges}>
                         {curConditions.map(c => (
-                          <span key={c} className={styles.condBadge}>
+                          <span key={c} className={styles.condBadge} title={CONDITION_DESCRIPTIONS[c as keyof typeof CONDITION_DESCRIPTIONS] ?? ''}>
                             {CONDITION_LABELS[c as keyof typeof CONDITION_LABELS] ?? c}
                           </span>
                         ))}
@@ -332,6 +343,7 @@ function PeersPanel({
                           <button
                             key={c}
                             className={`${styles.condToggle} ${curConditions.includes(c) ? styles.condToggleActive : ''}`}
+                            title={CONDITION_DESCRIPTIONS[c]}
                             onClick={() => {
                               const next = curConditions.includes(c)
                                 ? curConditions.filter(x => x !== c)
@@ -453,7 +465,7 @@ function NpcSection() {
                 {npc.conditions.length > 0 && (
                   <div className={styles.condBadges}>
                     {npc.conditions.map(c => (
-                      <span key={c} className={styles.condBadge}>
+                      <span key={c} className={styles.condBadge} title={CONDITION_DESCRIPTIONS[c as keyof typeof CONDITION_DESCRIPTIONS] ?? ''}>
                         {CONDITION_LABELS[c as keyof typeof CONDITION_LABELS] ?? c}
                       </span>
                     ))}
@@ -484,6 +496,7 @@ function NpcSection() {
                       <button
                         key={c}
                         className={`${styles.condToggle} ${npc.conditions.includes(c) ? styles.condToggleActive : ''}`}
+                        title={CONDITION_DESCRIPTIONS[c]}
                         onClick={() => {
                           const next = npc.conditions.includes(c)
                             ? npc.conditions.filter(x => x !== c)
@@ -547,10 +560,12 @@ function InitiativeTracker({
   characters,
   avatars,
   onEndCombat,
+  onCombatStart,
 }: {
   characters: Character[];
   avatars: AvatarEntry[];
   onEndCombat: () => void;
+  onCombatStart: (entries: InitiativeEntry[]) => void;
 }) {
   const { session, startCombat, advanceTurn, applyHp } = useSessionStore();
   const [showSetup, setShowSetup] = useState(false);
@@ -622,6 +637,7 @@ function InitiativeTracker({
         characterId: r.characterId,
         conditions: [],
       }));
+    onCombatStart(entries);
     startCombat(entries);
     setShowSetup(false);
   }
@@ -767,7 +783,7 @@ function InitiativeTracker({
                 {entry.conditions.length > 0 && (
                   <div className={styles.entryConditions}>
                     {entry.conditions.map(c => (
-                      <span key={c} className={styles.miniCondBadge}>
+                      <span key={c} className={styles.miniCondBadge} title={CONDITION_DESCRIPTIONS[c as keyof typeof CONDITION_DESCRIPTIONS] ?? ''}>
                         {CONDITION_LABELS[c as keyof typeof CONDITION_LABELS]?.slice(0, 4) ?? c.slice(0, 4)}
                       </span>
                     ))}
@@ -845,13 +861,15 @@ function InitiativeTracker({
 // ── Connection Bar ────────────────────────────────────────────────────────────
 
 function ConnectionBar({
-  onClose, showAudio, onToggleAudio, showBattle, onToggleBattle,
+  onClose, showAudio, onToggleAudio, showBattle, onToggleBattle, showBestiary, onToggleBestiary,
 }: {
   onClose: () => void;
   showAudio: boolean;
   onToggleAudio: () => void;
   showBattle: boolean;
   onToggleBattle: () => void;
+  showBestiary: boolean;
+  onToggleBestiary: () => void;
 }) {
   const { session, activeSessionName } = useSessionStore();
   const [qrUrl, setQrUrl] = useState('');
@@ -903,6 +921,13 @@ function ConnectionBar({
       >
         🗺️
       </button>
+      <button
+        className={`btn btn-sm ${showBestiary ? styles.btnAudioActive : ''}`}
+        onClick={onToggleBestiary}
+        title="Bestiário"
+      >
+        📖
+      </button>
       <button className="btn btn-sm btn-danger" onClick={onClose}>Encerrar Sessão</button>
 
       {showQr && (
@@ -930,6 +955,11 @@ export function MasterDashboard({ onClose }: { onClose: () => void }) {
   const [showAudio, setShowAudio] = useState(false);
   // Abre direto no grid quando já há um mapa ativo (ex: veio de "Enviar ao Grid" no Mapa do Mundo)
   const [showBattle, setShowBattle] = useState(() => session.activeBattleMapId !== null);
+  const [showBestiary, setShowBestiary] = useState(false);
+  // Snapshot da iniciativa no início do combate (host-local, nunca sincronizado) —
+  // usado só pelo CombatReport para calcular dano sofrido/causado ao encerrar
+  const combatStartRef = useRef<InitiativeEntry[]>([]);
+  const [report, setReport] = useState<CombatReportData | null>(null);
 
   useEffect(() => {
     if (!activeWorldId) return;
@@ -954,6 +984,13 @@ export function MasterDashboard({ onClose }: { onClose: () => void }) {
 
     setCharacters(prev => prev.map(char => updates.find(u => u.id === char.id) ?? char));
     Promise.all(updates.map(upsertCharacterDB)).catch(console.warn);
+
+    setReport({
+      finalEntries: session.combat.entries,
+      initialEntries: combatStartRef.current,
+      round: session.combat.round,
+    });
+    combatStartRef.current = [];
     endCombat();
   }
 
@@ -977,10 +1014,14 @@ export function MasterDashboard({ onClose }: { onClose: () => void }) {
         showAudio={showAudio}
         onToggleAudio={() => setShowAudio(s => !s)}
         showBattle={showBattle}
-        onToggleBattle={() => setShowBattle(s => !s)}
+        onToggleBattle={() => { setShowBattle(s => !s); setShowBestiary(false); }}
+        showBestiary={showBestiary}
+        onToggleBestiary={() => { setShowBestiary(s => !s); setShowBattle(false); }}
       />
       {showAudio && <AudioMixer />}
-      {showBattle ? (
+      {showBestiary ? (
+        <Bestiary />
+      ) : showBattle ? (
         <BattleMapView />
       ) : (
         <div className={styles.panels}>
@@ -988,10 +1029,16 @@ export function MasterDashboard({ onClose }: { onClose: () => void }) {
             <PeersPanel characters={characters} avatars={avatars} onPersistCharacterUpdate={persistCharacterPatch} />
             <NpcSection />
           </div>
-          <InitiativeTracker characters={characters} avatars={avatars} onEndCombat={handleEndCombat} />
+          <InitiativeTracker
+            characters={characters}
+            avatars={avatars}
+            onEndCombat={handleEndCombat}
+            onCombatStart={entries => { combatStartRef.current = entries; }}
+          />
           <LogPanel />
         </div>
       )}
+      {report && <CombatReport report={report} onClose={() => setReport(null)} />}
     </div>
   );
 }

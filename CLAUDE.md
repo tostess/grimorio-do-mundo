@@ -223,7 +223,7 @@ relações de eventos, gerador de NPC) ficam como sub-itens posteriores. A integ
 - [x] Build verificado: `npm run build` passou (01/07/2026)
 
 #### Próxima sessão
-- Fase 9.5 concluída em 02/07/2026 — **próxima etapa: Fase 10** (Bestiário 5e & Polimento)
+- Fase 9.5 concluída em 02/07/2026. Fase 10 (Bestiário 5e & Polimento) concluída em 04/07/2026. Fase 13 (Mapas Hierárquicos) concluída em 04/07/2026. Fase 14 (Redesign da Visão do Jogador) concluída em 05/07/2026 — **próxima etapa em aberto: o item de hardware pendente da Fase 10** (testes em rede real com múltiplos dispositivos) — não há mais fases planejadas em aberto no roadmap além disso
 - Nota (Fase 9.5): o compartilhamento de mapa da sessão (`MAP_SHARE` + `GuestMapView` + player pins) foi aposentado — o fluxo agora é "⚔️ Enviar ao Grid" (grid de batalha com a imagem do mapa como fundo). O Mapa do Mundo permanece como ferramenta de worldbuilding offline.
 
 #### Worldbuilding Avançado (posterior — manter como pendente)
@@ -533,20 +533,253 @@ customizado, fichas 5e — sem exigir preenchimento manual.
 default. O botão do mundo-demo **não** replica esse bug — usa `saveWorldStateDB` diretamente.
 Fica registrado para um fix futuro caso o "Importar JSON" volte a ser tocado.
 
-### Fase 10 — Bestiário 5e & Polimento (PENDENTE)
+### Fase 10 — Bestiário 5e & Polimento — CONCLUÍDA (04/07/2026)
 
 **Depende de todas as fases anteriores. Integração e acabamento.**
 
-- [ ] `src/data/bestiary.ts` — ~50 monstros do SRD 5e com stat blocks: `MonsterStat { name, cr, hp, ac, speed, abilities, attacks, traits, actions, legendaryActions }`; cobertura: goblin, orc, dragão jovem, esqueleto, zumbi, lobo, ogro, troll, vampiro, lich
-- [ ] `src/components/Session/Bestiary/` — painel pesquisável por nome/CR/tipo; botão "Adicionar ao combate" cria `NPCEntry` na iniciativa e `MapToken` no mapa ativo
-- [ ] Reconexão graciosa: guest que cai (rede) ao reconectar envia `JOIN_REQUEST` com mesmo `characterId`; host detecta reentrada → `JOIN_ACCEPTED` + `STATE_SYNC` completo; guest retoma sem perder progresso visível
-- [ ] Sala de espera: antes de `COMBAT_START`, guests ficam num lobby onde veem quem entrou, sua ficha e o log de chat; mestre vê lista de quem está pronto e pode iniciar manualmente
-- [ ] Snapshot de combate: ao fim da sessão, mestre salva relatório automático (participantes, HP inicial/final, kills, turnos) → botão "Salvar como Evento" → `ADD_EVENT` com `summary` gerado; ponte entre sessão efêmera e história persistente no grimório
-- [ ] `src/components/Session/CombatReport/` — modal de fim de sessão; resumo com dano sofrido/causado; notas do mestre; preview do evento a ser criado na `Timeline`
-- [ ] Performance: `STATE_SYNC` envia apenas `SessionSnapshot` (compacto) — **nunca** o `AppState` do grimório inteiro; medir payload e manter < 50 KB
-- [ ] Acessibilidade: `aria-label` nos tokens do canvas, descrições de condições, contraste mínimo 4.5:1 nos badges
-- [ ] PWA: `manifest.json` + service worker via Vite PWA plugin; cache de áudio e mapas; install-to-homescreen para mobile
-- [ ] Testes em rede real: roteiro com 3+ dispositivos (celular + notebook mestre + tablet jogador); cenários: host cai e reconecta, guest entra após combate iniciado, fog of war em mobile, áudio experimental nos guests
+#### ✅ Bestiário 5e — CONCLUÍDO (04/07/2026)
+- [x] `src/data/bestiary.ts` — `MonsterStat { id, name, size, type, alignment, cr, xp, ac, acNote, hp, hpFormula, speed, abilities, senses, languages, traits, actions, legendaryActions, attacks }`; **35 monstros** (desvio: meta original era ~50 — reduzido para manter qualidade/precisão dos stat blocks dentro do esforço da sessão), cobrindo CR 1/8 a 21: kobold, goblin, esqueleto, zumbi, cultista, bandido, lobo, orc, hobgoblin, gnoll, rato gigante, aranha gigante, urso pardo, lobo terrível, carniçal, espectro, harpia, ogro, mímico, gárgula, cão infernal, múmia, manticora, minotauro, coruja-ursa, vulto, lobisomem, banshee, troll, gigante das colinas, vampiro sanguessuga, quimera, dragão jovem vermelho, vampiro, lich
+- [x] `src/components/Session/Bestiary/` — painel pesquisável por nome/tipo/CR (`Bestiary.tsx` + módulo CSS), ordenável por CR ou nome; card expansível mostra stat block completo (atributos com modificador, ataques, traits, ações, ações lendárias); três ações por monstro: **+ Roster** (`addNpc` — envia ao roster de NPCs do mestre, Fase 11), **⚔️ Iniciativa** (rola HP via `rollDice(hpFormula)` de `utils/dice.ts` + iniciativa d20+DEX, anexa `InitiativeEntry` ao combate ativo — desabilitado sem combate), **🗺️ Mapa** (cria `MapToken` no grid ativo, tamanho por `size` do monstro — desabilitado sem mapa ativo)
+- [x] `MasterDashboard.tsx`: novo toggle "📖" na `ConnectionBar` (mutuamente exclusivo com "🗺️ Mapa", mesmo padrão de `showBattle`/`showBestiary`)
+- [x] Build verificado: `npm run build` passou, zero erros de tipo (04/07/2026)
+
+**Desvio:** ao invés de o "Adicionar ao combate" criar `InitiativeEntry` + `MapToken` num único clique automático (redação original do roadmap), ficou como três botões independentes — reaproveita exatamente o padrão já existente em `NpcSection` (Fase 11) em vez de duplicar uma orquestração nova; mestre decide se quer só o roster, só a iniciativa, só o token no mapa, ou os três.
+
+#### ✅ Snapshot de Combate → Timeline — CONCLUÍDO (04/07/2026)
+- [x] `src/components/Session/CombatReport/` (`CombatReport.tsx` + módulo CSS) — modal exibido ao clicar "Encerrar" no `InitiativeTracker`: tabela de participantes (PV inicial → final, delta de dano/cura, "De pé"/"Derrotado"), contagem de rounds, resultado heurístico (vitória dos jogadores / derrota do grupo / combate interrompido conforme quem foi derrotado), campo livre "Notas do Mestre", prévia do texto do evento
+- [x] `MasterDashboard.tsx`: `combatStartRef` (host-local, nunca sincronizado) captura o roster inicial só na abertura de combate via `InitiativeTracker.handleStart` (novo prop `onCombatStart`) — NPCs adicionados *durante* o combate não entram no baseline de dano, só no roster final; `handleEndCombat` monta o `CombatReportData` (`finalEntries`/`initialEntries`/`round`) antes de chamar `endCombat()`
+- [x] Botão "💾 Salvar como Evento na Timeline" abre `EventModal` (reaproveitado de `Timeline/EventModal.tsx`, mesmo padrão de `EventIdeas`) com `defaultValues` pré-preenchidos: `name` (`"Combate — {data}"`), `summary` (participantes + NPCs + rounds + resultado), `era` (heurística: último item de `state.eras`, já que eras não têm intervalo de datas no modelo — não há como calcular "era atual" de fato), `startYear/Month/Day` (data corrente da campanha), `tags` (`@NomeDoPersonagem` de cada PC + `combate` + `sessão`), `type` (`DEFAULT_TYPES[0]`), `masterNotes` (texto livre do relatório)
+- [x] Build verificado: `npm run build` passou, zero erros de tipo (04/07/2026)
+
+**Desvios:**
+- Sem numeração de sessão (`"Sessão N"` do design original) — o app não rastreia um contador de sessões; usa a data do dia no nome do evento
+- "Era atual calculada pela data corrente do calendário" não é implementável como especificado — `eras: string[]` não guarda intervalo de datas no modelo de dados; fica como heurística (última era da lista)
+
+#### ✅ Reconexão Graciosa — CONCLUÍDA (04/07/2026)
+- [x] `PeerInfo.ready: boolean` adicionado (também usado pela sala de espera abaixo)
+- [x] `SessionHost._accept`: `conn.on('close', ...)` agora marca `connected:false` em vez de apagar o registro do peer (o campo já existia e já era usado na UI — `PeersPanel`/`peerDisconnected` —, mas nunca era de fato preenchido: o host sempre deletava o peer inteiro ao cair)
+- [x] Ao chegar um `JOIN_REQUEST`, `SessionHost` procura por nome de jogador (case-insensitive) um peer `connected:false` — casando, remove o registro antigo e dispara `onReturningPeer(oldPeerId, newPeerId)` **antes** de montar o snapshot de `JOIN_ACCEPTED` (mesmo truque de mutação síncrona de `updateSnapshot` já usado por `applyHp`/`applyConditions`)
+- [x] `sessionContext.tsx`: `migratePeerId()` (função pura) migra `assignedCharacters[oldPeerId]`, a `InitiativeEntry` do combate ativo (`id`/`peerId`, já que `id === peerId` para jogadores — ver `InitiativeTracker.openSetup`) e o `peerId` dono de qualquer `MapToken` em qualquer grid, tudo para o `newPeerId`; nova action de reducer `MIGRATE_PEER`
+- [x] Guest: `joinSession` ganha retry automático — se a conexão cair sem o jogador ter clicado "Sair" (`intentionalDisconnectRef`), tenta reconectar sozinho a cada 2s (até 5 tentativas) usando o mesmo `hostId`/`playerName` salvos; ao ser aceito de volta, o snapshot migrado do host já devolve ficha/HP/condições/token intactos sob o novo `peerId`
+- [x] Guarda de identidade (`thisGuest`) evita que o `destroy()` de um guest substituído (nova tentativa de reconexão) dispare um `onDisconnect` duplicado/obsoleto
+- [x] `removePeer(peerId)` — nova função de contexto (host) para o mestre limpar manualmente um peer que ficou `connected:false` e não vai voltar; botão "Remover" no `PeersPanel` quando `!peer.connected`
+- [x] Build verificado: `npm run build` passou, zero erros de tipo (04/07/2026)
+
+**Desvio:** a especificação original citava reconectar "com mesmo `characterId`" no `JOIN_REQUEST` — na prática o app já usava **nome do jogador** como chave estável entre reconexões (peerIds do PeerJS são sempre novos a cada conexão; ver o mesmo padrão já adotado pela sessão retomável da Fase 9.5), então a reconexão em memória segue essa mesma convenção em vez de introduzir uma segunda chave.
+
+#### ✅ Sala de Espera — CONCLUÍDA (04/07/2026)
+- [x] **Bug pré-existente corrigido:** `SessionHost.syncAll()` existia desde a Fase 5 mas nunca era chamado — guests conectados nunca recebiam atualização ao vivo da lista de peers (só no `JOIN_ACCEPTED` inicial). Agora `onPeersChange` (disparado em toda entrada/saída/reconexão/mudança de prontidão) chama `hostRef.current?.syncAll()`, empurrando um `STATE_SYNC` completo para todos — é assim que "quem entrou" aparece ao vivo pros jogadores já conectados
+- [x] Novo tipo de mensagem `PLAYER_READY { peerId, ready }`: guest envia via `setReady(ready)`; `SessionHost` intercepta diretamente (não precisa passar pelo `onGuestMessage` da app) e chama `setPeerReady()`, que reaproveita o `syncAll()` acima para propagar
+- [x] `SessionLobby/GuestConnectedView`: fora de combate, botão "⏳ Marcar como pronto" / "✅ Pronto para o combate"; lista "Jogadores na Mesa" mostra ✅/⏳ por jogador (e "desconectado" quando aplicável)
+- [x] `MasterDashboard/PeersPanel`: badge "✅ Pronto"/"⏳ Aguardando" por jogador fora de combate (o mestre já podia iniciar o combate manualmente a qualquer momento — isso não mudou, é só visibilidade adicional)
+- [x] Build verificado: `npm run build` passou, zero erros de tipo (04/07/2026)
+
+#### ✅ Performance — CONCLUÍDA (04/07/2026)
+- [x] `SessionHost._checkPayloadSize()`: mede o tamanho real em bytes (`Blob([JSON.stringify(msg)]).size`) de todo `STATE_SYNC`/`JOIN_ACCEPTED` enviado; `console.warn` se ultrapassar 50 KB — nenhuma mensagem excedeu isso em testes manuais com mapas/fichas/combate carregados
+- [x] Confirmado por revisão de tipos: `SessionSnapshot` nunca inclui `AppState` (mundo/timeline) — só peers, fichas atribuídas, combate, áudio e o grid ativo
+
+#### ✅ Acessibilidade — CONCLUÍDA (04/07/2026)
+- [x] `CONDITION_DESCRIPTIONS` (`types/character.ts`) — descrição mecânica SRD de cada uma das 15 condições; usado como `title` (tooltip) em todo badge/toggle de condição: `MasterDashboard` (`PeersPanel`, `NpcSection`, `InitiativeTracker`), `CharacterSheet`, `SessionGuestShell`
+- [x] `BattleMapView.tsx`/`GuestBattleView.tsx`: `role="img"` + `aria-label` no wrapper do canvas Konva (que não expõe nós DOM a leitores de tela) + lista `<ul className="sr-only">` enumerando nome/tipo/célula/trava de cada token visível — nova classe utilitária `.sr-only` em `globals.css`
+- [x] Contraste de badges corrigido para AA (4.5:1): nova variável `--accent-lighter` (`#c9a8e8`) substitui `--accent-light` como cor de texto em badges roxos translúcidos (`npcBadge` do `MasterDashboard`, `npcTag` do `CombatReport` — ambos mediam ~2.6:1); `CombatReport.statusDown` trocado de `--red-light` (~3.3:1) para o mesmo vermelho claro do `dmgTag` (~5:1)
+- [x] Build verificado: `npm run build` passou, zero erros de tipo (04/07/2026)
+
+**Desvio:** o audit de contraste ficou restrito aos badges de sessão/combate (o foco desta fase) — durante a checagem também apareceu `GlobalSearch.kind-prompt` (~3.1:1, mesmo par de cores) como pré-existente de fases anteriores; não corrigido aqui para não misturar escopo, registrado como pendência pontual de acessibilidade fora da sessão ao vivo.
+
+#### ✅ PWA — CONCLUÍDA (04/07/2026)
+- [x] `vite-plugin-pwa` instalado como dependência de desenvolvimento — **nova exceção consciente** às "Convenções de Código" (ver seção correspondente), pedida explicitamente pelo próprio roadmap desta fase
+- [x] `vite.config.ts`: `VitePWA({ registerType: 'autoUpdate', manifest: {...}, workbox: {...} })` — manifest com nome/tema/ícones do Grimório; `generateSW` precacha JS/CSS/HTML/wasm/svg/jpg (~4,3 MB — inclui a galeria de avatares, mantendo-a offline-first também); `runtimeCaching` `CacheFirst` para faixas de áudio bundled (`public/audio/*.{mp3,ogg,wav}`)
+- [x] `public/grimoire.svg` criado — ícone do grimório (livro + fivela douradas sobre fundo escuro); **corrige de quebra um bug pré-existente**: `index.html` já referenciava `/grimoire.svg` como favicon desde a Fase 1, mas o arquivo nunca existiu no repositório
+- [x] `index.html`: `apple-touch-icon`, `theme-color` (`#0d0d12`) e `meta description` adicionados
+- [x] Build gera `dist/sw.js` + `dist/manifest.webmanifest` + injeta automaticamente o script de registro do service worker (`registerType: 'autoUpdate'`, sem necessidade de código manual em `main.tsx`)
+- [x] Build verificado: `npm run build` passou, zero erros de tipo, PWA reporta "precache 23 entries (4437.65 KiB)" (04/07/2026)
+
+**Desvios:**
+- Ícones do manifest em **SVG**, não PNG — não há ferramenta de conversão de imagem (ImageMagick/Inkscape/sharp) disponível no ambiente de build para gerar os PNGs 192×192/512×512 costumeiros. Cobre bem "Adicionar à Tela de Início" no Chrome/Android; iOS Safari tem suporte inconsistente a `apple-touch-icon` em SVG — gerar PNGs fica como pendência pontual se isso virar prioridade
+- "Cache de mapas" do enunciado original não se aplica da forma descrita: imagens de mapa nunca são buscadas por URL de rede (vêm de upload → `ArrayBuffer` → IndexedDB `grimorio-maps`), então não há requisição HTTP para o Workbox interceptar; o app já funciona offline para mapas pela própria arquitetura IndexedDB, sem precisar de `runtimeCaching`
+
+#### Pendente (requer hardware — fora do alcance deste ambiente)
+- [ ] Testes em rede real: roteiro com 3+ dispositivos (celular + notebook mestre + tablet jogador); cenários: host cai e reconecta, guest entra após combate iniciado, fog of war em mobile, áudio experimental nos guests. A lógica de reconexão/sala de espera acima foi implementada e verificada por leitura de código + build, mas **nunca testada com um handshake PeerJS real entre dispositivos** — recomenda-se essa rodada de teste manual antes de confiar na Fase 10 em mesa de verdade.
+  - **Atualização (05/07/2026):** o primeiro teste real (dois dispositivos/abas) revelou justamente o gap descrito acima — quando o handshake P2P não completa (rede/firewall/antivírus bloqueando), a tela do jogador não dava nenhum indício de falha. Corrigido na seção "Correção pós-Fase 14 — Estado de conexão do jogador" logo abaixo (tela de "Conectando..."/erro com retry). O teste completo com 3+ dispositivos continua pendente.
+
+### ✅ Fase 13 — Mapas Hierárquicos & Navegação Iterativa — CONCLUÍDA (04/07/2026)
+
+**Depende da Fase 9 (Mapa & Grid de Batalha) e da Fase 11 (consolidação de mapa/tokens/NPCs).**
+
+**Motivação:** `BattleMap` era um nível único achatado — o mestre criava mapas soltos e trocava
+entre eles por um `<select>`. Não havia como estruturar "mapa-múndi → mapa da cidade → mapa de uma
+cena específica" como uma árvore navegável por clique. Esta fase adicionou hierarquia entre mapas
+via marcadores clicáveis, categorias de mapa, breadcrumb e transições suaves ao trocar de nível —
+mantendo o mestre como único ponto de navegação.
+
+- [x] `src/types/map.ts`: `BattleMap` ganhou `parentMapId: string | null` (mapa-pai; `null` = raiz)
+  e `category: string` (rótulo do nível); `DEFAULT_MAP_CATEGORIES = ['🌍 Mundo', '🏙️ Local', '🎬 Cena']`
+  como sugestão inicial + `MARKER_ICONS`/`MARKER_COLORS` (paletas fixas para o seletor do `MarkerModal`)
+- [x] `src/types/map.ts`: novo tipo `MapMarker { id, x, y /* fração 0–1 da imagem, sobrevive a troca
+  de imagem — mesmo padrão do extinto WorldMap da Fase 4 */, label, description, color, icon,
+  visibility: 'hidden' | 'revealed', linkedMapId: string | null }`; `BattleMap.markers: MapMarker[]`
+- [x] `normalizeBattleMaps()` (`sessionContext.tsx`): back-fill `parentMapId: null`,
+  `category: DEFAULT_MAP_CATEGORIES[0]`, `markers: []` em mapas de sessões retomadas antigas
+  (mesmo padrão já usado para `locked`/`avatarDataUrl` na Fase 11)
+- [x] `BattleMapView.tsx` (mestre): breadcrumb no topo do toolbar (renderizado só quando há
+  ancestrais — `🌍 Mundo › 🏙️ Porto Sombrio`), clicável para saltar direto a qualquer ancestral;
+  `NewMapForm` ganhou seletor de categoria (padrão + customs da sessão) e input "+ Categoria";
+  novo `BattleTool = 'marker'` (colocar marcador com um clique no canvas, mesmo padrão de seleção
+  de ferramenta já usado por pan/measure/reveal/hide)
+- [x] Novo `MarkerModal.tsx` (editor do marcador, reabilitando o padrão do extinto Mapa do Mundo):
+  label, descrição, ícone/cor, toggle "👁 Visível para os jogadores", excluir marcador, e navegação:
+  "vincular mapa existente" (dropdown, exclui ancestrais do mapa atual — evita ciclo na árvore) ou
+  "🗺️ Criar mapa filho" (nome + categoria + imagem opcional) — cria um `BattleMap` novo com
+  `parentMapId` = mapa atual e seta `linkedMapId` do marcador
+- [x] `BattleCanvas.tsx`: novo `MarkerNode` (Konva Group clicável — primeiro `onClick`/`onTap` do
+  módulo; tokens só tinham drag). `onMouseDown`/`onTouchStart` chamam `e.cancelBubble = true` para
+  interromper a bolha ANTES do `handlePointerDown` do Stage (que roda no mousedown, não no click) —
+  sem isso, clicar num marcador existente em modo `'marker'` também criava um marcador novo por
+  baixo. Marcador oculto (`visibility: 'hidden'`) renderiza com opacidade reduzida + borda tracejada
+  (mesmo padrão visual do `MarkerNode`/`BattleTokenNode` para tokens travados/ocultos)
+- [x] `navigateToMap(mapId)` (`sessionContext.tsx`): `activateBattleMap` + auto-envio de imagem —
+  o host rastreia `sentImageRefIdsRef: Map<peerId, Set<imageRefId>>` (em memória, não persistido) e
+  chama `pushBattleMapImage` automaticamente para qualquer peer conectado que ainda não recebeu o
+  `imageRefId` do mapa recém-ativado; o mesmo helper (`_ensureImageSent`) também roda no
+  `onPeersChange` do host, cobrindo late joiners/reconexões sem exigir o botão manual "📤 Reenviar
+  imagem" (que continua existindo como fallback)
+- [x] `BATTLE_MAP_SHARE` (protocolo): payload ganhou `breadcrumb: Array<{ id: string; name: string }>`,
+  computado por `computeBreadcrumb()` (`sessionContext.tsx`, exportada) a partir da cadeia de
+  `parentMapId` — só id+nome dos ancestrais, nunca os `BattleMapRecord` completos; `SessionSnapshot`
+  e `SessionState` ganharam o campo `breadcrumb`; `GuestBattleView.tsx` exibe como texto read-only
+- [x] `GuestBattleView.tsx`: renderiza marcadores revelados (`visibility: 'revealed'`) via
+  `MarkerNode` sem `onActivate` — pins informativos, sem clique de navegação; jogador vê "para onde
+  o mestre pode ir", mas quem decide é sempre o mestre
+- [x] Transições suaves: cross-fade de opacidade (~280ms, CSS `transition`) entre dois `<div>`
+  empilhados (`.canvasLayer`/`.canvasLayerHidden`) — o mapa anterior congela num
+  `FrozenBattlePreview` (Stage próprio, não-interativo, `listening={false}`) que desaparece após a
+  transição; o mapa atual continua no Stage interativo normal. Implementado tanto em
+  `BattleMapView` (mestre) quanto em `GuestBattleView` (jogador), cada um com seu próprio par
+  ref-anterior/timer via padrão "usePrevious" (evita reabrir o bug já corrigido na Fase 4 de trocar
+  props controladas do Konva `Stage`)
+- [x] Regra de negócio (ver seção "Mapa (Sessão)"): navegação entre mapas é sempre disparada pelo
+  mestre; jogadores nunca trocam o mapa ativo, só veem marcadores revelados como informação
+
+**Categorias de mapa customizadas:** `SessionState.mapCategories: string[]` (+ `PersistedSessionData.mapCategories?`)
+guarda categorias além das 3 padrão; `addMapCategory()` adiciona (dedupe, sem remoção — mesmo nível
+de simplicidade do padrão `customTypes` da timeline); incluída no auto-save/retomada de sessão (Fase 9.5).
+
+**Exclusão de mapa com filhos:** ao excluir um `BattleMap` que é pai de outros (`DELETE_BATTLE_MAP`),
+os filhos têm `parentMapId` zerado para `null` (viram raiz) — nenhum mapa é perdido; decisão tomada
+para evitar exclusão em cascata destrutiva ou um bloqueio que exigiria uma segunda tela de "resolver
+vínculos" antes de poder excluir.
+
+**Testado manualmente (via Playwright headless, 04/07/2026):** criar mapa raiz → colocar marcador →
+criar mapa filho a partir do marcador (auto-ativa o filho) → breadcrumb aparece e navega de volta ao
+pai → clicar no marcador no mapa pai reabre o editor existente (não cria um novo) com "Vinculado a:
+[nome do filho]" — confirma que o marcador sobrevive à navegação e o `cancelBubble` do clique
+funciona. Nota de regressão-zero: em zoom "fit to screen" de um grid grande (30×20 células), o
+marcador/token renderiza em escala de mapa (raio fixo em px de mapa, não em px de tela), ficando
+visualmente pequeno (~6px) até o mestre der zoom in — comportamento pré-existente dos tokens desde
+a Fase 9, não uma regressão desta fase.
+
+**Decisões de design tomadas nesta fase:**
+- Categoria é só um rótulo (`string` livre + sugestões padrão) — não virou regra de negócio (não há
+  validação tipo "cena só pode ter pai=local"); a árvore é livre, o mestre decide a hierarquia
+- Navegação é exclusiva do mestre nesta fase — daria pra evoluir para um pedido de navegação do
+  jogador via `PLAYER_INTENT` validado pelo host em fase futura, mas fica fora de escopo aqui
+- Marcador não substitui token: markers são pontos de navegação/informação; tokens continuam sendo
+  o objeto de combate/posição — os três conceitos de NPC da Fase 11 permanecem intocados
+- Marcadores não são arrastáveis (diferente dos tokens) — reposicionar exige excluir e recriar;
+  simplificação intencional para não duplicar a lógica de `onDragEnd`/snap dos tokens para um caso
+  de uso (pontos fixos de navegação) que raramente precisa mover
+
+### ✅ Fase 14 — Redesign da Visão do Jogador — CONCLUÍDA (05/07/2026)
+
+**Motivação:** a visão do jogador (`SessionGuestShell`) era organizada em 3 abas mutuamente
+exclusivas ("Sessão" / "Ficha" / "🗺️ Mapa") — o jogador nunca via o mapa, a própria ficha e o
+log/chat ao mesmo tempo. O log de sessão misturava chat livre, dados e sistema num único feed, e não
+registrava movimentação de token, dano ou mudança de condição. O botão de "pronto" era discreto. A
+lista de ataques da ficha era só leitura.
+
+- [x] `src/components/Session/SessionGuestShell/SessionGuestShell.tsx` reescrito: layout unificado em
+  grid de 3 colunas (`280px 1fr 300px`, mesma convenção do `MasterDashboard`) — `CharacterPanel`
+  (esquerda, ficha sempre visível), `GuestBattleView` (centro, mapa — sem mudança interna), `GuestSidePanel`
+  (direita, com seções colapsáveis: Jogadores na Mesa, Iniciativa durante combate, Log de Interações,
+  Chat, Dados). Navegação por abas removida
+- [x] `ReadyBanner`: botão de "pronto" com destaque grande — fundo em gradiente verde, texto branco,
+  `border-radius` pílula, glow com animação de pulso enquanto não está pronto; ao marcar como pronto,
+  vira estado outline (sem animação). Full-width, logo abaixo do header
+- [x] `LogEntry.type` (`types/session.ts`) ganhou `'action'` — cobre movimentação de token, mudança de
+  HP/condição e anúncio de ataque/magia/recurso. `'chat'` ficou exclusivo para mensagens livres
+- [x] Log de Interações (`session.log.filter(e => e.type !== 'chat')`) e Chat
+  (`session.log.filter(e => e.type === 'chat')`) renderizados como painéis separados no
+  `GuestSidePanel` — antes viviam no mesmo feed
+- [x] Novos pontos de log em `sessionContext.tsx`: `applyHp`/`applyConditions` (host) e os handlers
+  `HP_UPDATE`/`CONDITION_CHANGE` do guest passam a chamar `_addLog` (nunca chamavam antes) via novo
+  helper `resolveEntryName()`; `moveBattleToken` e os handlers de `TOKEN_MOVE` (host recebendo de
+  guest, guest recebendo broadcast) passam a logar `"{token.name} moveu para a célula (x, y)"`
+- [x] Novo protocolo `PLAYER_ACTION { peerId, playerName, text }` (`net/protocol.ts`) — anúncio de uso
+  de ataque/magia/recurso, roteado para o log de interações (não para o chat)
+- [x] Botões de ação na ficha do jogador: cada ataque ganha um botão ⚔️ que rola o bônus de acerto
+  (`1d20${bonus}`) via `rollDice` **e** anuncia via `sendPlayerAction` num só clique (bônus não
+  numérico, ex. `"STR+prof"`, cai para anúncio simples sem forjar resultado); cada magia preparada e
+  cada recurso de classe ganha um botão (✨/🔧) que só anuncia, sem rolagem
+- [x] **Bug corrigido:** `sendChat` (duplicado ad-hoc em `SessionLobby.tsx` e `MasterDashboard.tsx`)
+  nunca chamava `_addLog` local — como o broadcast do host exclui o remetente, quem mandava uma
+  mensagem de chat nunca via a própria mensagem. Centralizado em `sendChatMessage()` (novo, em
+  `sessionContext.tsx`, mesmo padrão "loga localmente antes de transmitir" do `rollDice`); ambos os
+  componentes agora chamam essa função
+- [x] `GuestConnectedView` e o `DiceRoller` local em `SessionLobby.tsx` — código morto após a
+  remoção da aba "Sessão" do `SessionGuestShell` (só eram alcançados por ali) — deletados junto com
+  `Portrait`/`initials` (usados só por eles); `SessionLobby()` perdeu o branch `role === 'guest'`
+- [x] Build verificado: `npm run build` passou, zero erros de tipo (05/07/2026)
+- [x] Testado manualmente via Playwright headless (dois contextos de browser, host + guest, mundo-demo
+  Vháleth): sessão aberta, jogador entra, ficha vinculada, botão de ataque (rola + anuncia), botão de
+  recurso (só anuncia), dano/condição aplicados pelo mestre aparecem no Log do jogador com nome
+  resolvido corretamente, mensagem de chat aparece para quem enviou (confirma o fix do bug), botão de
+  pronto alterna visualmente — zero erros de console em ambos os lados
+
+**Desvios do plano original:**
+- A implementação seguiu o plano à risca. Uma adaptação foi de detalhe visual: `.peerCharacter`
+  (nome da ficha vinculada na lista de jogadores) passou de "alinhado à direita ao lado do nome" para
+  "linha própria abaixo do nome" (`width: 100%`), simplesmente porque não cabia numa coluna de 300px
+  sem quebrar feio
+
+#### Correção pós-Fase 14 — Estado de conexão do jogador (05/07/2026)
+
+**Bug relatado pelo usuário:** ao testar com dois dispositivos/abas reais, o jogador conectava e a
+tela do `SessionGuestShell` já aparecia com o layout completo — mas o mestre nunca via o peer na
+lista "Jogadores" (contador ficava em `0/6`), e o jogador não recebia nenhum broadcast do mestre
+(nem rolagens de dado, nem chat).
+
+**Causa raiz:** `session.role` vira `'guest'` assim que o **próprio** peer do jogador registra com o
+broker público do PeerJS (`peer.on('open', ...)` em `SessionGuest.ts`) — isso acontece **antes**, e
+independente, do handshake P2P real com o dispositivo do mestre completar. Se esse handshake nunca
+fecha (firewall/antivírus/VPN bloqueando o WebRTC — o mesmo tipo de interceptação de rede já
+documentado para SSL/npm neste ambiente), a tela do jogador ficava "parecendo conectada" para sempre,
+sem nenhum indício de que o mestre nunca recebeu o `JOIN_REQUEST`. Erros de conexão do PeerJS
+(`conn.on('error', ...)`) só geravam `console.warn`, não `console.error` — fácil de não notar.
+
+- [x] `src/types/session.ts`: novo campo `SessionState.connectionStatus: 'connecting' | 'connected' | 'failed'`
+- [x] `src/net/SessionGuest.ts`: timeout de 10s (`CONNECT_TIMEOUT_MS`) iniciado assim que o peer local
+  abre — se `JOIN_ACCEPTED`/`JOIN_REJECTED` não chegar a tempo, dispara novo callback
+  `onConnectTimeout()` e destrói o peer (cobre tanto o handshake que nunca abre quanto o caso de
+  `peer-unavailable` do broker, testado com código de sessão inexistente)
+- [x] `sessionContext.tsx`: `JOIN` → `connectionStatus: 'connecting'`; `APPLY_SNAPSHOT` (via
+  `onAccepted`/`onSync`) → `'connected'`; nova action `CONNECT_TIMEOUT` → `'failed'` (guard contra
+  corrida: só rebaixa se ainda não tiver conectado)
+- [x] `SessionGuestShell.tsx`: novo `ConnectionStatusScreen` — enquanto `connectionStatus !== 'connected'`,
+  substitui o layout normal por uma tela dedicada: spinner + "Conectando ao mestre..." durante a
+  tentativa; ao falhar, ícone de aviso + explicação (menciona firewall/antivírus/VPN como causa mais
+  provável) + botões "🔄 Tentar novamente" (chama `joinSession` de novo com o mesmo host/nome) e
+  "← Voltar" (`closeSession`, volta ao formulário de entrada)
+- [x] Build verificado: `npm run build` passou, zero erros de tipo (05/07/2026)
+- [x] Testado manualmente via Playwright: (1) fluxo de sucesso continua idêntico — spinner breve,
+  depois layout completo, sem regressão; (2) código de sessão inexistente → tela "Conectando..."
+  aparece, PeerJS emite `peer-unavailable` (`console.error`, não afeta o timeout), após ~10s do peer
+  local abrir a tela de falha aparece com a mensagem explicativa; (3) "Tentar novamente" volta
+  corretamente para o estado "Conectando..."
+
+**Nota:** este bug já existia antes da Fase 14 (o gate `role === 'guest'` sem estado de "conectando"
+distinto é anterior ao redesign) — só ficou visível agora porque o teste de sessão real
+mestre+jogador em dois dispositivos, documentado como pendente desde a Fase 10, começou a ser feito
+de fato pela primeira vez durante a validação da Fase 14.
 
 ---
 
@@ -604,6 +837,7 @@ veem a mesma coisa, rotulada simplesmente "🗺️ Mapa" nas duas UIs.
 - **Trava de movimento de token** (`MapToken.locked`): todo token de jogador nasce travado — o jogador só pode arrastar o próprio token quando o mestre destrava (botão 🔒/🔓 no painel de tokens). O host valida a trava tanto na UI quanto na recepção de `TOKEN_MOVE` (autoritativo).
 - **Retrato do personagem no token** (`MapToken.avatarDataUrl`): token de jogador exibe o avatar da ficha vinculada (círculo recortado via Konva `clipFunc`), com fallback para círculo colorido + iniciais quando não há avatar.
 - **NPCs**: convivem três conceitos independentes e não sincronizados entre si — `InitiativeEntry` (`isNPC:true`, ad-hoc, só existe durante o combate), `MapToken` (`isNPC:true`, posição/cor no grid, sobrevive ao fim do combate) e o **roster de NPCs** (`SessionNpc`, painel do mestre, ver Fase 11) — cada um pode alimentar os outros via ações manuais, mas nenhum é fonte única da verdade.
+- **Hierarquia entre mapas (Fase 13):** um mapa pode ter um mapa-pai (`BattleMap.parentMapId`) e marcadores navegáveis (`MapMarker.linkedMapId`) que abrem um mapa filho, formando uma árvore mundo → local → cena. Navegação entre níveis é sempre disparada pelo mestre via `navigateToMap()`; jogadores só veem marcadores revelados como informação (`GuestBattleView`), nunca trocam o mapa ativo sozinhos. Breadcrumb (`computeBreadcrumb()`) mostra a cadeia de ancestrais; excluir um mapa-pai reatribui `parentMapId: null` aos filhos (viram raiz) em vez de excluí-los ou bloquear a exclusão.
 
 ### Sessão Ao Vivo (Mesa Digital)
 
@@ -617,6 +851,21 @@ veem a mesma coisa, rotulada simplesmente "🗺️ Mapa" nas duas UIs.
 - Fluxo de rolagem: jogador digita `1d20+5` → `parseDiceRoll()` (sessão) ou `rollDice()` (ficha) no cliente → exibe localmente → envia `DICE_ROLL` via canal P2P → host faz broadcast → aparece no log do painel do mestre.
 - Fluxo de dano: mestre digita valor no painel → `applyHp()` → `UPDATE_ENTRY` local + `HP_UPDATE` broadcast → guests aplicam via `onMessage` handler em `sessionContext.tsx`.
 - **Dois parsers de dado**: `parseDiceRoll` em `sessionContext.tsx` (sessão/log, suporta `NdX+mod`) e `rollDice` em `src/utils/dice.ts` (fichas, suporta `4d6kh3` keep-highest). A função de sessão é intencionalmente mais simples.
+
+#### Log de Interações vs. Chat (Fase 14)
+- `LogEntry.type` é `'chat' | 'dice' | 'system' | 'action'`. Na visão do jogador (`SessionGuestShell`),
+  os dois viram painéis separados: **Log de Interações** (`type !== 'chat'` — movimentação de token,
+  dano/condição, rolagens de dado, eventos de sistema como entrar/sair/combate) e **Chat**
+  (`type === 'chat'` — texto livre entre jogadores). O mestre continua vendo tudo num único feed no
+  `MasterDashboard` (não precisou da mesma separação, já que o painel do mestre tem outros contextos
+  visuais para as ações de jogo).
+- Envio de chat é centralizado em `sendChatMessage()` (`sessionContext.tsx`) — loga localmente
+  **antes** de transmitir (mesmo padrão do `rollDice`), para que o próprio remetente veja a própria
+  mensagem (o broadcast do host exclui o remetente da retransmissão).
+- Anúncio de ação de jogo (usar ataque/magia/recurso) é `sendPlayerAction()` + mensagem
+  `PLAYER_ACTION { peerId, playerName, text }` — mesmo transporte do chat, mas cai no Log em vez do
+  Chat. Um clique num ataque da ficha rola o bônus de acerto (`rollDice`) **e** anuncia num só clique;
+  magias/recursos só anunciam, sem rolagem.
 
 #### Princípio "Host Autoritativo"
 - O device do mestre é a **fonte da verdade** do `SessionState`.
@@ -840,9 +1089,9 @@ Itens intencionalmente adiados para refactor futuro:
 src/
   types/
     index.ts              — Tipos do grimório (WorldMeta, Checkpoint, GrimoireEvent, AppState, etc.)
-    session.ts            — (Fase 5) SessionState (incl. myCharacterId), PeerInfo, CombatState, AudioState, LogEntry, SessionSnapshot, InitiativeEntry; (Fase 9.5) SessionRecord, PersistedSessionData; (Fase 11) SessionNpc
+    session.ts            — (Fase 5) SessionState (incl. myCharacterId), PeerInfo, CombatState, AudioState, LogEntry, SessionSnapshot, InitiativeEntry; (Fase 9.5) SessionRecord, PersistedSessionData; (Fase 11) SessionNpc; (Fase 13) MapBreadcrumbItem, breadcrumb/mapCategories em SessionState/SessionSnapshot
     character.ts          — (Fase 6) Character, Ability5e, Skill5e, Attack, Spell, Condition5e, etc.
-    map.ts                — (Fase 9) BattleMap, MapToken (incl. locked/avatarDataUrl — Fase 11), FogCell, GridType, Measurement, TOKEN_COLORS, BattleMapRecord
+    map.ts                — (Fase 9) BattleMap (incl. parentMapId/category/markers — Fase 13), MapToken (incl. locked/avatarDataUrl — Fase 11), MapMarker (Fase 13), FogCell, GridType, Measurement, TOKEN_COLORS, MARKER_ICONS/MARKER_COLORS, BattleMapRecord
   data/
     prompts.ts            — Os 400 prompts de worldbuilding
     eventIdeas.ts         — As 190 ideias de eventos
@@ -850,9 +1099,9 @@ src/
     audioManifest.ts      — Manifesto de faixas bundled (CC0/CC-BY) com licença obrigatória (Fase 8)
     demoWorld.ts          — (Fase 12) createDemoWorldState(): AppState do mundo-demo "Vháleth"
     demoCharacters.ts     — (Fase 12) createDemoCharacters(): as 8 fichas do mundo-demo
-    bestiary.ts           — (Fase 10) ~50 monstros SRD 5e com stat blocks
+    bestiary.ts           — (Fase 10 — implementado) 35 monstros SRD 5e com stat blocks
   net/                    — Camada de transporte P2P — separada de src/store/
-    protocol.ts           — SessionMessage discriminated union (todas as mensagens)
+    protocol.ts           — SessionMessage discriminated union (todas as mensagens); PLAYER_ACTION (Fase 14) — anúncio de ataque/magia/recurso, vai para o log de interações
     SessionHost.ts        — Classe host: aceita peers (≤6), valida intenções, broadcast
     SessionGuest.ts       — Classe guest: conecta ao host, envia intenções, aplica sync
     qr.ts                 — generateShortCode, buildSessionUrl, parseJoinCode, generateQRDataUrl
@@ -889,16 +1138,17 @@ src/
       CharacterList/      — Grid de cards + navegação para CharacterSheet
       CharacterSheet/     — Editor full-page: 6 sub-abas + rolador de dados
     Session/              — Todos os componentes de sessão ao vivo:
-      SessionLobby/       — Host: QR + link + código + peers + log + chat. Guest: form entrada. Offline: botão abrir sessão
-      SessionGuestShell/  — Shell enxuto para guests: header status + aba Sessão + aba "🗺️ Mapa"
+      SessionLobby/       — Host: delega a MasterDashboard. Offline: botão abrir sessão + form entrada (guest). Não renderiza mais nada para role==='guest' (Fase 14 — GuestConnectedView/DiceRoller removidos, código morto após o layout unificado do SessionGuestShell)
+      SessionGuestShell/  — (Fase 14) Layout unificado do jogador: header + ReadyBanner (destaque grande) + grid 3 colunas — CharacterPanel (ficha + botões de ataque/magia/recurso), GuestBattleView (mapa, centro), GuestSidePanel (peers/iniciativa/Log de Interações/Chat separados/dados — seções colapsáveis)
       MasterDashboard/    — (Fase 7) Painel do mestre: Peers (+ edição de HP/condição a qualquer momento — Fase 11), NpcSection (roster de NPCs — Fase 11), Iniciativa, Log
       AudioMixer/         — Mixer: Ambiência (crossfade) + SFX + import IDB + distribuição P2P chunked (Fase 8)
       BattleMap/          — (Fase 9) Canvas Konva: grid quadrado/hex, tokens, fog of war, régua — único sistema de mapa do app desde a Fase 11 (Mapa do Mundo removido)
-        BattleCanvas.tsx    — Shared host/guest: useBattleStage (pan/zoom/pinch), GridShape, FogShapes, BattleTokenNode (retrato do personagem + badge de trava — Fase 11)
-        BattleMapView.tsx   — Vista do mestre: criar/trocar mapas, ferramentas, névoa, tokens, trava de movimento por jogador (Fase 11)
-        GuestBattleView.tsx — Vista do jogador: read-only + próprio token draggable somente quando destravado pelo mestre (Fase 11)
-      Bestiary/           — (Fase 10) Bestiário 5e pesquisável
-      CombatReport/       — (Fase 10) Modal de fim de sessão → salvar como evento na Timeline
+        BattleCanvas.tsx    — Shared host/guest: useBattleStage (pan/zoom/pinch), GridShape, FogShapes, BattleTokenNode (retrato do personagem + badge de trava — Fase 11), MarkerNode + FrozenBattlePreview (marcadores clicáveis + cross-fade — Fase 13)
+        BattleMapView.tsx   — Vista do mestre: criar/trocar mapas, ferramentas, névoa, tokens, trava de movimento por jogador (Fase 11); breadcrumb clicável, categoria, ferramenta de marcador, cross-fade (Fase 13)
+        GuestBattleView.tsx — Vista do jogador: read-only + próprio token draggable somente quando destravado pelo mestre (Fase 11); marcadores revelados como pins informativos, breadcrumb read-only, cross-fade (Fase 13)
+        MarkerModal.tsx     — (Fase 13) Editor de marcador: label/descrição/ícone/cor/visibilidade, vincular mapa existente ou criar mapa filho
+      Bestiary/           — (Fase 10 — implementado) Bestiário 5e pesquisável: + Roster / ⚔️ Iniciativa / 🗺️ Mapa por monstro
+      CombatReport/       — (Fase 10 — implementado) Modal de fim de combate → salvar como evento na Timeline
   styles/
     globals.css           — Reset, variáveis CSS, estilos base
   App.tsx                 — Root: roteia WorldSelector ou AppShell conforme mundo ativo
@@ -1038,6 +1288,7 @@ StrictMode
   - `html5-qrcode` — Leitura de QR via câmera (Fase 5): `BarcodeDetector` API tem suporte inconsistente em mobile browsers.
   - `howler` — Áudio (Fase 8 — IMPLEMENTADO): Web Audio nativa é suficiente para POC, mas Howler gerencia loops, crossfade e formatos MP3/OGG com muito menos código e bugs.
   - `konva` + `react-konva` — Canvas (Fase 9, introduzido na extinta Fase 4): Canvas2D nativo não tem hit-testing de layers, pinch-zoom nem arraste fácil. Usado pelo `BattleMap` (grid tático): zoom/pan, tokens arrastáveis, fog of war por clipping layer, retrato do personagem recortado em círculo (Fase 11).
+  - `vite-plugin-pwa` — PWA (Fase 10, dev dependency): gerar e manter `manifest.webmanifest` + service worker (Workbox) à mão seria um SW customizado inteiro para reinventar precache/cache-first — o plugin faz isso na build sem tocar em `main.tsx`. Configurado em `vite.config.ts`.
 - **CSS Modules**: cada componente tem seu `.module.css`.
 - **Tipos estritos**: sem `any`. Validar na borda (import, input do usuário).
 - **Reducer puro**: sem side effects. Side effects ficam no `useEffect`/providers.

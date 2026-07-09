@@ -7,6 +7,28 @@ export const TOKEN_COLORS = [
 
 export type TokenColor = typeof TOKEN_COLORS[number];
 
+// Sugestão inicial de categorias de nível hierárquico (Fase 13) — mestre pode adicionar as suas
+export const DEFAULT_MAP_CATEGORIES = ['🌍 Mundo', '🏙️ Local', '🎬 Cena'] as const;
+
+export const MARKER_ICONS = ['📍', '🏰', '🏘️', '⚔️', '💀', '🔑', '❓', '🐉', '⛩️', '🌋'] as const;
+export const MARKER_COLORS = [
+  '#e8c66e', '#e63946', '#457b9d', '#2a9d8f', '#8b5aaa', '#f4a261',
+] as const;
+
+// Fração 0–1 da imagem — sobrevive à troca de imagem (mesmo padrão do extinto WorldMap da Fase 4)
+export interface MapMarker {
+  id: string;
+  x: number;
+  y: number;
+  label: string;
+  description: string;
+  color: string;
+  icon: string;
+  visibility: 'hidden' | 'revealed';
+  // Aponta para um BattleMap filho — clique do mestre navega até ele; null = só informativo
+  linkedMapId: string | null;
+}
+
 export interface BattleMap {
   id: string;
   name: string;
@@ -18,6 +40,10 @@ export interface BattleMap {
   cellSize: number;
   feetPerCell: number;
   fogEnabled: boolean;
+  // Hierarquia entre mapas (Fase 13): null = raiz da árvore
+  parentMapId: string | null;
+  category: string;
+  markers: MapMarker[];
 }
 
 // x/y são coordenadas de célula (coluna/linha), não pixels

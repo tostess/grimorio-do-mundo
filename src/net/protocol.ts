@@ -1,4 +1,4 @@
-import type { SessionSnapshot, PeerInfo, InitiativeEntry } from '../types/session';
+import type { SessionSnapshot, PeerInfo, InitiativeEntry, MapBreadcrumbItem } from '../types/session';
 import type { BattleMapRecord } from '../types/map';
 
 export type SessionMessage =
@@ -8,6 +8,7 @@ export type SessionMessage =
   | { type: 'STATE_SYNC'; snapshot: SessionSnapshot }
   | { type: 'PEER_JOINED'; peer: PeerInfo }
   | { type: 'PEER_LEFT'; peerId: string }
+  | { type: 'PLAYER_READY'; peerId: string; ready: boolean }
   | { type: 'ASSIGN_CHARACTER'; peerId: string; characterId: string | null; character: SessionSnapshot['assignedCharacters'][string] | null }
   | { type: 'DICE_ROLL'; peerId: string; playerName: string; notation: string; total: number; rolls: number[]; breakdown: string }
   | { type: 'PLAYER_INTENT'; peerId: string; intent: { kind: string; payload: unknown } }
@@ -27,6 +28,8 @@ export type SessionMessage =
   | { type: 'COMBAT_END' }
   | { type: 'TURN_ADVANCE'; currentTurnIndex: number; round: number }
   | { type: 'CHAT_MESSAGE'; peerId: string; playerName: string; text: string }
+  // Anúncio de ação de jogo (ataque/magia/recurso) — vai para o log de interações, não para o chat
+  | { type: 'PLAYER_ACTION'; peerId: string; playerName: string; text: string }
   // Transporte de imagem de mapa via chunking ~64 KB (usado pelo grid de batalha).
   // Fase 9.5: MAP_SHARE e PLAYER_PIN_* foram aposentados — o grid substituiu o
   // compartilhamento de mapa da sessão; apenas o transporte MAP_IMAGE_* permanece.
@@ -36,4 +39,5 @@ export type SessionMessage =
   | { type: 'MAP_IMAGE_ACK'; imageRefId: string }
   // Grid de batalha (Fase 9) — estado completo do mapa ativo (null = grid desativado).
   // TOKEN_MOVE e FOG_UPDATE (acima) fazem as atualizações leves; imagem viaja via MAP_IMAGE_*
-  | { type: 'BATTLE_MAP_SHARE'; battle: BattleMapRecord | null };
+  // breadcrumb (Fase 13): cadeia de ancestrais (id+nome) computada pelo host — payload leve
+  | { type: 'BATTLE_MAP_SHARE'; battle: BattleMapRecord | null; breadcrumb: MapBreadcrumbItem[] };

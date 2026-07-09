@@ -1,15 +1,16 @@
 import { useState, useRef, useEffect } from 'react';
 import { Stage, Layer, Image as KonvaImage, Rect, Line, Group, Text } from 'react-konva';
 import type { KonvaEventObject } from 'konva/lib/Node';
-import { useSessionStore } from '../../../store/sessionContext';
-import type { BattleMap, MapToken, FogCell, GridType, Measurement } from '../../../types/map';
-import { TOKEN_COLORS, tokenInitials } from '../../../types/map';
+import { useSessionStore, computeBreadcrumb } from '../../../store/sessionContext';
+import type { BattleMap, MapMarker, MapToken, FogCell, GridType, Measurement } from '../../../types/map';
+import { TOKEN_COLORS, tokenInitials, DEFAULT_MAP_CATEGORIES, MARKER_ICONS, MARKER_COLORS } from '../../../types/map';
 import { cellCenter, pointToCell, cellDistance, gridDims } from '../../../utils/gridMath';
 import { addMapImageDB, getMapImageDB, getMapImageUrl, readFileAsArrayBuffer, getImageDimensions } from '../../../utils/mapStorage';
-import { useBattleStage, GridShape, FogShapes, BattleTokenNode, clampCell } from './BattleCanvas';
+import { useBattleStage, GridShape, FogShapes, BattleTokenNode, MarkerNode, FrozenBattlePreview, clampCell } from './BattleCanvas';
+import { MarkerModal } from './MarkerModal';
 import styles from './BattleMap.module.css';
 
-type BattleTool = 'pan' | 'measure' | 'reveal' | 'hide';
+type BattleTool = 'pan' | 'measure' | 'reveal' | 'hide' | 'marker';
 
 function cellKey(c: FogCell): string {
   return `${c.x},${c.y}`;
@@ -18,7 +19,7 @@ function cellKey(c: FogCell): string {
 // ── Formulário de novo mapa ────────────────────────────────────────────────────
 
 function NewMapForm({ onCancel }: { onCancel: () => void }) {
-  const { createBattleMap, pushBattleMapImage } = useSessionStore();
+  const { session, createBattleMap, pushBattleMapImage, addMapCategory } = useSessionStore();
   const [name, setName] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [gridType, setGridType] = useState<GridType>('square');
@@ -26,7 +27,19 @@ function NewMapForm({ onCancel }: { onCancel: () => void }) {
   const [feetPerCell, setFeetPerCell] = useState('5');
   const [cols, setCols] = useState('30');
   const [rows, setRows] = useState('20');
+  const [category, setCategory] = useState<string>(DEFAULT_MAP_CATEGORIES[0]);
+  const [newCategory, setNewCategory] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const allCategories = [...DEFAULT_MAP_CATEGORIES, ...session.mapCategories];
+
+  function handleAddCategory() {
+    const trimmed = newCategory.trim();
+    if (!trimmed) return;
+    addMapCategory(trimmed);
+    setCategory(trimmed);
+    setNewCategory('');
+  }
 
   async function handleCreate() {
     if (busy) return;
@@ -68,6 +81,9 @@ function NewMapForm({ onCancel }: { onCancel: () => void }) {
         cellSize: cs,
         feetPerCell: fpc,
         fogEnabled: false,
+        parentMapId: null,
+        category,
+        markers: [],
       };
       createBattleMap(map);
       if (imageRefId && buffer) void pushBattleMapImage(imageRefId, imageMime, buffer);
@@ -104,6 +120,12 @@ function NewMapForm({ onCancel }: { onCancel: () => void }) {
           Pés por célula
           <input type="number" min="1" value={feetPerCell} onChange={e => setFeetPerCell(e.target.value)} />
         </label>
+        <label>
+          Categoria
+          <select value={category} onChange={e => setCategory(e.target.value)}>
+            {allCategories.map(c => <option key={c} value={c}>{c}</option>)}
+          </select>
+        </label>
         {!file && (
           <>
             <label>
@@ -116,6 +138,11 @@ function NewMapForm({ onCancel }: { onCancel: () => void }) {
             </label>
           </>
         )}
+      </div>
+      <div className={styles.npcForm}>
+        <input value={newCategory} onChange={e => setNewCategory(e.target.value)} placeholder="Nova categoria (ex: 🏕️ Acampamento)"
+          onKeyDown={e => { if (e.key === 'Enter') handleAddCategory(); }} />
+        <button className="btn btn-sm" onClick={handleAddCategory}>+ Categoria</button>
       </div>
       <div className={styles.panelFooter}>
         <button className="btn btn-sm" onClick={onCancel}>Cancelar</button>
@@ -335,6 +362,7 @@ export function BattleMapView() {
   const {
     session, mapTransferProgress,
     activateBattleMap, updateBattleMap, moveBattleToken, setFogCells, pushBattleMapImage,
+    navigateToMap,
   } = useSessionStore();
 
   const record = session.activeBattleMapId
@@ -348,6 +376,7 @@ export function BattleMapView() {
   const [imageEl, setImageEl] = useState<HTMLImageElement | null>(null);
   const [measurement, setMeasurement] = useState<Measurement | null>(null);
   const [fogDraft, setFogDraft] = useState<FogCell[] | null>(null);
+  const [pendingMarker, setPendingMarker] = useState<MapMarker | null>(null);
 
   const measuringRef = useRef(false);
   const paintingRef = useRef(false);
@@ -356,6 +385,27 @@ export function BattleMapView() {
   const resendBusyRef = useRef(false);
 
   const stage = useBattleStage(map?.width ?? 0, map?.height ?? 0);
+
+  // ── Cross-fade ao navegar entre mapas (Fase 13) ─────────────────────────────
+  const prevSnapshotRef = useRef<{ id: string; record: typeof record; imageEl: HTMLImageElement | null } | null>(null);
+  const [outgoing, setOutgoing] = useState<{ record: NonNullable<typeof record>; imageEl: HTMLImageElement | null; fadeOut: boolean } | null>(null);
+  const fadeTimersRef = useRef<{ t1?: ReturnType<typeof setTimeout>; t2?: ReturnType<typeof setTimeout> }>({});
+
+  useEffect(() => {
+    const prev = prevSnapshotRef.current;
+    if (prev && prev.record && prev.id !== (map?.id ?? '')) {
+      if (fadeTimersRef.current.t1) clearTimeout(fadeTimersRef.current.t1);
+      if (fadeTimersRef.current.t2) clearTimeout(fadeTimersRef.current.t2);
+      setOutgoing({ record: prev.record, imageEl: prev.imageEl, fadeOut: false });
+      fadeTimersRef.current.t1 = setTimeout(() => setOutgoing(o => o ? { ...o, fadeOut: true } : o), 20);
+      fadeTimersRef.current.t2 = setTimeout(() => setOutgoing(null), 320);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map?.id]);
+
+  useEffect(() => {
+    prevSnapshotRef.current = map ? { id: map.id, record, imageEl } : null;
+  });
 
   // Carrega imagem de fundo do IDB
   useEffect(() => {
@@ -425,6 +475,22 @@ export function BattleMapView() {
       const c = cellCenter(map.gridType, map.cellSize, cell.col, cell.row);
       measuringRef.current = true;
       setMeasurement({ x1: c.x, y1: c.y, x2: c.x, y2: c.y, feet: 0 });
+    } else if (tool === 'marker') {
+      // Clique num marcador existente já tratou o evento (cancelBubble) — só cai aqui em área vazia
+      const pointer = stage.stageRef.current?.getPointerPosition();
+      if (!pointer) return;
+      const pt = stage.toImageCoords(pointer);
+      setPendingMarker({
+        id: 'mrk_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        x: Math.min(Math.max(pt.x / map.width, 0), 1),
+        y: Math.min(Math.max(pt.y / map.height, 0), 1),
+        label: '',
+        description: '',
+        icon: MARKER_ICONS[0],
+        color: MARKER_COLORS[0],
+        visibility: 'revealed',
+        linkedMapId: null,
+      });
     }
   }
 
@@ -484,6 +550,7 @@ export function BattleMapView() {
     : null;
 
   const revealed = fogDraft ?? record?.revealed ?? [];
+  const breadcrumb = computeBreadcrumb(session.battleMaps, session.activeBattleMapId);
 
   return (
     <div className={styles.root}>
@@ -493,7 +560,7 @@ export function BattleMapView() {
         <select
           className={styles.mapSelect}
           value={session.activeBattleMapId ?? ''}
-          onChange={e => activateBattleMap(e.target.value || null)}
+          onChange={e => { const v = e.target.value; if (v) navigateToMap(v); else activateBattleMap(null); }}
         >
           <option value="">— nenhum mapa ativo —</option>
           {session.battleMaps.map(b => (
@@ -516,6 +583,8 @@ export function BattleMapView() {
                 onClick={() => selectTool('pan')} title="Mover mapa e tokens">✋</button>
               <button className={`btn btn-sm ${tool === 'measure' ? styles.btnActive : ''}`}
                 onClick={() => selectTool('measure')} title="Régua de medição">📏</button>
+              <button className={`btn btn-sm ${tool === 'marker' ? styles.btnActive : ''}`}
+                onClick={() => selectTool('marker')} title="Colocar marcador (navegação/informação)">📍</button>
               {map.fogEnabled && (
                 <>
                   <button className={`btn btn-sm ${tool === 'reveal' ? styles.btnActive : ''}`}
@@ -545,6 +614,21 @@ export function BattleMapView() {
         {map && <button className="btn btn-sm" onClick={stage.fitToScreen} title="Ajustar à tela">🔍</button>}
       </div>
 
+      {breadcrumb.length > 1 && (
+        <div className={styles.breadcrumb}>
+          {breadcrumb.map((item, i) => (
+            <span key={item.id} className={styles.breadcrumbItem}>
+              {i > 0 && <span className={styles.breadcrumbSep}>›</span>}
+              {i === breadcrumb.length - 1 ? (
+                <span className={styles.breadcrumbCurrent}>{item.name}</span>
+              ) : (
+                <button className={styles.breadcrumbLink} onClick={() => navigateToMap(item.id)}>{item.name}</button>
+              )}
+            </span>
+          ))}
+        </div>
+      )}
+
       {openPanel === 'new' && <NewMapForm onCancel={() => setOpenPanel(null)} />}
       {openPanel === 'tokens' && map && record && (
         <TokenPanel map={map} tokens={record.tokens} centerCell={centerViewCell} onClose={() => setOpenPanel(null)} />
@@ -555,10 +639,38 @@ export function BattleMapView() {
       )}
 
       <div
-        ref={stage.wrapperRef}
-        className={`${styles.canvasWrapper} ${tool !== 'pan' ? styles.crosshair : ''}`}
-        onWheel={stage.handleWheel}
+        className={styles.canvasWrapper}
+        role="img"
+        aria-label={map
+          ? `Mapa de batalha ${map.name}, ${(record?.tokens ?? []).length} token(s) no grid`
+          : 'Nenhum mapa de batalha ativo'}
       >
+        {/* Canvas Konva não expõe nós DOM — lista textual equivalente para leitores de tela */}
+        {map && (record?.tokens.length ?? 0) > 0 && (
+          <ul className="sr-only">
+            {record!.tokens.map(token => (
+              <li key={token.id}>
+                {token.name}{token.isNPC ? ' (NPC)' : ' (jogador)'}, célula {token.x + 1}, {token.y + 1}
+                {token.locked && token.peerId ? ', travado' : ''}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {/* Preview congelado do mapa anterior, cross-fade ao navegar (Fase 13) */}
+        {outgoing && (
+          <FrozenBattlePreview
+            record={outgoing.record}
+            imageEl={outgoing.imageEl}
+            className={`${styles.canvasLayer} ${outgoing.fadeOut ? styles.canvasLayerHidden : ''}`}
+          />
+        )}
+
+        <div
+          ref={stage.wrapperRef}
+          className={`${styles.canvasLayer} ${tool !== 'pan' ? styles.crosshair : ''}`}
+          onWheel={stage.handleWheel}
+        >
         {!map ? (
           <div className={styles.emptyState}>
             <span className={styles.emptyIcon}>⚔️</span>
@@ -610,6 +722,18 @@ export function BattleMapView() {
               ))}
             </Layer>
 
+            <Layer>
+              {map.markers.map(marker => (
+                <MarkerNode
+                  key={marker.id}
+                  marker={marker}
+                  map={map}
+                  stageScale={stage.stageScale}
+                  onActivate={m => setPendingMarker(m)}
+                />
+              ))}
+            </Layer>
+
             {measurement && (
               <Layer listening={false}>
                 <Line
@@ -647,7 +771,12 @@ export function BattleMapView() {
             )}
           </Stage>
         )}
+        </div>
       </div>
+
+      {pendingMarker && map && (
+        <MarkerModal map={map} marker={pendingMarker} onClose={() => setPendingMarker(null)} />
+      )}
     </div>
   );
 }

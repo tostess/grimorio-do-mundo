@@ -2,11 +2,19 @@ import type { BattleMapRecord } from './map';
 
 export type SessionRole = 'host' | 'guest' | 'offline';
 
+// Cadeia de ancestrais do mapa ativo (Fase 13) — só id+nome, nunca o BattleMapRecord completo
+export interface MapBreadcrumbItem {
+  id: string;
+  name: string;
+}
+
 export interface PeerInfo {
   peerId: string;
   playerName: string;
   characterId: string | null;
   connected: boolean;
+  // Sala de espera: jogador sinaliza que está pronto antes do mestre iniciar o combate
+  ready: boolean;
 }
 
 export interface AssignedCharacter {
@@ -71,7 +79,7 @@ export interface LogEntry {
   timestamp: string;
   peerId: string;
   playerName: string;
-  type: 'chat' | 'dice' | 'system';
+  type: 'chat' | 'dice' | 'system' | 'action';
   text: string;
   diceNotation?: string;
   diceTotal?: number;
@@ -85,7 +93,14 @@ export interface SessionSnapshot {
   audioState: AudioState;
   // Grid de batalha ativo (Fase 9) — apenas o mapa ativo vai no snapshot
   battle: BattleMapRecord | null;
+  // Cadeia de ancestrais do mapa ativo (Fase 13) — vazio quando battle é raiz ou null
+  breadcrumb: MapBreadcrumbItem[];
 }
+
+// Guest: 'connecting' (peer registrado no broker, aguardando handshake P2P com o host),
+// 'connected' (JOIN_ACCEPTED recebido), 'failed' (handshake não completou a tempo — ver
+// SessionGuest.onConnectTimeout). Host/offline sempre 'connected' (irrelevante nesses papéis).
+export type ConnectionStatus = 'connecting' | 'connected' | 'failed';
 
 export interface SessionState {
   role: SessionRole;
@@ -94,6 +109,7 @@ export interface SessionState {
   myCharacterId: string | null;
   myCharacter: AssignedCharacter | null;
   myPlayerName: string;
+  connectionStatus: ConnectionStatus;
   peers: PeerInfo[];
   assignedCharacters: Record<string, AssignedCharacter>;
   combat: CombatState;
@@ -101,6 +117,10 @@ export interface SessionState {
   // Grid de batalha (Fase 9): host mantém todos os mapas; guest só o ativo
   battleMaps: BattleMapRecord[];
   activeBattleMapId: string | null;
+  // Cadeia de ancestrais do mapa ativo (Fase 13) — replicado do snapshot no guest
+  breadcrumb: MapBreadcrumbItem[];
+  // Categorias de mapa customizadas pelo mestre, além de DEFAULT_MAP_CATEGORIES (Fase 13)
+  mapCategories: string[];
   log: LogEntry[];
   // Roster de NPCs do mestre (local, ver comentário no tipo SessionNpc)
   npcs: SessionNpc[];
@@ -113,12 +133,15 @@ export const INITIAL_SESSION_STATE: SessionState = {
   myCharacterId: null,
   myCharacter: null,
   myPlayerName: '',
+  connectionStatus: 'connected',
   peers: [],
   assignedCharacters: {},
   combat: { active: false, round: 0, currentTurnIndex: 0, entries: [] },
   audioState: { active: {} },
   battleMaps: [],
   activeBattleMapId: null,
+  breadcrumb: [],
+  mapCategories: [],
   log: [],
   npcs: [],
 };
@@ -132,6 +155,8 @@ export const INITIAL_SESSION_STATE: SessionState = {
 export interface PersistedSessionData {
   battleMaps: BattleMapRecord[];
   activeBattleMapId: string | null;
+  // Categorias de mapa customizadas pelo mestre (Fase 13)
+  mapCategories?: string[];
   // key: playerName em lowercase — permite reatribuição automática na reconexão
   assignmentsByPlayer: Record<string, AssignedCharacter>;
   log: LogEntry[];

@@ -1,5 +1,6 @@
 .shell {
   min-height: 100vh;
+  height: 100vh;
   background: var(--bg);
   display: flex;
   flex-direction: column;
@@ -75,51 +76,128 @@
   box-shadow: 0 0 5px var(--green-light);
 }
 
-.tabBar {
+/* ── Ready banner (destaque grande e chamativo) ─────────────────────────── */
+
+.readyBanner {
   display: flex;
+  justify-content: center;
+  padding: 0.6rem 1rem;
   background: var(--bg-panel);
-  border-bottom: 1px solid var(--border);
-  padding: 0 0.5rem;
+  border-bottom: 1px solid var(--border-gold);
   flex-shrink: 0;
 }
 
-.tab {
-  padding: 0.6rem 1rem;
-  font-size: 0.85rem;
-  color: var(--text-muted);
-  background: none;
+@keyframes pulse-ready {
+  0%, 100% { box-shadow: 0 0 10px rgba(58, 144, 80, 0.45); }
+  50% { box-shadow: 0 0 22px rgba(58, 144, 80, 0.8); }
+}
+
+.readyBtnBig {
+  padding: 0.7rem 2.25rem;
+  font-size: 1rem;
+  font-weight: 700;
+  border-radius: 999px;
   border: none;
-  border-bottom: 2px solid transparent;
+  background: linear-gradient(135deg, var(--green-light), var(--green));
+  color: #fff;
   cursor: pointer;
-  transition: color var(--transition), border-color var(--transition);
+  letter-spacing: 0.02em;
+  animation: pulse-ready 2s ease-in-out infinite;
+  transition: transform var(--transition);
 }
-.tab:hover { color: var(--text); }
-.tabActive {
-  color: var(--gold);
-  border-bottom-color: var(--gold);
+.readyBtnBig:hover { transform: translateY(-1px); }
+.readyBtnBig:active { transform: translateY(1px); }
+
+.readyBtnBigActive {
+  background: var(--bg-card);
+  color: var(--green-light);
+  border: 2px solid var(--green-light);
+  animation: none;
+  box-shadow: 0 0 8px rgba(58, 144, 80, 0.3);
 }
 
-.main {
+/* ── Tela de conexão (conectando / falhou) ───────────────────────────────── */
+
+.connectScreen {
   flex: 1;
-  overflow-y: auto;
-}
-
-/* When map tab is active, canvas must fill the area — no scroll, use flex column */
-.mainMap {
-  overflow: hidden;
   display: flex;
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 2rem;
+  text-align: center;
+  color: var(--text-muted);
 }
 
-.emptyState,
-.characterView {
-  max-width: 900px;
-  margin: 0 auto;
-  padding: 1rem;
+.connectScreen h2 {
+  color: var(--gold);
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.connectScreen p {
+  max-width: 480px;
+  line-height: 1.6;
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.connectSpinner {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 3px solid var(--border);
+  border-top-color: var(--gold);
+  animation: connect-spin 0.9s linear infinite;
+}
+
+@keyframes connect-spin {
+  to { transform: rotate(360deg); }
+}
+
+.connectFailIcon {
+  font-size: 2.5rem;
+}
+
+.connectActions {
+  display: flex;
+  gap: 0.6rem;
+  margin-top: 0.5rem;
+}
+
+/* ── Layout principal: ficha | mapa | log+chat (mesma convenção do MasterDashboard) ── */
+
+.panels {
+  display: grid;
+  grid-template-columns: 280px 1fr 300px;
+  gap: 0.75rem;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0.75rem;
+}
+
+@media (max-width: 900px) {
+  .panels {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+}
+
+/* ── Character Panel (esquerda) ──────────────────────────────────────────── */
+
+.characterPanel {
+  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
 }
 
 .emptyState {
   color: var(--text-muted);
+  padding: 1rem;
 }
 
 .emptyState h2 {
@@ -129,15 +207,17 @@
 
 .charHero {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 1rem;
+  text-align: center;
+  gap: 0.5rem;
   padding: 1rem;
   background: var(--bg-panel);
   border: 1px solid var(--border-gold);
   border-radius: 8px;
 }
 
-.portrait {
+.portraitLg {
   width: 64px;
   height: 64px;
   border-radius: 50%;
@@ -154,6 +234,28 @@
   overflow: hidden;
 }
 
+.portrait {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--bg-hover);
+  border: 1.5px solid var(--border-gold);
+  color: var(--gold);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+  font-family: serif;
+  font-weight: 700;
+}
+
+.portraitSmall {
+  width: 30px;
+  height: 30px;
+  font-size: 0.72rem;
+}
+
 .portraitImg {
   width: 100%;
   height: 100%;
@@ -162,24 +264,23 @@
 }
 
 .heroInfo {
-  flex: 1;
   min-width: 0;
 }
 
 .charHero h2 {
   margin: 0;
   color: var(--gold);
+  font-size: 1.1rem;
 }
 
 .charHero p {
-  margin: 0.35rem 0 0;
+  margin: 0.3rem 0 0;
   color: var(--text-muted);
+  font-size: 0.82rem;
 }
 
 .hpBlock {
-  margin-left: auto;
-  flex-shrink: 0;
-  width: 150px;
+  margin: 0.6rem 0;
   padding: 0.55rem 0.65rem;
   border: 1px solid rgba(96, 190, 140, 0.35);
   border-radius: 8px;
@@ -191,7 +292,7 @@
   font-weight: 700;
   font-size: 0.82rem;
   margin-bottom: 0.35rem;
-  text-align: right;
+  text-align: center;
 }
 
 .hpBar {
@@ -211,8 +312,8 @@
 
 .statGrid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.75rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
   margin: 0.75rem 0;
 }
 
@@ -224,7 +325,7 @@
 }
 
 .statGrid > div {
-  padding: 0.85rem;
+  padding: 0.65rem;
 }
 
 .statGrid span,
@@ -234,19 +335,20 @@
 
 .statGrid strong {
   display: block;
-  margin-top: 0.25rem;
+  margin-top: 0.2rem;
   color: var(--text);
-  font-size: 1.25rem;
+  font-size: 1.05rem;
 }
 
 .panel {
-  padding: 1rem;
-  margin-top: 0.75rem;
+  padding: 0.85rem;
+  margin-top: 0.65rem;
 }
 
 .panel h3 {
-  margin: 0 0 0.75rem;
+  margin: 0 0 0.65rem;
   color: var(--gold);
+  font-size: 0.88rem;
 }
 
 .badges {
@@ -260,18 +362,20 @@
   border: 1px solid var(--red-light);
   border-radius: 999px;
   color: var(--red-light);
+  font-size: 0.78rem;
 }
 
 .rows {
   display: grid;
-  gap: 0.5rem;
+  gap: 0.4rem;
 }
 
 .row {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  gap: 1rem;
-  padding: 0.55rem 0;
+  gap: 0.6rem;
+  padding: 0.5rem 0;
   border-bottom: 1px solid var(--border);
 }
 
@@ -279,28 +383,313 @@
   border-bottom: 0;
 }
 
-.row span {
-  color: var(--text-muted);
-  text-align: right;
+.rowInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
 }
 
-@media (max-width: 640px) {
-  .charHero,
-  .row {
-    align-items: flex-start;
-    flex-direction: column;
-  }
+.row span {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
 
-  .hpBlock {
-    margin-left: 0;
-    width: 100%;
-  }
+/* ── Side Panel (direita): peers, iniciativa, log, chat, dados ──────────── */
 
-  .statGrid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.sidePanel {
+  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
 
-  .row span {
-    text-align: left;
-  }
+.panelBlock {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  flex-shrink: 0;
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+}
+
+.sectionChevron {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.sectionTitle {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--gold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-family: serif;
+}
+
+.empty {
+  color: var(--text-dim);
+  font-size: 0.82rem;
+  font-style: italic;
+  margin: 0;
+}
+
+/* ── Peers ────────────────────────────────────────────────────────────────── */
+
+.peerList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.peerItem {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.peerItem:last-child { border-bottom: none; }
+
+.peerDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--green-light);
+  flex-shrink: 0;
+}
+
+.peerDotHost { background: var(--gold); }
+
+.peerName {
+  flex: 1;
+  font-size: 0.85rem;
+  color: var(--text);
+  min-width: 0;
+}
+
+.peerCharacter {
+  width: 100%;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.peerOffline {
+  font-size: 0.68rem;
+  color: var(--gold-light);
+}
+.peerReady { font-size: 0.8rem; }
+.peerNotReady { font-size: 0.8rem; opacity: 0.5; }
+
+/* ── Initiative (guest, read-only) ───────────────────────────────────────── */
+
+.currentTurnGuest {
+  background: rgba(201, 168, 76, 0.1);
+  border: 1px solid var(--border-gold);
+  border-radius: 6px;
+  padding: 0.4rem 0.75rem;
+  font-size: 0.8rem;
+  color: var(--gold-light);
+  text-align: center;
+}
+
+.initiativeList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.initiativeItem {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.5rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-size: 0.78rem;
+  flex-wrap: wrap;
+}
+.initiativeActive {
+  border-color: var(--gold);
+  background: rgba(201, 168, 76, 0.08);
+}
+
+.iniIni {
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-family: monospace;
+  color: var(--gold);
+  min-width: 20px;
+  text-align: center;
+}
+.iniName { flex: 1; color: var(--text); font-weight: 500; min-width: 0; }
+.iniHp { font-size: 0.7rem; font-family: monospace; color: var(--text-muted); }
+.iniConds {
+  font-size: 0.65rem;
+  color: #e08080;
+  background: rgba(139, 42, 42, 0.25);
+  border: 1px solid var(--red);
+  border-radius: 3px;
+  padding: 0.05rem 0.3rem;
+}
+.iniTurnArrow { font-size: 0.8rem; color: var(--gold); font-weight: 700; flex-shrink: 0; }
+
+/* ── Log de interações / Chat ────────────────────────────────────────────── */
+
+.logList {
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.logEntry {
+  display: flex;
+  gap: 0.5rem;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  padding: 0.2rem 0;
+}
+
+.log_system { color: var(--text-muted); }
+.log_chat   { color: var(--text); }
+.log_dice   { color: var(--gold-light); }
+.log_action { color: var(--accent-lighter); }
+
+.logTime {
+  flex-shrink: 0;
+  color: var(--text-dim);
+  font-family: monospace;
+  font-size: 0.68rem;
+  padding-top: 0.1rem;
+}
+
+.logText { flex: 1; }
+
+.chatForm {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.chatInput {
+  flex: 1;
+  font-size: 0.82rem;
+  padding: 0.35rem 0.55rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  min-width: 0;
+}
+.chatInput:focus { outline: none; border-color: var(--gold-dark); }
+
+/* ── Dice roller ──────────────────────────────────────────────────────────── */
+
+.diceRoller {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.quickDice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.dieBadge {
+  font-size: 0.72rem !important;
+  padding: 0.18rem 0.5rem !important;
+  font-family: monospace;
+  background: var(--bg-card) !important;
+  border: 1px solid var(--border) !important;
+  color: var(--gold) !important;
+}
+.dieBadge:hover {
+  border-color: var(--gold-dark) !important;
+  background: var(--bg-hover) !important;
+}
+
+.diceForm {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.diceInput {
+  flex: 1;
+  font-size: 0.85rem;
+  font-family: monospace;
+  padding: 0.35rem 0.55rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  min-width: 0;
+}
+.diceInput:focus { outline: none; border-color: var(--gold-dark); }
+
+.diceInputError { border-color: var(--red-light) !important; }
+
+.diceResult {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.45rem 0.65rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border-gold);
+  border-radius: 6px;
+}
+
+.diceTotal {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--gold-light);
+  font-family: serif;
+  line-height: 1;
+}
+
+.diceBreakdown {
+  font-size: 0.75rem;
+  font-family: monospace;
+  color: var(--text-muted);
+}
+
+.diceError {
+  font-size: 0.74rem;
+  color: var(--red-light);
+  margin: 0;
+}
+
+/* ── Ações ────────────────────────────────────────────────────────────────── */
+
+.actions {
+  display: flex;
+  justify-content: center;
+  padding: 0.25rem 0 0.5rem;
+  flex-shrink: 0;
 }

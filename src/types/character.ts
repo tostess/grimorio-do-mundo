@@ -103,6 +103,26 @@ export const CONDITION_LABELS: Record<Condition5e, string> = {
   restrained: 'Contido', stunned: 'Atordoado', unconscious: 'Inconsciente',
 };
 
+// Descrição mecânica curta de cada condição (SRD) — usada em tooltips (title) para
+// que o mestre/jogador não precise abrir um livro à parte para lembrar o efeito
+export const CONDITION_DESCRIPTIONS: Record<Condition5e, string> = {
+  blinded: 'Não pode ver; falha automaticamente em testes que exijam visão. Ataques contra a criatura têm vantagem; os dela têm desvantagem.',
+  charmed: 'Não pode atacar o enfeitiçador nem alvejá-lo com efeitos nocivos. O enfeitiçador tem vantagem em testes sociais contra ela.',
+  deafened: 'Não pode ouvir; falha automaticamente em testes que exijam audição.',
+  exhaustion: 'Níveis acumulativos (1-6): penalidades crescentes em testes, velocidade, HP máximo, até a morte no nível 6.',
+  frightened: 'Desvantagem em testes e ataques enquanto a fonte do medo estiver visível; não pode se aproximar dela voluntariamente.',
+  grappled: 'Velocidade 0; termina se quem agarrou for incapacitado ou a criatura sair do alcance.',
+  incapacitated: 'Não pode realizar ações nem reações.',
+  invisible: 'Impossível de ver sem magia ou sentido especial; ataques dela têm vantagem, ataques contra ela têm desvantagem.',
+  paralyzed: 'Incapacitada, não pode se mover ou falar; falha automaticamente em testes de FOR/DES; ataques contra ela acertam automaticamente e são críticos a até 1,5 m.',
+  petrified: 'Transformada em substância sólida (pedra); incapacitada, não sabe de nada ao redor; resistente a todo dano; imune a veneno e doença.',
+  poisoned: 'Desvantagem em jogadas de ataque e testes de habilidade.',
+  prone: 'Só pode se arrastar ou gastar metade do movimento para ficar em pé; desvantagem em ataques; ataques corpo a corpo contra ela têm vantagem (à distância, desvantagem).',
+  restrained: 'Velocidade 0; desvantagem em ataques e testes de DES (salvaguardas); ataques contra a criatura têm vantagem.',
+  stunned: 'Incapacitada, não pode se mover, fala titubeante; falha automaticamente em testes de FOR/DES; ataques contra ela têm vantagem.',
+  unconscious: 'Incapacitada, não pode se mover ou falar, larga o que segura, cai prona; falha automaticamente em testes de FOR/DES; ataques contra ela têm vantagem e são críticos a até 1,5 m.',
+};
+
 // ── Class Resources ───────────────────────────────────────────────────────────
 
 export interface ClassResource {

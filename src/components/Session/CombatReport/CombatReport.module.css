@@ -1,0 +1,146 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.8);
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.modal {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-gold);
+  border-radius: var(--radius-lg);
+  width: 100%;
+  max-width: 560px;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding: 1.25rem;
+  overflow-y: auto;
+  box-shadow: 0 24px 80px var(--shadow);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.header h2 {
+  font-size: 1.05rem;
+  color: var(--gold);
+  font-family: serif;
+  margin: 0;
+}
+
+.closeBtn {
+  color: var(--text-muted);
+  font-size: 16px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  transition: color 0.15s, background 0.15s;
+}
+.closeBtn:hover { color: var(--text); background: var(--bg-hover); }
+
+.resultLine {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+.resultLine strong { color: var(--gold-light); }
+
+.table {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.5rem;
+}
+.tableHeadRow,
+.tableRow {
+  display: grid;
+  grid-template-columns: 1.4fr 1.2fr 0.8fr;
+  gap: 0.5rem;
+  align-items: center;
+}
+.tableHeadRow {
+  font-size: 0.65rem;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 0 0.3rem;
+}
+.tableRow {
+  font-size: 0.82rem;
+  background: var(--bg-card);
+  border-radius: 4px;
+  padding: 0.4rem 0.3rem;
+}
+.rowName { display: flex; align-items: center; gap: 0.35rem; color: var(--text); }
+.npcTag {
+  font-size: 0.6rem;
+  background: rgba(107, 58, 138, 0.4);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  padding: 0.05rem 0.3rem;
+  /* --accent-light sozinho fica com contraste ~2.6:1 aqui — abaixo do mínimo AA de 4.5:1 */
+  color: var(--accent-lighter);
+}
+.rowHp { font-family: monospace; color: var(--text-muted); display: flex; gap: 0.35rem; align-items: center; }
+.dmgTag { color: #e08080; font-size: 0.72rem; }
+.healTag { color: #80c090; font-size: 0.72rem; }
+.statusOk { color: var(--green-light); font-size: 0.75rem; }
+/* --red-light sozinho fica ~3.3:1 aqui — usa o mesmo vermelho claro do dmgTag (passa ~5:1) */
+.statusDown { color: #e08080; font-size: 0.75rem; }
+
+.notesLabel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.notesArea {
+  font-size: 0.85rem;
+  padding: 0.5rem 0.6rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  resize: vertical;
+  text-transform: none;
+  letter-spacing: normal;
+  font-family: inherit;
+}
+.notesArea:focus { outline: none; border-color: var(--gold-dark); }
+
+.previewBox {
+  background: rgba(201, 168, 76, 0.06);
+  border: 1px dashed var(--border-gold);
+  border-radius: 6px;
+  padding: 0.6rem 0.75rem;
+}
+.previewLabel {
+  font-size: 0.65rem;
+  color: var(--gold);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.previewText {
+  margin: 0.3rem 0 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}

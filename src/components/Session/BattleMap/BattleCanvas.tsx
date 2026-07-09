@@ -1,8 +1,8 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { Shape, Rect, Line, Circle, Text, Group, Image as KonvaImage } from 'react-konva';
+import { Stage, Layer, Shape, Rect, Line, Circle, Text, Group, Image as KonvaImage } from 'react-konva';
 import type Konva from 'konva';
 import type { KonvaEventObject } from 'konva/lib/Node';
-import type { BattleMap, MapToken, FogCell } from '../../../types/map';
+import type { BattleMap, BattleMapRecord, MapToken, FogCell, MapMarker } from '../../../types/map';
 import { cellCenter, pointToCell, gridDims, hexCornerPoints } from '../../../utils/gridMath';
 
 // ── Pan/zoom imperativo (mesmo padrão do WorldMap: Stage nunca controlado por props) ──
@@ -314,5 +314,121 @@ export function BattleTokenNode({
         listening={false}
       />
     </Group>
+  );
+}
+
+// ── Marcador de navegação/informação (Fase 13) ────────────────────────────────
+// x/y são fração 0–1 da imagem (sobrevive à troca de imagem) — não usam a grade de células
+
+export function MarkerNode({
+  marker, map, stageScale, onActivate,
+}: {
+  marker: MapMarker;
+  map: BattleMap;
+  stageScale: number;
+  onActivate?: (marker: MapMarker) => void;
+}) {
+  const x = marker.x * map.width;
+  const y = marker.y * map.height;
+  const r = Math.max(11, map.cellSize * 0.3);
+  const labelFs = Math.max(8, Math.min(12 / stageScale, map.cellSize * 0.22));
+
+  const handleActivate = onActivate
+    ? (e: KonvaEventObject<MouseEvent | TouchEvent>) => {
+        e.cancelBubble = true; // evita que o clique também dispare a criação de um novo marcador no Stage
+        onActivate(marker);
+      }
+    : undefined;
+
+  // mousedown/touchstart bubbla ANTES do onClick/onTap — sem interrompê-lo aqui, o
+  // handlePointerDown do Stage (modo 'marker') criaria um marcador novo por baixo deste
+  const stopBubble = (e: KonvaEventObject<MouseEvent | TouchEvent>) => { e.cancelBubble = true; };
+
+  return (
+    <Group
+      x={x}
+      y={y}
+      onMouseDown={stopBubble}
+      onTouchStart={stopBubble}
+      onClick={handleActivate}
+      onTap={handleActivate}
+    >
+      <Circle
+        radius={r}
+        fill={marker.color}
+        stroke="#fff"
+        strokeWidth={2 / stageScale}
+        shadowBlur={6}
+        shadowOpacity={0.6}
+        opacity={marker.visibility === 'hidden' ? 0.45 : 1}
+        dash={marker.visibility === 'hidden' ? [4 / stageScale, 3 / stageScale] : undefined}
+      />
+      <Text
+        text={marker.icon}
+        fontSize={r * 1.1}
+        align="center"
+        verticalAlign="middle"
+        width={r * 2}
+        height={r * 2}
+        offsetX={r}
+        offsetY={r}
+        listening={false}
+      />
+      <Text
+        text={marker.label}
+        fontSize={labelFs}
+        fill="#fff"
+        align="center"
+        width={map.cellSize * 4}
+        offsetX={map.cellSize * 2}
+        y={r + 3 / stageScale}
+        shadowColor="#000"
+        shadowBlur={3}
+        listening={false}
+      />
+    </Group>
+  );
+}
+
+// ── Preview congelado (Fase 13) ────────────────────────────────────────────────
+// Snapshot não-interativo do mapa anterior, usado no cross-fade ao navegar entre
+// mapas (hierarquia via marcador) — nenhum handler de pan/zoom/drag, só visual
+
+export function FrozenBattlePreview({
+  record, imageEl, className,
+}: {
+  record: BattleMapRecord;
+  imageEl: HTMLImageElement | null;
+  className?: string;
+}) {
+  const stage = useBattleStage(record.map.width, record.map.height);
+  return (
+    <div ref={stage.wrapperRef} className={className} style={{ position: 'absolute', inset: 0 }}>
+      <Stage width={stage.canvasSize.w} height={stage.canvasSize.h} listening={false}>
+        <Layer>
+          {imageEl
+            ? <KonvaImage image={imageEl} width={record.map.width} height={record.map.height} />
+            : <Rect x={0} y={0} width={record.map.width} height={record.map.height} fill="#141420" />}
+          <GridShape map={record.map} />
+        </Layer>
+        {record.map.fogEnabled && (
+          <Layer listening={false}>
+            <FogShapes map={record.map} revealed={record.revealed} opacity={0.5} />
+          </Layer>
+        )}
+        <Layer>
+          {record.tokens.map(token => (
+            <BattleTokenNode
+              key={token.id}
+              token={token}
+              map={record.map}
+              stageScale={stage.stageScale}
+              draggable={false}
+              isActiveTurn={false}
+            />
+          ))}
+        </Layer>
+      </Stage>
+    </div>
   );
 }

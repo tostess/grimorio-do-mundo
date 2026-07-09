@@ -355,6 +355,28 @@
   gap: 0.35rem;
 }
 
+.connStatusRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.disconnectedTag {
+  font-size: 0.7rem;
+  color: #e8c66e;
+}
+.readyTag {
+  font-size: 0.72rem;
+  color: #8fd6a3;
+  align-self: flex-start;
+}
+.notReadyTag {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  align-self: flex-start;
+}
+
 .dmgForm {
   display: flex;
   gap: 0.35rem;
@@ -499,7 +521,8 @@
   border: 1px solid var(--accent);
   border-radius: 3px;
   padding: 0.05rem 0.3rem;
-  color: var(--accent-light);
+  /* --accent-light sozinho fica com contraste ~2.6:1 aqui — abaixo do mínimo AA de 4.5:1 */
+  color: var(--accent-lighter);
   flex-shrink: 0;
 }
 .activeTick {
@@ -676,6 +699,7 @@
 .log_system { color: var(--text-muted); }
 .log_chat { color: var(--text); }
 .log_dice { color: var(--gold-light); }
+.log_action { color: var(--accent-lighter); }
 
 .logTime {
   flex-shrink: 0;

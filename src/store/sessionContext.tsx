@@ -4,18 +4,35 @@ import {
 } from 'react';
 import type {
   SessionState, SessionRole, PeerInfo, SessionSnapshot, LogEntry,
-  CombatState, InitiativeEntry, AssignedCharacter, SessionRecord, SessionNpc,
+  CombatState, InitiativeEntry, AssignedCharacter, SessionRecord, SessionNpc, MapBreadcrumbItem,
 } from '../types/session';
 import type { SessionMessage } from '../net/protocol';
+import { CONDITION_LABELS } from '../types/character';
 import type { BattleMap, BattleMapRecord, MapToken, FogCell } from '../types/map';
+import { DEFAULT_MAP_CATEGORIES } from '../types/map';
 import { SessionHost } from '../net/SessionHost';
 import { SessionGuest } from '../net/SessionGuest';
 import { generateShortCode } from '../net/qr';
 import { INITIAL_SESSION_STATE } from '../types/session';
 import { audioManager, type PlayOptions } from '../utils/audio';
 import { addAudioDB, type AudioMeta } from '../utils/audioStorage';
-import { addMapImageDB } from '../utils/mapStorage';
+import { addMapImageDB, getMapImageDB } from '../utils/mapStorage';
 import { upsertSessionDB } from '../utils/storageDB';
+
+// Cadeia de ancestrais (id+nome) do mapId até a raiz, na ordem raiz → atual (Fase 13)
+export function computeBreadcrumb(records: BattleMapRecord[], mapId: string | null): MapBreadcrumbItem[] {
+  if (!mapId) return [];
+  const byId = new Map(records.map(r => [r.map.id, r.map]));
+  const chain: MapBreadcrumbItem[] = [];
+  const seen = new Set<string>();
+  let cur = byId.get(mapId);
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    chain.unshift({ id: cur.id, name: cur.name });
+    cur = cur.parentMapId ? byId.get(cur.parentMapId) : undefined;
+  }
+  return chain;
+}
 
 // ── Dice parser ───────────────────────────────────────────────────────────────
 
@@ -63,6 +80,7 @@ function base64ToArrayBuffer(base64: string): ArrayBuffer {
 type SessionAction =
   | { type: 'OPEN'; code: string }
   | { type: 'JOIN'; hostPeerId: string; myPeerId: string; playerName: string }
+  | { type: 'CONNECT_TIMEOUT' }
   | { type: 'SET_MY_PEER_ID'; peerId: string }
   | { type: 'SET_PEERS'; peers: PeerInfo[] }
   | { type: 'APPLY_SNAPSHOT'; snapshot: SessionSnapshot }
@@ -74,7 +92,7 @@ type SessionAction =
   | { type: 'ADVANCE_TURN'; currentTurnIndex: number; round: number }
   | { type: 'SET_AUDIO_TRACK'; trackId: string; state: { playing: boolean; volume: number; loop: boolean } }
   | { type: 'CLEAR_AUDIO_TRACK'; trackId: string }
-  | { type: 'RESTORE_SESSION'; battleMaps: BattleMapRecord[]; activeBattleMapId: string | null; log: LogEntry[]; npcs: SessionNpc[] }
+  | { type: 'RESTORE_SESSION'; battleMaps: BattleMapRecord[]; activeBattleMapId: string | null; log: LogEntry[]; npcs: SessionNpc[]; mapCategories: string[] }
   | { type: 'ADD_BATTLE_MAP'; record: BattleMapRecord }
   | { type: 'DELETE_BATTLE_MAP'; mapId: string }
   | { type: 'SET_ACTIVE_BATTLE_MAP'; mapId: string | null }
@@ -82,10 +100,12 @@ type SessionAction =
   | { type: 'SET_BATTLE_TOKENS'; mapId: string; tokens: MapToken[] }
   | { type: 'MOVE_BATTLE_TOKEN'; tokenId: string; x: number; y: number }
   | { type: 'SET_FOG'; mapId: string; revealed: FogCell[] }
-  | { type: 'APPLY_BATTLE'; battle: BattleMapRecord | null }
+  | { type: 'APPLY_BATTLE'; battle: BattleMapRecord | null; breadcrumb: MapBreadcrumbItem[] }
+  | { type: 'ADD_MAP_CATEGORY'; category: string }
   | { type: 'ADD_NPC'; npc: SessionNpc }
   | { type: 'UPDATE_NPC'; id: string; patch: Partial<SessionNpc> }
   | { type: 'DELETE_NPC'; id: string }
+  | { type: 'MIGRATE_PEER'; oldPeerId: string; newPeerId: string }
   | { type: 'RESET' };
 
 // Reaproveitada pelo reducer (UPDATE_ENTRY) e por applyHp/applyConditions, que precisam
@@ -142,16 +162,62 @@ function computeEntryOrPeerPatch(
   return { combat, assignedCharacters, myCharacter };
 }
 
-// Sessões retomadas de antes de MapToken.locked/avatarDataUrl existirem: aplica defaults
+// Nome legível para logar HP/condição — entryId é peerId (jogador) ou id de InitiativeEntry (NPC ad-hoc)
+function resolveEntryName(
+  state: Pick<SessionState, 'combat' | 'assignedCharacters'>,
+  entryId: string,
+): string {
+  return state.combat.entries.find(e => e.id === entryId)?.name
+    ?? state.assignedCharacters[entryId]?.name
+    ?? 'Personagem';
+}
+
+// Sessões retomadas de antes de MapToken.locked/avatarDataUrl (Fase 11) ou
+// BattleMap.parentMapId/category/markers (Fase 13) existirem: aplica defaults
 function normalizeBattleMaps(records: BattleMapRecord[]): BattleMapRecord[] {
   return records.map(r => ({
     ...r,
+    map: {
+      ...r.map,
+      parentMapId: r.map.parentMapId ?? null,
+      category: r.map.category ?? DEFAULT_MAP_CATEGORIES[0],
+      markers: r.map.markers ?? [],
+    },
     tokens: r.tokens.map(t => ({
       ...t,
       locked: t.locked ?? Boolean(t.peerId),
       avatarDataUrl: t.avatarDataUrl ?? null,
     })),
   }));
+}
+
+// Reconexão graciosa: PeerJS atribui um peerId novo a cada conexão, então quando o
+// SessionHost reconhece "o mesmo jogador voltou" (por nome), tudo que referenciava o
+// peerId antigo precisa apontar para o novo — ficha atribuída, entrada de iniciativa
+// (id === peerId para jogadores, ver InitiativeTracker.openSetup) e o dono do token no mapa
+function migratePeerId(
+  state: Pick<SessionState, 'assignedCharacters' | 'combat' | 'battleMaps'>,
+  oldPeerId: string,
+  newPeerId: string,
+): { assignedCharacters: Record<string, AssignedCharacter>; combat: CombatState; battleMaps: BattleMapRecord[] } {
+  const assignedCharacters = { ...state.assignedCharacters };
+  const char = assignedCharacters[oldPeerId];
+  if (char) {
+    delete assignedCharacters[oldPeerId];
+    assignedCharacters[newPeerId] = char;
+  }
+
+  const entries = state.combat.entries.map(e =>
+    e.peerId === oldPeerId ? { ...e, id: newPeerId, peerId: newPeerId } : e,
+  );
+  const combat: CombatState = { ...state.combat, entries };
+
+  const battleMaps = state.battleMaps.map(b => ({
+    ...b,
+    tokens: b.tokens.map(t => t.peerId === oldPeerId ? { ...t, peerId: newPeerId } : t),
+  }));
+
+  return { assignedCharacters, combat, battleMaps };
 }
 
 function sessionReducer(state: SessionState, action: SessionAction): SessionState {
@@ -165,20 +231,27 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
         hostPeerId: action.hostPeerId,
         myPeerId: action.myPeerId,
         myPlayerName: action.playerName,
+        connectionStatus: 'connecting',
       };
+    case 'CONNECT_TIMEOUT':
+      // Só rebaixa para 'failed' se ainda não tiver conectado — evita corrida com um
+      // JOIN_ACCEPTED que chegue bem na hora em que o timeout dispara
+      return state.connectionStatus === 'connected' ? state : { ...state, connectionStatus: 'failed' };
     case 'SET_MY_PEER_ID':
       return { ...state, myPeerId: action.peerId };
     case 'SET_PEERS':
       return { ...state, peers: action.peers };
     case 'APPLY_SNAPSHOT': {
-      const { battle, ...rest } = action.snapshot;
+      const { battle, breadcrumb, ...rest } = action.snapshot;
       const myPeerId = state.myPeerId;
       const myPeer = myPeerId ? action.snapshot.peers.find(p => p.peerId === myPeerId) : undefined;
       return {
         ...state,
         ...rest,
+        connectionStatus: 'connected',
         battleMaps: battle ? [battle] : [],
         activeBattleMapId: battle?.map.id ?? null,
+        breadcrumb: breadcrumb ?? [],
         myCharacterId: myPeer?.characterId ?? state.myCharacterId,
         myCharacter: myPeerId ? action.snapshot.assignedCharacters[myPeerId] ?? null : state.myCharacter,
       };
@@ -227,6 +300,7 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
         activeBattleMapId: action.activeBattleMapId,
         log: [...action.log].slice(0, 200),
         npcs: action.npcs,
+        mapCategories: action.mapCategories,
       };
     case 'ADD_BATTLE_MAP':
       return {
@@ -234,12 +308,17 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
         battleMaps: [...state.battleMaps, action.record],
         activeBattleMapId: action.record.map.id,
       };
-    case 'DELETE_BATTLE_MAP':
+    case 'DELETE_BATTLE_MAP': {
+      // Filhos do mapa excluído viram raiz (parentMapId: null) — nenhum mapa é perdido
+      const battleMaps = state.battleMaps
+        .filter(b => b.map.id !== action.mapId)
+        .map(b => b.map.parentMapId === action.mapId ? { ...b, map: { ...b.map, parentMapId: null } } : b);
       return {
         ...state,
-        battleMaps: state.battleMaps.filter(b => b.map.id !== action.mapId),
+        battleMaps,
         activeBattleMapId: state.activeBattleMapId === action.mapId ? null : state.activeBattleMapId,
       };
+    }
     case 'SET_ACTIVE_BATTLE_MAP':
       return { ...state, activeBattleMapId: action.mapId };
     case 'UPDATE_BATTLE_MAP':
@@ -280,13 +359,22 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
         ...state,
         battleMaps: action.battle ? [action.battle] : [],
         activeBattleMapId: action.battle?.map.id ?? null,
+        breadcrumb: action.breadcrumb,
       };
+    case 'ADD_MAP_CATEGORY':
+      return state.mapCategories.includes(action.category)
+        ? state
+        : { ...state, mapCategories: [...state.mapCategories, action.category] };
     case 'ADD_NPC':
       return { ...state, npcs: [...state.npcs, action.npc] };
     case 'UPDATE_NPC':
       return { ...state, npcs: state.npcs.map(n => n.id === action.id ? { ...n, ...action.patch } : n) };
     case 'DELETE_NPC':
       return { ...state, npcs: state.npcs.filter(n => n.id !== action.id) };
+    case 'MIGRATE_PEER': {
+      const { assignedCharacters, combat, battleMaps } = migratePeerId(state, action.oldPeerId, action.newPeerId);
+      return { ...state, assignedCharacters, combat, battleMaps };
+    }
     case 'RESET':
       return INITIAL_SESSION_STATE;
     default:
@@ -315,6 +403,8 @@ interface SessionContextType {
   sendMessage: (msg: SessionMessage) => void;
   broadcastFromHost: (msg: SessionMessage, excludePeer?: string) => void;
   rollDice: (notation: string) => DiceResult | null;
+  sendChatMessage: (text: string) => void;
+  sendPlayerAction: (text: string) => void;
   // Combat (host only)
   startCombat: (entries: InitiativeEntry[]) => void;
   endCombat: () => void;
@@ -322,6 +412,9 @@ interface SessionContextType {
   applyHp: (entryId: string, hp: number) => void;
   applyConditions: (entryId: string, conditions: string[]) => void;
   assignCharacter: (peerId: string, characterId: string | null, character: AssignedCharacter | null) => void;
+  // Sala de espera (guest) / limpeza manual de peer (host)
+  setReady: (ready: boolean) => void;
+  removePeer: (peerId: string) => void;
   // Grid de batalha (Fase 9)
   createBattleMap: (map: BattleMap, tokens?: MapToken[]) => void;
   activateBattleMap: (mapId: string | null) => void;
@@ -330,7 +423,10 @@ interface SessionContextType {
   setBattleTokens: (mapId: string, tokens: MapToken[]) => void;
   moveBattleToken: (tokenId: string, x: number, y: number) => void;
   setFogCells: (mapId: string, revealed: FogCell[]) => void;
-  pushBattleMapImage: (imageRefId: string, mime: string, buffer: ArrayBuffer) => Promise<void>;
+  pushBattleMapImage: (imageRefId: string, mime: string, buffer: ArrayBuffer, peerIds?: string[]) => Promise<void>;
+  // Mapas hierárquicos (Fase 13): navegação do mestre entre mapa-pai/filho via marcador
+  navigateToMap: (mapId: string) => void;
+  addMapCategory: (category: string) => void;
   // Roster de NPCs (só do mestre, local — nunca sincronizado com guests)
   addNpc: (npc: Omit<SessionNpc, 'id'>) => void;
   updateNpc: (id: string, patch: Partial<SessionNpc>) => void;
@@ -367,6 +463,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   sessionRef.current = session;
   const pendingTransfersRef = useRef<Map<string, PendingTransfer>>(new Map());
   const pendingMapChunksRef = useRef<Map<string, { chunks: Map<number, string>; totalChunks: number; mime: string }>>(new Map());
+  // Rastreia quais imageRefId de mapa cada peer já recebeu (Fase 13) — evita reenviar a
+  // mesma imagem repetidamente ao navegar entre mapas já vistos; perdido ao recarregar a
+  // página do host (aceitável: pior caso é reenviar, nunca falhar em enviar)
+  const sentImageRefIdsRef = useRef<Map<string, Set<string>>>(new Map());
+  // _ensureImageSent é definida depois de openSession — ref para uso no onPeersChange
+  const ensureImageSentRef = useRef<((imageRefId: string) => Promise<void>) | null>(null);
+
+  // ── Reconexão graciosa (guest) ───────────────────────────────────────────────
+  // true só quando o próprio guest pediu para sair (closeSession) — distingue de uma queda de rede
+  const intentionalDisconnectRef = useRef(false);
+  const reconnectAttemptsRef = useRef(0);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // joinSession é definida mais abaixo — ref para poder chamá-la de dentro do próprio onDisconnect
+  const joinSessionRef = useRef<((hostId: string, playerName: string) => void) | null>(null);
+  const MAX_RECONNECT_ATTEMPTS = 5;
 
   // ── Sessão retomável (Fase 9.5) — só existe quando o host abriu com worldId ──
   const sessionMetaRef = useRef<{ id: string; worldId: string; name: string; code: string; createdAt: string } | null>(null);
@@ -393,6 +504,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       data: {
         battleMaps: cur.battleMaps,
         activeBattleMapId: cur.activeBattleMapId,
+        mapCategories: cur.mapCategories,
         assignmentsByPlayer: assignmentsRef.current,
         log: cur.log.slice(0, 100),
         npcs: cur.npcs,
@@ -463,6 +575,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       combat: { active: false, round: 0, currentTurnIndex: 0, entries: [] },
       audioState: { active: {} },
       battle: resumedBattle,
+      breadcrumb: computeBreadcrumb(normalizedBattleMaps, resumedBattle?.map.id ?? null),
     };
 
     hostRef.current = new SessionHost(
@@ -479,18 +592,26 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           autoAssignAttemptedRef.current.add(peer.peerId);
           setTimeout(() => assignCharacterRef.current?.(peer.peerId, char.id, char), 0);
         }
+        // Sala de espera / reconexão: qualquer mudança na lista de peers (entrar, sair,
+        // marcar pronto, reconectar) empurra um snapshot completo para todo mundo —
+        // sem isso, guests já conectados nunca veem quem mais entrou (syncAll nunca era chamado)
+        hostRef.current?.syncAll();
+        // Late joiner / reconexão: garante que quem ainda não recebeu a imagem do mapa
+        // ativo a receba, sem exigir o botão manual "Reenviar imagem" (Fase 13)
+        const activeId = sessionRef.current.activeBattleMapId;
+        const activeImageRefId = activeId
+          ? sessionRef.current.battleMaps.find(b => b.map.id === activeId)?.map.imageRefId
+          : null;
+        if (activeImageRefId) void ensureImageSentRef.current?.(activeImageRefId);
       },
       (from, msg) => {
-        if (msg.type === 'DICE_ROLL' || msg.type === 'CHAT_MESSAGE') {
+        if (msg.type === 'DICE_ROLL' || msg.type === 'CHAT_MESSAGE' || msg.type === 'PLAYER_ACTION') {
           hostRef.current?.broadcast(msg, from);
-          _addLog(
-            msg.peerId,
-            msg.playerName,
-            msg.type === 'DICE_ROLL' ? 'dice' : 'chat',
-            msg.type === 'DICE_ROLL'
-              ? `${msg.playerName} rolou ${msg.notation}: ${msg.total} (${msg.breakdown})`
-              : `${msg.playerName}: ${msg.text}`,
-          );
+          const logType = msg.type === 'DICE_ROLL' ? 'dice' : msg.type === 'CHAT_MESSAGE' ? 'chat' : 'action';
+          const logText = msg.type === 'DICE_ROLL'
+            ? `${msg.playerName} rolou ${msg.notation}: ${msg.total} (${msg.breakdown})`
+            : `${msg.playerName}: ${msg.text}`;
+          _addLog(msg.peerId, msg.playerName, logType, logText);
         }
         if (msg.type === 'AUDIO_ASSET_ACK') {
           setAudioTransferProgress(prev => {
@@ -519,8 +640,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
               ...sessionRef.current,
               battle: { ...rec, tokens: movedTokens },
             } as SessionSnapshot);
+            _addLog('host', 'Sistema', 'action', `${token.name} moveu para a célula (${msg.x + 1}, ${msg.y + 1})`);
           }
         }
+      },
+      (oldPeerId, newPeerId) => {
+        const cur = sessionRef.current;
+        const { assignedCharacters, combat, battleMaps } = migratePeerId(cur, oldPeerId, newPeerId);
+        dispatch({ type: 'MIGRATE_PEER', oldPeerId, newPeerId });
+        const battle = cur.activeBattleMapId
+          ? battleMaps.find(b => b.map.id === cur.activeBattleMapId) ?? null
+          : null;
+        const breadcrumb = computeBreadcrumb(battleMaps, cur.activeBattleMapId);
+        hostRef.current?.updateSnapshot({ peers: cur.peers, assignedCharacters, combat, audioState: cur.audioState, battle, breadcrumb });
+        const playerName = cur.peers.find(p => p.peerId === oldPeerId)?.playerName ?? 'Jogador';
+        _addLog('system', 'Sistema', 'system', `${playerName} reconectou-se à sessão.`);
       },
     );
 
@@ -532,6 +666,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         activeBattleMapId: resume.data.activeBattleMapId,
         log: resume.data.log,
         npcs: resume.data.npcs ?? [],
+        mapCategories: resume.data.mapCategories ?? [],
       });
       _addLog('host', 'Sistema', 'system', `Sessão "${resume.name}" retomada com código: ${code}`);
     } else {
@@ -550,13 +685,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     sessionStorage.setItem('grimorio_join_host', hostId);
     sessionStorage.setItem('grimorio_join_name', playerName);
 
+    // Guarda de identidade: se este guest for substituído por uma tentativa mais nova
+    // (nova chamada a joinSession) antes de seu próprio onDisconnect dispersar, o handler
+    // percebe que não é mais o guest ativo e não agenda uma reconexão duplicada
+    let thisGuest: SessionGuest | null = null;
+
     const guest = new SessionGuest(hostId, playerName, null, {
       onPeerIdReady: peerId => {
         dispatch({ type: 'JOIN', hostPeerId: hostId, myPeerId: peerId, playerName });
       },
+      onConnectTimeout: () => {
+        if (guestRef.current !== thisGuest) return; // guest antigo, já substituído — ignora
+        dispatch({ type: 'CONNECT_TIMEOUT' });
+      },
       onAccepted: snapshot => {
+        const wasReconnecting = reconnectAttemptsRef.current > 0;
+        reconnectAttemptsRef.current = 0;
         dispatch({ type: 'APPLY_SNAPSHOT', snapshot });
-        _addLog('system', 'Sistema', 'system', `Conectado à sessão do mestre.`);
+        _addLog('system', 'Sistema', 'system', wasReconnecting ? 'Reconectado! Estado restaurado.' : 'Conectado à sessão do mestre.');
         // Carrega cache de metadados do IDB para o AudioManager
         audioManager.refreshMeta().catch(() => { /* non-fatal */ });
       },
@@ -580,6 +726,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           );
         } else if (msg.type === 'CHAT_MESSAGE') {
           _addLog(msg.peerId, msg.playerName, 'chat', `${msg.playerName}: ${msg.text}`);
+        } else if (msg.type === 'PLAYER_ACTION') {
+          // O próprio autor já logou otimisticamente em sendPlayerAction — isto é só para os demais
+          if (msg.peerId !== sessionRef.current.myPeerId) {
+            _addLog(msg.peerId, msg.playerName, 'action', `${msg.playerName}: ${msg.text}`);
+          }
         } else if (msg.type === 'ASSIGN_CHARACTER') {
           dispatch({
             type: 'ASSIGN_CHARACTER',
@@ -604,9 +755,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         } else if (msg.type === 'TURN_ADVANCE') {
           dispatch({ type: 'ADVANCE_TURN', currentTurnIndex: msg.currentTurnIndex, round: msg.round });
         } else if (msg.type === 'HP_UPDATE') {
+          const name = resolveEntryName(sessionRef.current, msg.targetId);
           dispatch({ type: 'UPDATE_ENTRY', entryId: msg.targetId, patch: { hp: msg.hp } });
+          _addLog('host', 'Sistema', 'action', `${name}: HP atual ${msg.hp}`);
         } else if (msg.type === 'CONDITION_CHANGE') {
+          const name = resolveEntryName(sessionRef.current, msg.targetId);
           dispatch({ type: 'UPDATE_ENTRY', entryId: msg.targetId, patch: { conditions: msg.conditions } });
+          _addLog('host', 'Sistema', 'action', msg.conditions.length
+            ? `${name}: condições atualizadas (${msg.conditions.map(c => CONDITION_LABELS[c as keyof typeof CONDITION_LABELS] ?? c).join(', ')})`
+            : `${name}: condições removidas`);
         } else if (msg.type === 'AUDIO_CUE') {
           // EXPERIMENTAL: áudio nos guests pode falhar silenciosamente
           void (async () => {
@@ -719,32 +876,63 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           })();
         } else if (msg.type === 'BATTLE_MAP_SHARE') {
           const prevId = sessionRef.current.activeBattleMapId;
-          dispatch({ type: 'APPLY_BATTLE', battle: msg.battle });
+          dispatch({ type: 'APPLY_BATTLE', battle: msg.battle, breadcrumb: msg.breadcrumb });
           if (msg.battle && msg.battle.map.id !== prevId) {
             _addLog('system', 'Sistema', 'system', `Mestre ativou o grid de batalha: ${msg.battle.map.name}`);
           } else if (!msg.battle && prevId) {
             _addLog('system', 'Sistema', 'system', 'Grid de batalha desativado.');
           }
         } else if (msg.type === 'TOKEN_MOVE') {
+          const rec = sessionRef.current.battleMaps.find(b => b.map.id === sessionRef.current.activeBattleMapId);
+          const tokenName = rec?.tokens.find(t => t.id === msg.tokenId)?.name ?? 'Token';
           dispatch({ type: 'MOVE_BATTLE_TOKEN', tokenId: msg.tokenId, x: msg.x, y: msg.y });
+          _addLog('host', 'Sistema', 'action', `${tokenName} moveu para a célula (${msg.x + 1}, ${msg.y + 1})`);
         } else if (msg.type === 'FOG_UPDATE') {
           const amid = sessionRef.current.activeBattleMapId;
           if (amid) dispatch({ type: 'SET_FOG', mapId: amid, revealed: msg.revealed });
         }
       },
       onDisconnect: () => {
-        sessionStorage.removeItem('grimorio_join_host');
-        sessionStorage.removeItem('grimorio_join_name');
-        _addLog('system', 'Sistema', 'system', 'Desconectado do mestre.');
-        audioManager.stopAll();
-        dispatch({ type: 'RESET' });
+        if (guestRef.current !== thisGuest) return; // guest antigo, já substituído — ignora
+
+        const intentional = intentionalDisconnectRef.current;
+        intentionalDisconnectRef.current = false;
+
+        if (intentional || reconnectAttemptsRef.current >= MAX_RECONNECT_ATTEMPTS) {
+          if (!intentional) {
+            _addLog('system', 'Sistema', 'system', 'Não foi possível reconectar ao mestre. Verifique sua rede e entre novamente.');
+          } else {
+            _addLog('system', 'Sistema', 'system', 'Desconectado do mestre.');
+          }
+          sessionStorage.removeItem('grimorio_join_host');
+          sessionStorage.removeItem('grimorio_join_name');
+          reconnectAttemptsRef.current = 0;
+          audioManager.stopAll();
+          dispatch({ type: 'RESET' });
+          return;
+        }
+
+        // Queda de rede inesperada: tenta reconectar sozinho em vez de encerrar a sessão —
+        // ao aceitar de volta, o host (reconexão graciosa) devolve ficha/combate/token intactos
+        reconnectAttemptsRef.current += 1;
+        _addLog('system', 'Sistema', 'system', `Conexão perdida. Tentando reconectar (${reconnectAttemptsRef.current}/${MAX_RECONNECT_ATTEMPTS})...`);
+        if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = setTimeout(() => {
+          reconnectTimerRef.current = null;
+          joinSessionRef.current?.(hostId, playerName);
+        }, 2000);
       },
     });
 
+    thisGuest = guest;
     guestRef.current = guest;
   }, [_addLog]);
+  joinSessionRef.current = joinSession;
 
   const closeSession = useCallback(() => {
+    intentionalDisconnectRef.current = true;
+    if (reconnectTimerRef.current) { clearTimeout(reconnectTimerRef.current); reconnectTimerRef.current = null; }
+    reconnectAttemptsRef.current = 0;
     sessionStorage.removeItem('grimorio_join_host');
     sessionStorage.removeItem('grimorio_join_name');
     // Flush final da sessão retomável antes de derrubar o host
@@ -799,12 +987,40 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return result;
   }, [_addLog]);
 
+  // Centraliza envio de chat (peerId/playerName + log local antes de transmitir, igual rollDice) —
+  // corrige o remetente nunca ver a própria mensagem (broadcast do host exclui o remetente)
+  const sendChatMessage = useCallback((text: string): void => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const cur = sessionRef.current;
+    const peerId = cur.myPeerId ?? 'host';
+    const playerName = cur.role === 'host' ? 'Mestre' : cur.myPlayerName;
+    const msg: SessionMessage = { type: 'CHAT_MESSAGE', peerId, playerName, text: trimmed };
+    _addLog(peerId, playerName, 'chat', `${playerName}: ${trimmed}`);
+    if (cur.role === 'host') hostRef.current?.broadcast(msg);
+    else if (cur.role === 'guest') guestRef.current?.send(msg);
+  }, [_addLog]);
+
+  // Anúncio de ação de jogo (ataque/magia/recurso) — vai para o log de interações, não para o chat
+  const sendPlayerAction = useCallback((text: string): void => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const cur = sessionRef.current;
+    const peerId = cur.myPeerId ?? 'host';
+    const playerName = cur.role === 'host' ? 'Mestre' : cur.myPlayerName;
+    const msg: SessionMessage = { type: 'PLAYER_ACTION', peerId, playerName, text: trimmed };
+    _addLog(peerId, playerName, 'action', `${playerName}: ${trimmed}`);
+    if (cur.role === 'host') hostRef.current?.broadcast(msg);
+    else if (cur.role === 'guest') guestRef.current?.send(msg);
+  }, [_addLog]);
+
   // ── Combat helpers (host only) ──────────────────────────────────────────────
 
   const _getSnapshot = useCallback((): SessionSnapshot => {
     const { peers, assignedCharacters, combat, audioState, battleMaps, activeBattleMapId } = sessionRef.current;
     const battle = activeBattleMapId ? battleMaps.find(b => b.map.id === activeBattleMapId) ?? null : null;
-    return { peers, assignedCharacters, combat, audioState, battle };
+    const breadcrumb = computeBreadcrumb(battleMaps, activeBattleMapId);
+    return { peers, assignedCharacters, combat, audioState, battle, breadcrumb };
   }, []);
 
   const startCombat = useCallback((entries: InitiativeEntry[]) => {
@@ -846,18 +1062,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [_addLog, _getSnapshot]);
 
   const applyHp = useCallback((entryId: string, hp: number) => {
+    const name = resolveEntryName(sessionRef.current, entryId);
     dispatch({ type: 'UPDATE_ENTRY', entryId, patch: { hp } });
     hostRef.current?.broadcast({ type: 'HP_UPDATE', targetId: entryId, hp });
     const { combat, assignedCharacters } = computeEntryOrPeerPatch(sessionRef.current, entryId, { hp });
     hostRef.current?.updateSnapshot({ ..._getSnapshot(), combat, assignedCharacters });
-  }, [_getSnapshot]);
+    _addLog('host', 'Sistema', 'action', `${name}: HP atual ${hp}`);
+  }, [_getSnapshot, _addLog]);
 
   const applyConditions = useCallback((entryId: string, conditions: string[]) => {
+    const name = resolveEntryName(sessionRef.current, entryId);
     dispatch({ type: 'UPDATE_ENTRY', entryId, patch: { conditions } });
     hostRef.current?.broadcast({ type: 'CONDITION_CHANGE', targetId: entryId, conditions });
     const { combat, assignedCharacters } = computeEntryOrPeerPatch(sessionRef.current, entryId, { conditions });
     hostRef.current?.updateSnapshot({ ..._getSnapshot(), combat, assignedCharacters });
-  }, [_getSnapshot]);
+    _addLog('host', 'Sistema', 'action', conditions.length
+      ? `${name}: condições atualizadas (${conditions.map(c => CONDITION_LABELS[c as keyof typeof CONDITION_LABELS] ?? c).join(', ')})`
+      : `${name}: condições removidas`);
+  }, [_getSnapshot, _addLog]);
 
   const assignCharacter = useCallback((
     peerId: string,
@@ -890,11 +1112,35 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     );
   }, [_addLog, _getSnapshot]);
 
+  // ── Sala de espera / reconexão ──────────────────────────────────────────────
+
+  // Guest sinaliza prontidão antes do combate; o host retransmite via syncAll()
+  // (disparado dentro do onPeersChange do SessionHost) — não precisa de handler dedicado
+  const setReady = useCallback((ready: boolean): void => {
+    const cur = sessionRef.current;
+    if (!cur.myPeerId || cur.role !== 'guest') return;
+    guestRef.current?.send({ type: 'PLAYER_READY', peerId: cur.myPeerId, ready } satisfies SessionMessage);
+  }, []);
+
+  // Remove definitivamente um peer que não vai voltar (limpeza manual de quem ficou
+  // marcado como desconectado pela reconexão graciosa e não retornou)
+  const removePeer = useCallback((peerId: string): void => {
+    hostRef.current?.forgetPeer(peerId);
+  }, []);
+
   // ── Battle map helpers (Fase 9) ─────────────────────────────────────────────
 
   const _broadcastBattle = useCallback((battle: BattleMapRecord | null): void => {
-    hostRef.current?.broadcast({ type: 'BATTLE_MAP_SHARE', battle } satisfies SessionMessage);
-    hostRef.current?.updateSnapshot({ ..._getSnapshot(), battle });
+    // O `battle` passado pode ainda não estar refletido em sessionRef.current (dispatch
+    // ainda não re-renderizou) — mescla para computar a cadeia de ancestrais corretamente
+    const records = battle
+      ? (sessionRef.current.battleMaps.some(r => r.map.id === battle.map.id)
+          ? sessionRef.current.battleMaps.map(r => r.map.id === battle.map.id ? battle : r)
+          : [...sessionRef.current.battleMaps, battle])
+      : sessionRef.current.battleMaps;
+    const breadcrumb = computeBreadcrumb(records, battle?.map.id ?? null);
+    hostRef.current?.broadcast({ type: 'BATTLE_MAP_SHARE', battle, breadcrumb } satisfies SessionMessage);
+    hostRef.current?.updateSnapshot({ ..._getSnapshot(), battle, breadcrumb });
   }, [_getSnapshot]);
 
   const createBattleMap = useCallback((map: BattleMap, tokens: MapToken[] = []): void => {
@@ -934,19 +1180,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const moveBattleToken = useCallback((tokenId: string, x: number, y: number): void => {
     const cur = sessionRef.current;
+    const rec = cur.activeBattleMapId ? cur.battleMaps.find(b => b.map.id === cur.activeBattleMapId) : null;
+    const tokenName = rec?.tokens.find(t => t.id === tokenId)?.name ?? 'Token';
     dispatch({ type: 'MOVE_BATTLE_TOKEN', tokenId, x, y });
     if (cur.role === 'host') {
       hostRef.current?.broadcast({ type: 'TOKEN_MOVE', tokenId, x, y } satisfies SessionMessage);
-      const rec = cur.activeBattleMapId ? cur.battleMaps.find(b => b.map.id === cur.activeBattleMapId) : null;
       if (rec) {
         const tokens = rec.tokens.map(t => t.id === tokenId ? { ...t, x, y } : t);
         hostRef.current?.updateSnapshot({ ..._getSnapshot(), battle: { ...rec, tokens } });
       }
+      _addLog('host', 'Sistema', 'action', `${tokenName} moveu para a célula (${x + 1}, ${y + 1})`);
     } else {
       // Movimento otimista local; o host valida a posse e retransmite aos demais
       guestRef.current?.send({ type: 'TOKEN_MOVE', tokenId, x, y });
+      _addLog(cur.myPeerId ?? '', cur.myPlayerName, 'action', `${tokenName} moveu para a célula (${x + 1}, ${y + 1})`);
     }
-  }, [_getSnapshot]);
+  }, [_getSnapshot, _addLog]);
 
   const setFogCells = useCallback((mapId: string, revealed: FogCell[]): void => {
     dispatch({ type: 'SET_FOG', mapId, revealed });
@@ -958,9 +1207,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     hostRef.current?.updateSnapshot({ ..._getSnapshot(), battle: { ...rec, revealed } });
   }, [_getSnapshot]);
 
-  const pushBattleMapImage = useCallback(async (imageRefId: string, mime: string, buffer: ArrayBuffer): Promise<void> => {
+  const pushBattleMapImage = useCallback(async (imageRefId: string, mime: string, buffer: ArrayBuffer, peerIds?: string[]): Promise<void> => {
     if (!hostRef.current) return;
-    const targets = sessionRef.current.peers.filter(p => p.connected).map(p => p.peerId);
+    const targets = peerIds ?? sessionRef.current.peers.filter(p => p.connected).map(p => p.peerId);
     if (targets.length === 0) return;
     const initial: Record<string, number> = {};
     for (const pid of targets) initial[pid] = 0;
@@ -974,7 +1223,39 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       targets,
     );
+    for (const pid of targets) {
+      if (!sentImageRefIdsRef.current.has(pid)) sentImageRefIdsRef.current.set(pid, new Set());
+      sentImageRefIdsRef.current.get(pid)!.add(imageRefId);
+    }
     setTimeout(() => setMapTransferProgress({}), 3000);
+  }, []);
+
+  // Auto-envio de imagem na primeira vez que cada peer conectado vê este imageRefId (Fase 13) —
+  // torna a navegação entre mapas fluida sem exigir o botão manual "Reenviar imagem" a cada salto
+  const _ensureImageSent = useCallback(async (imageRefId: string): Promise<void> => {
+    const targets = sessionRef.current.peers
+      .filter(p => p.connected)
+      .map(p => p.peerId)
+      .filter(pid => !sentImageRefIdsRef.current.get(pid)?.has(imageRefId));
+    if (targets.length === 0) return;
+    const res = await getMapImageDB(imageRefId);
+    if (!res) return;
+    await pushBattleMapImage(imageRefId, res.meta.mime, res.buffer, targets);
+  }, [pushBattleMapImage]);
+
+  // Navegação entre mapas (Fase 13) — sempre disparada pelo mestre; jogadores só veem
+  // marcadores revelados como informação (GuestBattleView), nunca trocam o mapa ativo sozinhos
+  const navigateToMap = useCallback((mapId: string): void => {
+    const record = sessionRef.current.battleMaps.find(b => b.map.id === mapId);
+    if (!record) return;
+    activateBattleMap(mapId);
+    if (record.map.imageRefId) void _ensureImageSent(record.map.imageRefId);
+  }, [activateBattleMap, _ensureImageSent]);
+
+  const addMapCategory = useCallback((category: string): void => {
+    const trimmed = category.trim();
+    if (!trimmed) return;
+    dispatch({ type: 'ADD_MAP_CATEGORY', category: trimmed });
   }, []);
 
   // ── Roster de NPCs (local ao mestre, nunca sincronizado) ────────────────────
@@ -1096,9 +1377,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     audioManager.unlock();
   }, []);
 
-  // onPeersChange (definido dentro de openSession) precisa de assignCharacter,
-  // que só existe depois — a ref fecha o ciclo sem reordenar as declarações
+  // onPeersChange (definido dentro de openSession) precisa de assignCharacter e
+  // _ensureImageSent, que só existem depois — as refs fecham o ciclo sem reordenar as declarações
   assignCharacterRef.current = assignCharacter;
+  ensureImageSentRef.current = _ensureImageSent;
 
   // Auto-save da sessão retomável: debounce após qualquer mudança relevante do host
   useEffect(() => {
@@ -1116,6 +1398,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // Cleanup on unmount
   useEffect(() => {
     return () => {
+      intentionalDisconnectRef.current = true;
+      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
       audioManager.stopAll();
       hostRef.current?.destroy();
       guestRef.current?.destroy();
@@ -1135,12 +1419,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       sendMessage,
       broadcastFromHost,
       rollDice,
+      sendChatMessage,
+      sendPlayerAction,
       startCombat,
       endCombat,
       advanceTurn,
       applyHp,
       applyConditions,
       assignCharacter,
+      setReady,
+      removePeer,
       createBattleMap,
       activateBattleMap,
       deleteBattleMap,
@@ -1149,6 +1437,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       moveBattleToken,
       setFogCells,
       pushBattleMapImage,
+      navigateToMap,
+      addMapCategory,
       addNpc,
       updateNpc,
       deleteNpc,

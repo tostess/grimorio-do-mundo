@@ -1,0 +1,136 @@
+.bestiary {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.panelTitle {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--gold);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-family: serif;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.searchInput {
+  flex: 1;
+  min-width: 160px;
+  font-size: 0.85rem;
+  padding: 0.4rem 0.6rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+}
+.searchInput:focus { outline: none; border-color: var(--gold-dark); }
+
+.sortToggle { display: flex; gap: 0.25rem; }
+.sortActive { border-color: var(--gold) !important; color: var(--gold) !important; }
+
+.countBadge { font-size: 0.75rem; color: var(--text-muted); flex-shrink: 0; }
+
+.list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0.75rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.empty { color: var(--text-dim); font-size: 0.85rem; font-style: italic; }
+
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.cardHead {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.6rem 0.8rem;
+  background: none;
+  border: none;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text);
+}
+.cardHead:hover { background: var(--bg-hover); }
+
+.chevron { font-size: 0.6rem; color: var(--text-dim); flex-shrink: 0; }
+.name { flex: 1; font-weight: 600; font-size: 0.88rem; }
+.crBadge {
+  font-size: 0.7rem;
+  color: var(--gold);
+  background: var(--bg-hover);
+  border: 1px solid var(--border-gold);
+  border-radius: 4px;
+  padding: 0.1rem 0.4rem;
+  flex-shrink: 0;
+}
+.hpAc { font-size: 0.75rem; color: var(--text-muted); flex-shrink: 0; }
+
+.details {
+  padding: 0 0.8rem 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.6rem;
+}
+
+.subline { margin: 0; font-size: 0.78rem; color: var(--text-muted); line-height: 1.5; }
+
+.abilityGrid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 0.35rem;
+}
+.abilityCell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.3rem 0.2rem;
+}
+.abilityLabel { font-size: 0.62rem; color: var(--text-dim); text-transform: uppercase; }
+.abilityScore { font-size: 0.85rem; font-weight: 700; color: var(--text); }
+.abilityMod { font-size: 0.68rem; color: var(--gold); }
+
+.section { display: flex; flex-direction: column; gap: 0.2rem; }
+.sectionTitle {
+  font-size: 0.68rem;
+  color: var(--gold);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin: 0;
+}
+.featureLine { margin: 0; font-size: 0.78rem; color: var(--text); line-height: 1.5; }
+.featureLine strong { color: var(--gold-light); font-style: italic; }
+
+.cardActions {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  padding-top: 0.3rem;
+}

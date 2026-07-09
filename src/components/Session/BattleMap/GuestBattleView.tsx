@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Stage, Layer, Image as KonvaImage, Rect } from 'react-konva';
 import { useSessionStore } from '../../../store/sessionContext';
 import { getMapImageUrl } from '../../../utils/mapStorage';
-import { useBattleStage, GridShape, FogShapes, BattleTokenNode } from './BattleCanvas';
+import { useBattleStage, GridShape, FogShapes, BattleTokenNode, MarkerNode, FrozenBattlePreview } from './BattleCanvas';
 import styles from './BattleMap.module.css';
 
 export function GuestBattleView() {
@@ -17,6 +17,27 @@ export function GuestBattleView() {
   const blobUrlRef = useRef<string | null>(null);
 
   const stage = useBattleStage(map?.width ?? 0, map?.height ?? 0);
+
+  // ── Cross-fade ao navegar entre mapas (Fase 13) — mesmo padrão do BattleMapView ──
+  const prevSnapshotRef = useRef<{ id: string; record: typeof record; imageEl: HTMLImageElement | null } | null>(null);
+  const [outgoing, setOutgoing] = useState<{ record: NonNullable<typeof record>; imageEl: HTMLImageElement | null; fadeOut: boolean } | null>(null);
+  const fadeTimersRef = useRef<{ t1?: ReturnType<typeof setTimeout>; t2?: ReturnType<typeof setTimeout> }>({});
+
+  useEffect(() => {
+    const prev = prevSnapshotRef.current;
+    if (prev && prev.record && prev.id !== (map?.id ?? '')) {
+      if (fadeTimersRef.current.t1) clearTimeout(fadeTimersRef.current.t1);
+      if (fadeTimersRef.current.t2) clearTimeout(fadeTimersRef.current.t2);
+      setOutgoing({ record: prev.record, imageEl: prev.imageEl, fadeOut: false });
+      fadeTimersRef.current.t1 = setTimeout(() => setOutgoing(o => o ? { ...o, fadeOut: true } : o), 20);
+      fadeTimersRef.current.t2 = setTimeout(() => setOutgoing(null), 320);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map?.id]);
+
+  useEffect(() => {
+    prevSnapshotRef.current = map ? { id: map.id, record, imageEl } : null;
+  });
 
   useEffect(() => {
     setImageEl(null);
@@ -70,6 +91,8 @@ export function GuestBattleView() {
     token.name === activeEntry.name
   ));
 
+  const revealedMarkers = map.markers.filter(m => m.visibility === 'revealed');
+
   return (
     <div className={styles.root}>
       <div className={styles.toolbar}>
@@ -82,7 +105,50 @@ export function GuestBattleView() {
         <button className="btn btn-sm" onClick={stage.fitToScreen} title="Ajustar à tela">🔍</button>
       </div>
 
-      <div ref={stage.wrapperRef} className={styles.canvasWrapper} onWheel={stage.handleWheel}>
+      {/* Cadeia de ancestrais do mapa ativo (Fase 13) — só o mestre navega; aqui é somente leitura */}
+      {session.breadcrumb.length > 1 && (
+        <div className={styles.breadcrumb}>
+          {session.breadcrumb.map((item, i) => (
+            <span key={item.id} className={styles.breadcrumbItem}>
+              {i > 0 && <span className={styles.breadcrumbSep}>›</span>}
+              <span className={i === session.breadcrumb.length - 1 ? styles.breadcrumbCurrent : undefined}>{item.name}</span>
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div
+        className={styles.canvasWrapper}
+        role="img"
+        aria-label={`Mapa de batalha ${map.name}, ${otherTokens.length + myTokens.length} token(s) visíveis`}
+      >
+        {/* Canvas Konva não expõe nós DOM — lista textual equivalente para leitores de tela */}
+        {(otherTokens.length > 0 || myTokens.length > 0) && (
+          <ul className="sr-only">
+            {myTokens.map(token => (
+              <li key={token.id}>
+                Seu token: {token.name}, célula {token.x + 1}, {token.y + 1}
+                {token.locked ? ', travado pelo mestre' : ', destravado'}
+              </li>
+            ))}
+            {otherTokens.map(token => (
+              <li key={token.id}>
+                {token.name}{token.isNPC ? ' (NPC)' : ' (jogador)'}, célula {token.x + 1}, {token.y + 1}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {/* Preview congelado do mapa anterior, cross-fade ao mestre navegar (Fase 13) */}
+        {outgoing && (
+          <FrozenBattlePreview
+            record={outgoing.record}
+            imageEl={outgoing.imageEl}
+            className={`${styles.canvasLayer} ${outgoing.fadeOut ? styles.canvasLayerHidden : ''}`}
+          />
+        )}
+
+        <div ref={stage.wrapperRef} className={styles.canvasLayer} onWheel={stage.handleWheel}>
         <Stage
           ref={stage.stageRef}
           width={stage.canvasSize.w}
@@ -131,7 +197,14 @@ export function GuestBattleView() {
               />
             ))}
           </Layer>
+
+          <Layer>
+            {revealedMarkers.map(marker => (
+              <MarkerNode key={marker.id} marker={marker} map={map} stageScale={stage.stageScale} />
+            ))}
+          </Layer>
         </Stage>
+        </div>
       </div>
     </div>
   );
