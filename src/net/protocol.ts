@@ -1,5 +1,6 @@
 import type { SessionSnapshot, PeerInfo, InitiativeEntry, MapBreadcrumbItem, RosterEntry, JoinRejectReason } from '../types/session';
 import type { BattleMapRecord } from '../types/map';
+import type { PlayerSheet } from '../session/playerSheet';
 
 export type SessionMessage =
   // Entrada por personagem + PIN (Fase 15): guest pede a lista, escolhe e manda o PIN; o host valida
@@ -11,6 +12,8 @@ export type SessionMessage =
   | { type: 'NOTEBOOK'; text: string; updatedAt: string | null }
   | { type: 'NOTEBOOK_SAVE'; text: string; rev: number }
   | { type: 'NOTEBOOK_SAVED'; rev: number; updatedAt: string }
+  // Ficha completa (sem notas do mestre) — só para o dono, ao entrar
+  | { type: 'MY_SHEET'; sheet: PlayerSheet }
   | { type: 'ROSTER'; characters: RosterEntry[] }
   | { type: 'JOIN_REQUEST'; peerId: string; characterId: string; pin: string; deviceId: string }
   | { type: 'JOIN_ACCEPTED'; peerId: string; snapshot: SessionSnapshot }

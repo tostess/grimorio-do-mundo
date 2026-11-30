@@ -1,32 +1,13 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { useSessionStore } from '../../../store/sessionContext';
-import { CONDITION_LABELS, CONDITION_DESCRIPTIONS } from '../../../types/character';
-import type { AssignedCharacter } from '../../../types/session';
 import { GuestBattleView } from '../BattleMap/GuestBattleView';
 import { CharacterPicker } from './CharacterPicker';
 import { loadCredentials } from '../../../session/guestCredentials';
 import { useWakeLock } from './useWakeLock';
 import { NotebookPanel } from './NotebookPanel';
 import styles from './SessionGuestShell.module.css';
-
-function initials(name: string): string {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map(p => p[0]?.toUpperCase() ?? '')
-    .join('') || '?';
-}
-
-function Portrait({ name, src, small = false }: { name: string; src?: string; small?: boolean }) {
-  return (
-    <span className={`${styles.portrait} ${small ? styles.portraitSmall : ''}`}>
-      {src
-        ? <img src={src} alt={name} className={styles.portraitImg} />
-        : <span>{initials(name)}</span>}
-    </span>
-  );
-}
+import { initials, Portrait, CollapsibleSection } from './parts';
+import { PlayerSheetView } from './PlayerSheetView';
 
 function AudioUnlockBanner() {
   const { unlockAudio } = useSessionStore();
@@ -65,224 +46,6 @@ function ReadyBanner() {
       >
         {myPeer?.ready ? '✅ Pronto para o combate' : '⏳ Marcar como pronto'}
       </button>
-    </div>
-  );
-}
-
-function CollapsibleSection({
-  title, defaultCollapsed = false, children,
-}: { title: string; defaultCollapsed?: boolean; children: ReactNode }) {
-  const [collapsed, setCollapsed] = useState(defaultCollapsed);
-  return (
-    <div className={styles.panelBlock}>
-      <button className={styles.sectionHeader} onClick={() => setCollapsed(c => !c)}>
-        <span className={styles.sectionChevron}>{collapsed ? '▶' : '▼'}</span>
-        <span className={styles.sectionTitle}>{title}</span>
-      </button>
-      {!collapsed && children}
-    </div>
-  );
-}
-
-// ── Dice Roller ───────────────────────────────────────────────────────────────
-
-function DiceRoller() {
-  const { rollDice } = useSessionStore();
-  const [notation, setNotation] = useState('');
-  const [lastResult, setLastResult] = useState<{ total: number; breakdown: string } | null>(null);
-  const [invalid, setInvalid] = useState(false);
-
-  const QUICK = ['d4', 'd6', 'd8', 'd10', 'd12', 'd20', 'd100'];
-
-  function handleRoll(n: string) {
-    const r = rollDice(n);
-    if (r) {
-      setLastResult({ total: r.total, breakdown: r.breakdown });
-      setInvalid(false);
-    } else {
-      setInvalid(true);
-    }
-  }
-
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (notation.trim()) handleRoll(notation.trim());
-  }
-
-  return (
-    <div className={styles.diceRoller}>
-      <div className={styles.quickDice}>
-        {QUICK.map(d => (
-          <button key={d} className={`btn btn-sm ${styles.dieBadge}`} onClick={() => { setNotation(d); handleRoll(d); }}>
-            {d}
-          </button>
-        ))}
-      </div>
-      <form className={styles.diceForm} onSubmit={handleSubmit}>
-        <input
-          className={`${styles.diceInput} ${invalid ? styles.diceInputError : ''}`}
-          value={notation}
-          onChange={e => { setNotation(e.target.value); setInvalid(false); }}
-          placeholder="ex: 2d6+3"
-          aria-label="Notação de dados"
-        />
-        <button className="btn btn-sm btn-primary" type="submit">🎲 Rolar</button>
-      </form>
-      {lastResult && (
-        <div className={styles.diceResult}>
-          <span className={styles.diceTotal}>{lastResult.total}</span>
-          <span className={styles.diceBreakdown}>{lastResult.breakdown}</span>
-        </div>
-      )}
-      {invalid && <p className={styles.diceError}>Notação inválida. Use: 1d20, 2d6+3, d8-1</p>}
-    </div>
-  );
-}
-
-// ── Character Panel (esquerda) ─────────────────────────────────────────────────
-
-// "+5" -> "+5"; "5" -> "+5" (garante sinal para virar notação de dado válida)
-function signedBonus(bonus: string): string {
-  const trimmed = bonus.trim();
-  return /^[+-]/.test(trimmed) ? trimmed : `+${trimmed}`;
-}
-
-function CharacterPanel() {
-  const { session, rollDice, sendPlayerAction } = useSessionStore();
-  const char = session.myCharacter;
-
-  if (!char) {
-    return (
-      <div className={styles.characterPanel}>
-        <div className={styles.emptyState}>
-          <h2>Ficha</h2>
-          <p>O mestre ainda nao vinculou uma ficha a voce nesta sessao.</p>
-        </div>
-      </div>
-    );
-  }
-
-  const preparedSpells = char.spells.filter(spell => spell.prepared || spell.level === 0);
-  const combatEntry = session.combat.entries.find(entry => entry.characterId === char.id);
-  const hpCurrent = combatEntry?.hp ?? char.hpCurrent;
-  const hpMax = combatEntry?.hpMax ?? char.hpMax;
-  const activeConditions = combatEntry?.conditions ?? char.conditions;
-  const hpPercent = hpMax > 0 ? Math.max(0, Math.min(100, (hpCurrent / hpMax) * 100)) : 0;
-
-  // Anuncia + rola o bônus de acerto num só clique; bônus não-numérico (ex: "STR+prof")
-  // não é notação de dado válida — cai para o anúncio simples, sem forjar um resultado
-  function announceAttack(attack: AssignedCharacter['attacks'][number]) {
-    const notation = `1d20${signedBonus(attack.bonus)}`;
-    const result = rollDice(notation);
-    sendPlayerAction(result
-      ? `usou ${attack.name} — rolou ${signedBonus(attack.bonus)}: ${result.total} (${result.breakdown})`
-      : `usou ${attack.name}`);
-  }
-
-  function announceUse(name: string) {
-    sendPlayerAction(`usou ${name}`);
-  }
-
-  return (
-    <div className={styles.characterPanel}>
-      <section className={styles.charHero}>
-        <div className={styles.portraitLg}>
-          {char.avatarDataUrl
-            ? <img src={char.avatarDataUrl} alt={char.name} className={styles.portraitImg} />
-            : <span>{initials(char.name)}</span>}
-        </div>
-        <div className={styles.heroInfo}>
-          <h2>{char.name}</h2>
-          <p>
-            {[char.race, char.class, char.subclass].filter(Boolean).join(' - ')}
-            {char.level ? ` - Nivel ${char.level}` : ''}
-          </p>
-        </div>
-      </section>
-
-      <div className={styles.hpBlock}>
-        <div className={styles.hpText}>{hpCurrent}/{hpMax} HP</div>
-        <div className={styles.hpBar}>
-          <span style={{ width: `${hpPercent}%` }} />
-        </div>
-      </div>
-
-      <section className={styles.statGrid}>
-        <div><span>CA</span><strong>{char.armorClass}</strong></div>
-        <div><span>Iniciativa</span><strong>{char.initiative >= 0 ? `+${char.initiative}` : char.initiative}</strong></div>
-        <div><span>Velocidade</span><strong>{char.speed} ft</strong></div>
-        <div><span>Temp</span><strong>{char.hpTemp}</strong></div>
-      </section>
-
-      {activeConditions.length > 0 && (
-        <section className={styles.panel}>
-          <h3>Condicoes</h3>
-          <div className={styles.badges}>
-            {activeConditions.map(cond => (
-              <span key={cond} title={CONDITION_DESCRIPTIONS[cond as keyof typeof CONDITION_DESCRIPTIONS] ?? ''}>
-                {CONDITION_LABELS[cond as keyof typeof CONDITION_LABELS] ?? cond}
-              </span>
-            ))}
-          </div>
-        </section>
-      )}
-
-      <section className={styles.panel}>
-        <h3>Ataques</h3>
-        {char.attacks.length === 0 ? (
-          <p className={styles.muted}>Nenhum ataque cadastrado.</p>
-        ) : (
-          <div className={styles.rows}>
-            {char.attacks.map(attack => (
-              <div key={attack.id} className={styles.row}>
-                <div className={styles.rowInfo}>
-                  <strong>{attack.name}</strong>
-                  <span>{attack.bonus} - {attack.damage} {attack.damageType}</span>
-                </div>
-                <button className="btn btn-sm" title="Anunciar e rolar" onClick={() => announceAttack(attack)}>⚔️</button>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section className={styles.panel}>
-        <h3>Recursos</h3>
-        {char.classResources.length === 0 ? (
-          <p className={styles.muted}>Nenhum recurso cadastrado.</p>
-        ) : (
-          <div className={styles.rows}>
-            {char.classResources.map(resource => (
-              <div key={resource.id} className={styles.row}>
-                <div className={styles.rowInfo}>
-                  <strong>{resource.name}</strong>
-                  <span>{resource.current}/{resource.max}</span>
-                </div>
-                <button className="btn btn-sm" title="Anunciar uso" onClick={() => announceUse(resource.name)}>🔧</button>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section className={styles.panel}>
-        <h3>Magias Preparadas</h3>
-        {preparedSpells.length === 0 ? (
-          <p className={styles.muted}>Nenhuma magia preparada.</p>
-        ) : (
-          <div className={styles.rows}>
-            {preparedSpells.map(spell => (
-              <div key={spell.id} className={styles.row}>
-                <div className={styles.rowInfo}>
-                  <strong>{spell.name}</strong>
-                  <span>{spell.level === 0 ? 'Truque' : `Nivel ${spell.level}`} - {spell.school}</span>
-                </div>
-                <button className="btn btn-sm" title="Anunciar uso" onClick={() => announceUse(spell.name)}>✨</button>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
     </div>
   );
 }
@@ -425,10 +188,6 @@ function GuestSidePanel() {
         <NotebookPanel />
       </CollapsibleSection>
 
-      <CollapsibleSection title="🎲 Dados" defaultCollapsed>
-        <DiceRoller />
-      </CollapsibleSection>
-
       <div className={styles.actions}>
         <button className="btn btn-danger btn-sm" onClick={closeSession}>
           Sair da Sessão
@@ -542,7 +301,7 @@ export function SessionGuestShell() {
           <AudioUnlockBanner />
 
           <div className={styles.panels}>
-            <CharacterPanel />
+            <PlayerSheetView />
             <GuestBattleView />
             <GuestSidePanel />
           </div>

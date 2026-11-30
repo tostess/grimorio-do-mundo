@@ -24,6 +24,7 @@ import { toAssignedCharacter } from '../utils/assignedCharacter';
 import { createPinGuard } from '../session/pin';
 import { buildRoster, decideJoin } from '../session/join';
 import { acceptNotebookSave } from '../session/notebook';
+import { toPlayerSheet, type PlayerSheet } from '../session/playerSheet';
 import { loadCredentials, saveCredentials, clearCredentials, getDeviceId } from '../session/guestCredentials';
 import { nextReconnectAction, MAX_RECONNECT_ATTEMPTS, RECONNECT_DELAY_MS } from '../session/reconnect';
 
@@ -97,6 +98,7 @@ type SessionAction =
   | { type: 'UPSERT_NOTEBOOK'; entry: NotebookEntry }
   | { type: 'SET_MY_NOTEBOOK'; text: string; updatedAt: string | null }
   | { type: 'NOTEBOOK_ACK'; rev: number }
+  | { type: 'SET_MY_SHEET'; sheet: PlayerSheet }
   | { type: 'SET_MY_PEER_ID'; peerId: string }
   | { type: 'SET_PEERS'; peers: PeerInfo[] }
   | { type: 'APPLY_SNAPSHOT'; snapshot: SessionSnapshot }
@@ -268,6 +270,8 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
       return { ...state, notebooks: { ...state.notebooks, [action.entry.characterId]: action.entry } };
     case 'SET_MY_NOTEBOOK':
       return { ...state, notebook: { text: action.text, updatedAt: action.updatedAt } };
+    case 'SET_MY_SHEET':
+      return { ...state, mySheet: action.sheet };
     case 'NOTEBOOK_ACK':
       return { ...state, notebookAckRev: Math.max(state.notebookAckRev, action.rev) };
     case 'SET_CONNECTION_STATUS':
@@ -771,6 +775,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             .catch(() => [])
             .then(avatars => {
               assignCharacterRef.current?.(peerId, character.id, toAssignedCharacter(character, avatars));
+              const avatar = character.avatarId ? avatars.find(a => a.id === character.avatarId) : undefined;
+              hostRef.current?.sendTo(peerId, { type: 'MY_SHEET', sheet: toPlayerSheet(character, avatar?.dataUrl) });
             });
         },
       },
@@ -898,7 +904,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       onSync: snapshot => dispatch({ type: 'APPLY_SNAPSHOT', snapshot }),
       onMessage: msg => {
-        if (msg.type === 'NOTEBOOK') {
+        if (msg.type === 'MY_SHEET') {
+          dispatch({ type: 'SET_MY_SHEET', sheet: msg.sheet });
+        } else if (msg.type === 'NOTEBOOK') {
           dispatch({ type: 'SET_MY_NOTEBOOK', text: msg.text, updatedAt: msg.updatedAt });
         } else if (msg.type === 'NOTEBOOK_SAVED') {
           dispatch({ type: 'NOTEBOOK_ACK', rev: msg.rev });

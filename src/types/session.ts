@@ -1,4 +1,5 @@
 import type { BattleMapRecord } from './map';
+import type { PlayerSheet } from '../session/playerSheet';
 
 export type SessionRole = 'host' | 'guest' | 'offline';
 
@@ -137,6 +138,8 @@ export interface SessionState {
   notebook: { text: string; updatedAt: string | null } | null;
   notebookAckRev: number;
   notebooks: Record<string, NotebookEntry>;
+  // Guest: ficha completa recebida só por ele (o resumo público continua em assignedCharacters)
+  mySheet: PlayerSheet | null;
   peers: PeerInfo[];
   assignedCharacters: Record<string, AssignedCharacter>;
   combat: CombatState;
@@ -166,6 +169,7 @@ export const INITIAL_SESSION_STATE: SessionState = {
   notebook: null,
   notebookAckRev: 0,
   notebooks: {},
+  mySheet: null,
   peers: [],
   assignedCharacters: {},
   combat: { active: false, round: 0, currentTurnIndex: 0, entries: [] },
