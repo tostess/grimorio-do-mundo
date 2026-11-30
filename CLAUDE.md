@@ -18,6 +18,7 @@ Aplicativo offline-first para worldbuilding guiado de campanhas de RPG de mesa (
 ```bash
 # Rodar local
 npm run dev          # http://localhost:5173/
+npm test             # testes das regras puras da sessão (node --test, sem dependência)
 
 # Instalar pacotes novos (SSL corporativo)
 npm install <pkg> --strict-ssl=false
@@ -223,7 +224,7 @@ relações de eventos, gerador de NPC) ficam como sub-itens posteriores. A integ
 - [x] Build verificado: `npm run build` passou (01/07/2026)
 
 #### Próxima sessão
-- Fase 9.5 concluída em 02/07/2026. Fase 10 (Bestiário 5e & Polimento) concluída em 04/07/2026. Fase 13 (Mapas Hierárquicos) concluída em 04/07/2026. Fase 14 (Redesign da Visão do Jogador) concluída em 05/07/2026 — **próxima etapa em aberto: o item de hardware pendente da Fase 10** (testes em rede real com múltiplos dispositivos) — não há mais fases planejadas em aberto no roadmap além disso
+- Fase 15 (Jogador no Celular) concluída em 30/11/2026 no branch `feat/jogador-mobile`. **Próximas etapas em aberto:** (1) teste em aparelhos reais (celulares dos jogadores + PC do mestre na mesma rede) — o fluxo foi verificado em celular emulado no Chrome, não em hardware; (2) Livro do Jogador em PDF, adiado — ver "Adiado" na Fase 15
 - Nota (Fase 9.5): o compartilhamento de mapa da sessão (`MAP_SHARE` + `GuestMapView` + player pins) foi aposentado — o fluxo agora é "⚔️ Enviar ao Grid" (grid de batalha com a imagem do mapa como fundo). O Mapa do Mundo permanece como ferramenta de worldbuilding offline.
 
 #### Worldbuilding Avançado (posterior — manter como pendente)
@@ -781,6 +782,59 @@ distinto é anterior ao redesign) — só ficou visível agora porque o teste de
 mestre+jogador em dois dispositivos, documentado como pendente desde a Fase 10, começou a ser feito
 de fato pela primeira vez durante a validação da Fase 14.
 
+### ✅ Fase 15 — Jogador no Celular — CONCLUÍDA (30/11/2026)
+
+**Design:** `docs/superpowers/specs/2026-11-30-jogador-mobile-design.md` · **Plano:** `docs/superpowers/plans/2026-11-30-jogador-mobile.md`
+
+**Motivação:** o mestre conduz só pelo PC; os jogadores precisam jogar pelo celular — mapa ao vivo, chat,
+ficha completa e um caderno individual que o mestre consegue ler. Só durante a sessão (nada fica no
+celular para consulta fora dela).
+
+#### 1. Entrada por personagem + PIN (substitui o nome digitado)
+- [x] `Character.pin?: string` (4 dígitos). Só fichas com PIN aparecem para os jogadores escolherem; NPCs sem PIN ficam de fora
+- [x] Mestre define/gera o PIN na sub-aba Básico da ficha e vê todos na seção "🔑 PINs dos personagens" do `MasterDashboard`
+- [x] Protocolo: `ROSTER_REQUEST`/`ROSTER` (lista sem PIN) → `JOIN_REQUEST { characterId, pin, deviceId }` → `JOIN_ACCEPTED` ou `JOIN_REJECTED { reason: 'wrong_pin'|'locked'|'in_use'|'full'|'unknown_character', attemptsLeft?, retryInSec? }`. Erro de PIN não derruba a conexão
+- [x] Host valida lendo a ficha do SQLite a cada pedido (PIN trocado durante a sessão vale na hora); 5 erros seguidos → personagem bloqueado 30 s; pedidos de entrada processados em fila (dois aparelhos não pegam o mesmo personagem)
+- [x] Personagem em jogo fica bloqueado para outros aparelhos; o mesmo aparelho (`deviceId` no `sessionStorage`, privado do host) retoma mesmo se o host ainda achar a conexão antiga viva
+- [x] Vínculo da ficha é automático na entrada. Removidos: dropdown "Ficha" do `PeersPanel` e reatribuição por nome (`assignmentsByPlayer` não é mais escrito; sessões antigas ainda carregam)
+- [x] Mundo-demo: os 5 PCs têm PIN `1111`…`5555` (Alaric, Lyanea, Doran, Brenna, Kaelith)
+
+#### 2. Reconexão e tela bloqueada
+- [x] Credenciais (host, personagem, PIN) no `sessionStorage`: F5 ou volta ao app entram direto, sem lista; somem ao sair da sessão ou fechar a aba
+- [x] Página oculta não gasta tentativas de reconexão; ao voltar (`visibilitychange`) reconecta na hora. Com o app visível: 5 tentativas a cada 2 s, depois tela de falha com "Tentar novamente" (que reaproveita as credenciais)
+- [x] **Pulso de vida `PING`/`PONG`** (guest a cada 4 s; queda após 12 s sem notícias, dos dois lados) — o PeerJS não emite `close` quando o outro lado some, então a reconexão automática da Fase 10 nunca disparava de fato
+- [x] Wake Lock: tela acesa durante a sessão, botão ☀️/🌙 no cabeçalho (preferência em `localStorage`)
+- [x] Faixa "Reconectando ao mestre…" mantém mapa/ficha na tela durante a reconexão
+
+#### 3. Caderno do jogador
+- [x] Tabela SQLite `notebooks (world_id, character_id, text, updated_at)`; um caderno por personagem e mundo, persiste entre sessões, até 50.000 caracteres
+- [x] `NOTEBOOK` (host → dono ao entrar), `NOTEBOOK_SAVE { text, rev }` (dono → host, ~1 s após parar de digitar), `NOTEBOOK_SAVED { rev }`. O host grava sempre no personagem vinculado ao remetente, nunca num id vindo da mensagem
+- [x] Rascunho no `sessionStorage` até a confirmação: sobrevive a queda, F5 e mestre fora do ar; reenviado ao reconectar
+- [x] Mestre: botão 📝 na `ConnectionBar` abre o `NotebooksPanel` (só leitura, ao vivo, inclui personagens desconectados)
+
+#### 4. Ficha completa
+- [x] `MY_SHEET { sheet: PlayerSheet }` só para o dono, ao entrar. `PlayerSheet` = `Character` sem `notes` (anotações do mestre), `pin`, `worldId` e datas
+- [x] `PlayerSheetView`: atributos, salvaguardas e perícias (tocar rola e anuncia), ataques, magias com espaços, recursos, traços/história, rolador de dados. HP e condições vêm do estado ao vivo
+
+#### 5. Layout do celular (≤ 767px)
+- [x] `MobileShell`: cabeçalho (retrato, PV, "Pronto?", tela acesa) + abas no rodapé **🗺️ Mapa · 💬 Chat · 📜 Ficha · 📝 Caderno**. Aba Chat com Chat | Log | Mesa e selo de não lidas. Todas as abas ficam montadas (mapa não perde o zoom ao trocar)
+- [x] Mapa: botão 🎯 centraliza no próprio token; área de toque do token ≥ ~32px na tela; faixa de turno durante combate (toque abre a iniciativa)
+- [x] `100dvh`, `viewport-fit=cover` + `safe-area-inset`, campos com fonte 16px (sem zoom no iOS)
+- [x] No PC, a tela do jogador continua em 3 colunas (ficha completa à esquerda, caderno no painel direito)
+
+#### Bugs pré-existentes corrigidos no caminho
+- **Snapshot vazava o estado do mestre:** o `TOKEN_MOVE` do host montava o snapshot com spread do `SessionState` inteiro — quem entrava depois virava "host" na própria tela e recebia NPCs e log (e, com esta fase, receberia os cadernos de todos). Agora `pickSnapshot()` filtra no host e no guest
+- **Canvas do mapa com tamanho fixo:** o jogador que já estava na aba Mapa quando o mestre criava o mapa ficava com canvas 800×520 e o token fora da tela. `useBattleStage` agora mede quando a área aparece
+- **Reconexão apagava as credenciais:** ao reconectar, o `close` da conexão antiga era tratado como queda da nova (e, em dev, somado a uma flag de "saída intencional" deixada pelo StrictMode)
+
+#### Testes
+- `npm test` — 36 testes (`node --test`, Node 26 roda `.ts` direto) das regras puras em `src/session/`
+- Verificação ponta a ponta com navegador automatizado (`playwright-core` + Chrome do sistema, fora do projeto): mestre em desktop + jogadores em iPhone/Pixel emulados — entrada, PIN/bloqueio, F5, reconexão, caderno offline, ficha, condição/dano ao vivo, troca de PIN, layout
+
+**Desvios do plano:** pulso de vida não estava previsto (necessário, ver acima); PIN num único campo em vez de 4 caixas; 🎯 na barra do mapa em vez de flutuante; rolador de dados livre saiu do painel direito para o fim da ficha; faixa de iniciativa no celular verificada só por leitura de código.
+
+**Adiado — Livro do Jogador (PDF):** o mestre importará o PDF pelo app (nunca na pasta do projeto: `public/` publicaria no site e o `.gitignore` não bloqueia PDF). Celular não mostra PDF dentro da página → vai precisar de `pdf.js` (nova exceção). Opções registradas no design: enviar o PDF inteiro a cada celular, ou **página sob demanda** (recomendada: o PC desenha a página pedida e envia a imagem; busca roda no PC).
+
 ---
 
 ## Regras de Negócio
@@ -879,6 +933,12 @@ veem a mesma coisa, rotulada simplesmente "🗺️ Mapa" nas duas UIs.
 - `AUDIO_CUE` broadcast é fire-and-forget — falha silenciosa no guest não interrompe a sessão.
 - Faixas bundled ficam em `public/audio/`. Loops de ambiência bundled: **mono, OGG Vorbis ~96 kbps + fallback MP3**. Sem teto rígido de tamanho — manter bundle enxuto (alvo orientativo: ~3–4 loops + ~4–5 SFX). Import do mestre fica no IndexedDB (`grimorio-audio`).
 
+#### Entrada na Sessão — personagem + PIN (Fase 15)
+- Depois de abrir o link/QR/código, o jogador **escolhe o personagem** numa lista e digita o **PIN de 4 números** — não digita nome. A identidade na sessão é o personagem (`PeerInfo.characterId`; `playerName` = nome do personagem).
+- Só fichas com PIN aparecem. O mestre vê e troca os PINs no PC; o PIN nunca vai para nenhum guest.
+- 5 erros seguidos bloqueiam aquele personagem por 30 s. Um personagem conectado não pode ser escolhido por outro aparelho; o mesmo aparelho retoma.
+- Caderno e ficha completa são mensagens privadas host ↔ dono. O snapshot (broadcast) só leva os campos de `pickSnapshot()`.
+
 #### Entrada na Sessão — três caminhos
 1. **QR code** — câmera do jogador faz scan no dispositivo do mestre (caminho principal em presencial).
 2. **Link copiável** — URL com `hostPeerId` no query string; mestre compartilha via WhatsApp/chat (caminho principal para sessão online).
@@ -927,6 +987,8 @@ Esta seção é o spec de design para a ponte entre os três pilares do app. A F
 ---
 
 ### Fluxo 1 — Vínculo Peer ↔ Ficha (`ASSIGN_CHARACTER`)
+
+> **Desde a Fase 15** o vínculo é automático: o jogador escolhe o personagem e digita o PIN, e o host chama `assignCharacter` ao aceitar. O dropdown manual descrito abaixo foi removido.
 
 **Pré-requisito:** mestre tem um mundo ativo com fichas cadastradas.
 
@@ -1100,6 +1162,14 @@ src/
     demoWorld.ts          — (Fase 12) createDemoWorldState(): AppState do mundo-demo "Vháleth"
     demoCharacters.ts     — (Fase 12) createDemoCharacters(): as 8 fichas do mundo-demo
     bestiary.ts           — (Fase 10 — implementado) 35 monstros SRD 5e com stat blocks
+  session/                — (Fase 15) Regras puras da sessão, sem React/PeerJS/DOM, testadas com node --test:
+    pin.ts                — isValidPin, generatePin, createPinGuard (5 erros → 30 s)
+    join.ts               — buildRoster, decideJoin, createSerialQueue
+    guestCredentials.ts   — credenciais, deviceId e rascunho do caderno no sessionStorage
+    reconnect.ts          — nextReconnectAction, pulso de vida (isConnectionStale)
+    notebook.ts           — acceptNotebookSave, resolveNotebookOnJoin
+    playerSheet.ts        — toPlayerSheet (ficha sem notas do mestre/PIN)
+    snapshot.ts           — pickSnapshot (só campos públicos vão no broadcast)
   net/                    — Camada de transporte P2P — separada de src/store/
     protocol.ts           — SessionMessage discriminated union (todas as mensagens); PLAYER_ACTION (Fase 14) — anúncio de ataque/magia/recurso, vai para o log de interações
     SessionHost.ts        — Classe host: aceita peers (≤6), valida intenções, broadcast
@@ -1139,8 +1209,8 @@ src/
       CharacterSheet/     — Editor full-page: 6 sub-abas + rolador de dados
     Session/              — Todos os componentes de sessão ao vivo:
       SessionLobby/       — Host: delega a MasterDashboard. Offline: botão abrir sessão + form entrada (guest). Não renderiza mais nada para role==='guest' (Fase 14 — GuestConnectedView/DiceRoller removidos, código morto após o layout unificado do SessionGuestShell)
-      SessionGuestShell/  — (Fase 14) Layout unificado do jogador: header + ReadyBanner (destaque grande) + grid 3 colunas — CharacterPanel (ficha + botões de ataque/magia/recurso), GuestBattleView (mapa, centro), GuestSidePanel (peers/iniciativa/Log de Interações/Chat separados/dados — seções colapsáveis)
-      MasterDashboard/    — (Fase 7) Painel do mestre: Peers (+ edição de HP/condição a qualquer momento — Fase 11), NpcSection (roster de NPCs — Fase 11), Iniciativa, Log
+      SessionGuestShell/  — Tela do jogador. PC (Fase 14): grid 3 colunas — PlayerSheetView, GuestBattleView, GuestSidePanel. Celular ≤767px (Fase 15): MobileShell com abas Mapa/Chat/Ficha/Caderno. Fase 15 também: CharacterPicker (personagem + PIN), PlayerSheetView (ficha completa), NotebookPanel + useNotebookDraft (caderno), useWakeLock, useIsMobile, tablePanels (PeersList/InitiativeList/LogFeed/ChatPanel) e parts (peças comuns)
+      MasterDashboard/    — (Fase 15: + PinsSection, NotebooksPanel) (Fase 7) Painel do mestre: Peers (+ edição de HP/condição a qualquer momento — Fase 11), NpcSection (roster de NPCs — Fase 11), Iniciativa, Log
       AudioMixer/         — Mixer: Ambiência (crossfade) + SFX + import IDB + distribuição P2P chunked (Fase 8)
       BattleMap/          — (Fase 9) Canvas Konva: grid quadrado/hex, tokens, fog of war, régua — único sistema de mapa do app desde a Fase 11 (Mapa do Mundo removido)
         BattleCanvas.tsx    — Shared host/guest: useBattleStage (pan/zoom/pinch), GridShape, FogShapes, BattleTokenNode (retrato do personagem + badge de trava — Fase 11), MarkerNode + FrozenBattlePreview (marcadores clicáveis + cross-fade — Fase 13)
@@ -1189,6 +1259,7 @@ src/
 | `checkpoints` | `id, world_id, label, timestamp, event_count, state_json` |
 | `characters` | `id, world_id, player_name, data_json` — fichas D&D 5e (Fase 6) |
 | `sessions` | `id, world_id, name, code, created_at, updated_at, data_json` — sessões retomáveis (Fase 9.5) |
+| `notebooks` | `world_id, character_id, text, updated_at` — caderno de cada personagem (Fase 15) |
 
 **localStorage (legado, apenas leitura)** — migrado automaticamente para SQLite na primeira abertura:
 
