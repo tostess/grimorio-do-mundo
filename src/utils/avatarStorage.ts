@@ -77,3 +77,22 @@ export async function fetchAsDataUrl(url: string): Promise<string> {
   const blob = await res.blob();
   return blobToDataUrl(blob);
 }
+
+// Miniatura quadrada para a lista de personagens da entrada na sessão — mantém a mensagem ROSTER leve
+export function makeAvatarThumb(dataUrl: string, size = 96): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) { reject(new Error('canvas 2d indisponível')); return; }
+      const side = Math.min(img.width, img.height);
+      ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+      resolve(canvas.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = () => reject(new Error('avatar ilegível'));
+    img.src = dataUrl;
+  });
+}

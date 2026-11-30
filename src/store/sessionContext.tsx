@@ -7,7 +7,7 @@ import type {
   CombatState, InitiativeEntry, AssignedCharacter, SessionRecord, SessionNpc, MapBreadcrumbItem,
 } from '../types/session';
 import type { SessionMessage } from '../net/protocol';
-import { CONDITION_LABELS } from '../types/character';
+import { CONDITION_LABELS, type Character } from '../types/character';
 import type { BattleMap, BattleMapRecord, MapToken, FogCell } from '../types/map';
 import { DEFAULT_MAP_CATEGORIES } from '../types/map';
 import { SessionHost } from '../net/SessionHost';
@@ -17,7 +17,11 @@ import { INITIAL_SESSION_STATE } from '../types/session';
 import { audioManager, type PlayOptions } from '../utils/audio';
 import { addAudioDB, type AudioMeta } from '../utils/audioStorage';
 import { addMapImageDB, getMapImageDB } from '../utils/mapStorage';
-import { upsertSessionDB } from '../utils/storageDB';
+import { upsertSessionDB, loadCharactersDB } from '../utils/storageDB';
+import { loadAvatars, makeAvatarThumb } from '../utils/avatarStorage';
+import { toAssignedCharacter } from '../utils/assignedCharacter';
+import { createPinGuard } from '../session/pin';
+import { buildRoster, decideJoin } from '../session/join';
 
 // Cadeia de ancestrais (id+nome) do mapId até a raiz, na ordem raiz → atual (Fase 13)
 export function computeBreadcrumb(records: BattleMapRecord[], mapId: string | null): MapBreadcrumbItem[] {
@@ -481,11 +485,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   // ── Sessão retomável (Fase 9.5) — só existe quando o host abriu com worldId ──
   const sessionMetaRef = useRef<{ id: string; worldId: string; name: string; code: string; createdAt: string } | null>(null);
-  // playerName lowercase → ficha; fonte da verdade dos vínculos persistidos
-  const assignmentsRef = useRef<Record<string, AssignedCharacter>>({});
-  // peers já processados pela auto-reatribuição (evita loop de re-assign)
-  const autoAssignAttemptedRef = useRef<Set<string>>(new Set());
-  // assignCharacter é definido depois de openSession — ref para uso no onPeersChange
+  // Entrada por personagem + PIN (Fase 15) — estado só do host, em memória
+  const pinGuardRef = useRef(createPinGuard());
+  const thumbCacheRef = useRef<Map<string, string>>(new Map());
+  // Ficha aceita no JOIN_REQUEST, consumida pelo onJoined logo depois (evita reler o SQLite)
+  const acceptedCharsRef = useRef<Map<string, Character>>(new Map());
+  // assignCharacter é definido depois de openSession — ref para uso no onJoined
   const assignCharacterRef = useRef<((peerId: string, characterId: string | null, character: AssignedCharacter | null) => void) | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [activeSessionName, setActiveSessionName] = useState<string | null>(null);
@@ -505,7 +510,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         battleMaps: cur.battleMaps,
         activeBattleMapId: cur.activeBattleMapId,
         mapCategories: cur.mapCategories,
-        assignmentsByPlayer: assignmentsRef.current,
         log: cur.log.slice(0, 100),
         npcs: cur.npcs,
       },
@@ -561,8 +565,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       sessionMetaRef.current = null;
       setActiveSessionName(null);
     }
-    assignmentsRef.current = resume ? { ...resume.data.assignmentsByPlayer } : {};
-    autoAssignAttemptedRef.current = new Set();
+    pinGuardRef.current = createPinGuard();
+    thumbCacheRef.current = new Map();
+    acceptedCharsRef.current = new Map();
 
     const normalizedBattleMaps = resume ? normalizeBattleMaps(resume.data.battleMaps) : [];
     const resumedBattle = resume?.data.activeBattleMapId
@@ -583,15 +588,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       initialSnapshot,
       peers => {
         dispatch({ type: 'SET_PEERS', peers });
-        // Auto-reatribuição por nome de jogador (sessão retomada / reconexão)
-        for (const peer of peers) {
-          if (!peer.connected || peer.characterId) continue;
-          if (autoAssignAttemptedRef.current.has(peer.peerId)) continue;
-          const char = assignmentsRef.current[peer.playerName.trim().toLowerCase()];
-          if (!char) continue;
-          autoAssignAttemptedRef.current.add(peer.peerId);
-          setTimeout(() => assignCharacterRef.current?.(peer.peerId, char.id, char), 0);
-        }
         // Sala de espera / reconexão: qualquer mudança na lista de peers (entrar, sair,
         // marcar pronto, reconectar) empurra um snapshot completo para todo mundo —
         // sem isso, guests já conectados nunca veem quem mais entrou (syncAll nunca era chamado)
@@ -644,7 +640,52 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           }
         }
       },
-      (oldPeerId, newPeerId) => {
+      {
+        onRosterRequest: async () => {
+          if (!worldId) return [];
+          const [chars, avatars] = await Promise.all([loadCharactersDB(worldId), loadAvatars()]);
+          const thumbs: Record<string, string | undefined> = {};
+          for (const c of chars) {
+            const avatar = c.avatarId ? avatars.find(a => a.id === c.avatarId) : undefined;
+            if (!avatar) continue;
+            let thumb = thumbCacheRef.current.get(avatar.id);
+            if (!thumb) {
+              thumb = await makeAvatarThumb(avatar.dataUrl).catch(() => undefined);
+              if (thumb) thumbCacheRef.current.set(avatar.id, thumb);
+            }
+            thumbs[c.id] = thumb;
+          }
+          const now = Date.now();
+          return buildRoster(chars, sessionRef.current.peers, id => pinGuardRef.current.status(id, now).locked, thumbs);
+        },
+        onJoinRequest: async (req, ctx) => {
+          if (!worldId) return { kind: 'reject', reason: 'unknown_character' };
+          // Lido na hora: PIN trocado pelo mestre durante a sessão vale imediatamente
+          const character = (await loadCharactersDB(worldId)).find(c => c.id === req.characterId);
+          const now = Date.now();
+          const lock = pinGuardRef.current.status(req.characterId, now);
+          const decision = decideJoin({
+            character, pin: req.pin, deviceId: req.deviceId, locked: lock.locked, bound: ctx.bound, connectedCount: ctx.connectedCount,
+          });
+          if (decision.kind === 'accept' && character) {
+            pinGuardRef.current.succeed(req.characterId);
+            acceptedCharsRef.current.set(req.peerId, character);
+            return { kind: 'accept', replacePeerId: decision.replacePeerId, playerName: character.name };
+          }
+          if (decision.kind === 'reject' && decision.reason === 'wrong_pin') {
+            const fail = pinGuardRef.current.fail(req.characterId, now);
+            return fail.retryInSec !== undefined
+              ? { kind: 'reject', reason: 'locked', retryInSec: fail.retryInSec }
+              : { kind: 'reject', reason: 'wrong_pin', attemptsLeft: fail.attemptsLeft };
+          }
+          if (decision.kind === 'reject' && decision.reason === 'locked' && lock.locked) {
+            return { kind: 'reject', reason: 'locked', retryInSec: lock.retryInSec };
+          }
+          return decision.kind === 'reject'
+            ? { kind: 'reject', reason: decision.reason }
+            : { kind: 'reject', reason: 'unknown_character' };
+        },
+        onReturningPeer: (oldPeerId, newPeerId) => {
         const cur = sessionRef.current;
         const { assignedCharacters, combat, battleMaps } = migratePeerId(cur, oldPeerId, newPeerId);
         dispatch({ type: 'MIGRATE_PEER', oldPeerId, newPeerId });
@@ -655,6 +696,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         hostRef.current?.updateSnapshot({ peers: cur.peers, assignedCharacters, combat, audioState: cur.audioState, battle, breadcrumb });
         const playerName = cur.peers.find(p => p.peerId === oldPeerId)?.playerName ?? 'Jogador';
         _addLog('system', 'Sistema', 'system', `${playerName} reconectou-se à sessão.`);
+        },
+        onJoined: (peerId, characterId) => {
+          const character = acceptedCharsRef.current.get(peerId);
+          acceptedCharsRef.current.delete(peerId);
+          if (!character || character.id !== characterId) return;
+          void loadAvatars()
+            .catch(() => [])
+            .then(avatars => {
+              assignCharacterRef.current?.(peerId, character.id, toAssignedCharacter(character, avatars));
+            });
+        },
       },
     );
 
@@ -1088,13 +1140,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   ) => {
     hostRef.current?.assignCharacter(peerId, characterId);
     dispatch({ type: 'ASSIGN_CHARACTER', peerId, characterId, character });
-    // Registra o vínculo por nome de jogador para a sessão retomável (Fase 9.5)
-    const peer = sessionRef.current.peers.find(p => p.peerId === peerId);
-    if (peer) {
-      const key = peer.playerName.trim().toLowerCase();
-      if (character) assignmentsRef.current[key] = character;
-      else delete assignmentsRef.current[key];
-    }
     const nextSnapshot = _getSnapshot();
     nextSnapshot.peers = nextSnapshot.peers.map(p =>
       p.peerId === peerId ? { ...p, characterId } : p,

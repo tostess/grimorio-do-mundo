@@ -136,7 +136,6 @@ function OfflineView() {
                   <span className={styles.sessionCardMeta}>
                     {new Date(record.updatedAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
                     {' · '}{record.data.battleMaps.length} grid{record.data.battleMaps.length !== 1 ? 's' : ''}
-                    {' · '}{Object.keys(record.data.assignmentsByPlayer).length} ficha{Object.keys(record.data.assignmentsByPlayer).length !== 1 ? 's' : ''} vinculada{Object.keys(record.data.assignmentsByPlayer).length !== 1 ? 's' : ''}
                     {' · '}código {record.code.toUpperCase()}
                   </span>
                 </div>

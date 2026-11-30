@@ -4,7 +4,7 @@ import { useWorldStore } from '../../../store/worldContext';
 import { loadCharactersDB, upsertCharacterDB } from '../../../utils/storageDB';
 import { loadAvatars, type AvatarEntry } from '../../../utils/avatarStorage';
 import { buildSessionUrl, generateQRDataUrl } from '../../../net/qr';
-import type { AssignedCharacter, InitiativeEntry, SessionNpc } from '../../../types/session';
+import type { InitiativeEntry, SessionNpc } from '../../../types/session';
 import type { Character, Condition5e } from '../../../types/character';
 import { CONDITIONS, CONDITION_LABELS, CONDITION_DESCRIPTIONS } from '../../../types/character';
 import type { MapToken } from '../../../types/map';
@@ -24,38 +24,6 @@ function initials(name: string): string {
     .slice(0, 2)
     .map(part => part[0]?.toUpperCase() ?? '')
     .join('') || '?';
-}
-
-function toAssignedCharacter(char: Character, avatars: AvatarEntry[]): AssignedCharacter {
-  const avatar = char.avatarId ? avatars.find(a => a.id === char.avatarId) : undefined;
-  return {
-    id: char.id,
-    playerName: char.playerName,
-    avatarId: char.avatarId,
-    avatarDataUrl: avatar?.dataUrl,
-    name: char.name,
-    race: char.race,
-    class: char.class,
-    subclass: char.subclass,
-    level: char.level,
-    hpCurrent: char.hpCurrent,
-    hpMax: char.hpMax,
-    hpTemp: char.hpTemp,
-    armorClass: char.armorClass,
-    initiative: char.initiative,
-    speed: char.speed,
-    conditions: char.conditions,
-    attacks: char.attacks,
-    spells: char.spells.map(spell => ({
-      id: spell.id,
-      name: spell.name,
-      level: spell.level,
-      school: spell.school,
-      prepared: spell.prepared,
-      description: spell.description,
-    })),
-    classResources: char.classResources,
-  };
 }
 
 function CharacterPortrait({
@@ -185,7 +153,7 @@ function PeersPanel({
   avatars: AvatarEntry[];
   onPersistCharacterUpdate: (characterId: string, patch: Partial<Character>) => void;
 }) {
-  const { session, applyHp, applyConditions, assignCharacter, removePeer } = useSessionStore();
+  const { session, applyHp, applyConditions, removePeer } = useSessionStore();
   const [dmgTarget, setDmgTarget] = useState<string | null>(null);
   const [dmgValue, setDmgValue] = useState('');
   const [condTarget, setCondTarget] = useState<string | null>(null);
@@ -270,26 +238,6 @@ function PeersPanel({
                     {peer.ready ? '✅ Pronto' : '⏳ Aguardando'}
                   </span>
                 )}
-
-                <label className={styles.assignRow}>
-                  <span>Ficha</span>
-                  <select
-                    className={styles.charSelect}
-                    value={peer.characterId ?? ''}
-                    onChange={e => {
-                      const nextId = e.target.value || null;
-                      const nextChar = nextId ? characters.find(c => c.id === nextId) ?? null : null;
-                      assignCharacter(peer.peerId, nextId, nextChar ? toAssignedCharacter(nextChar, avatars) : null);
-                    }}
-                  >
-                    <option value="">Sem ficha vinculada</option>
-                    {characters.map(c => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.playerName || 'sem jogador'})
-                      </option>
-                    ))}
-                  </select>
-                </label>
 
                 {canEdit && curHp !== undefined && curHpMax !== undefined ? (
                   <>

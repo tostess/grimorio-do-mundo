@@ -170,8 +170,8 @@ export interface PersistedSessionData {
   activeBattleMapId: string | null;
   // Categorias de mapa customizadas pelo mestre (Fase 13)
   mapCategories?: string[];
-  // key: playerName em lowercase — permite reatribuição automática na reconexão
-  assignmentsByPlayer: Record<string, AssignedCharacter>;
+  // Legado (até a Fase 14): vínculo por nome de jogador. Não é mais escrito; a identidade agora é o personagem
+  assignmentsByPlayer?: Record<string, AssignedCharacter>;
   log: LogEntry[];
   npcs: SessionNpc[];
 }

@@ -1,10 +1,13 @@
-import type { SessionSnapshot, PeerInfo, InitiativeEntry, MapBreadcrumbItem } from '../types/session';
+import type { SessionSnapshot, PeerInfo, InitiativeEntry, MapBreadcrumbItem, RosterEntry, JoinRejectReason } from '../types/session';
 import type { BattleMapRecord } from '../types/map';
 
 export type SessionMessage =
-  | { type: 'JOIN_REQUEST'; peerId: string; playerName: string; characterId: string | null }
+  // Entrada por personagem + PIN (Fase 15): guest pede a lista, escolhe e manda o PIN; o host valida
+  | { type: 'ROSTER_REQUEST' }
+  | { type: 'ROSTER'; characters: RosterEntry[] }
+  | { type: 'JOIN_REQUEST'; peerId: string; characterId: string; pin: string; deviceId: string }
   | { type: 'JOIN_ACCEPTED'; peerId: string; snapshot: SessionSnapshot }
-  | { type: 'JOIN_REJECTED'; reason: 'full' | 'banned' }
+  | { type: 'JOIN_REJECTED'; reason: JoinRejectReason; attemptsLeft?: number; retryInSec?: number }
   | { type: 'STATE_SYNC'; snapshot: SessionSnapshot }
   | { type: 'PEER_JOINED'; peer: PeerInfo }
   | { type: 'PEER_LEFT'; peerId: string }
