@@ -5,7 +5,7 @@ import {
 import type {
   SessionState, SessionRole, PeerInfo, SessionSnapshot, LogEntry,
   CombatState, InitiativeEntry, AssignedCharacter, SessionRecord, SessionNpc, MapBreadcrumbItem,
-  RosterEntry, JoinError,
+  RosterEntry, JoinError, NotebookEntry,
 } from '../types/session';
 import type { SessionMessage } from '../net/protocol';
 import { CONDITION_LABELS, type Character } from '../types/character';
@@ -18,11 +18,12 @@ import { INITIAL_SESSION_STATE } from '../types/session';
 import { audioManager, type PlayOptions } from '../utils/audio';
 import { addAudioDB, type AudioMeta } from '../utils/audioStorage';
 import { addMapImageDB, getMapImageDB } from '../utils/mapStorage';
-import { upsertSessionDB, loadCharactersDB } from '../utils/storageDB';
+import { upsertSessionDB, loadCharactersDB, loadNotebooksDB, upsertNotebookDB } from '../utils/storageDB';
 import { loadAvatars, makeAvatarThumb } from '../utils/avatarStorage';
 import { toAssignedCharacter } from '../utils/assignedCharacter';
 import { createPinGuard } from '../session/pin';
 import { buildRoster, decideJoin } from '../session/join';
+import { acceptNotebookSave } from '../session/notebook';
 import { loadCredentials, saveCredentials, clearCredentials, getDeviceId } from '../session/guestCredentials';
 import { nextReconnectAction, MAX_RECONNECT_ATTEMPTS, RECONNECT_DELAY_MS } from '../session/reconnect';
 
@@ -92,6 +93,10 @@ type SessionAction =
   | { type: 'JOIN_REJECTED'; error: JoinError }
   | { type: 'CLEAR_JOIN_ERROR' }
   | { type: 'SET_CONNECTION_STATUS'; status: SessionState['connectionStatus'] }
+  | { type: 'SET_NOTEBOOKS'; entries: NotebookEntry[] }
+  | { type: 'UPSERT_NOTEBOOK'; entry: NotebookEntry }
+  | { type: 'SET_MY_NOTEBOOK'; text: string; updatedAt: string | null }
+  | { type: 'NOTEBOOK_ACK'; rev: number }
   | { type: 'SET_MY_PEER_ID'; peerId: string }
   | { type: 'SET_PEERS'; peers: PeerInfo[] }
   | { type: 'APPLY_SNAPSHOT'; snapshot: SessionSnapshot }
@@ -257,6 +262,14 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
       };
     case 'CLEAR_JOIN_ERROR':
       return { ...state, joinError: null };
+    case 'SET_NOTEBOOKS':
+      return { ...state, notebooks: Object.fromEntries(action.entries.map(e => [e.characterId, e])) };
+    case 'UPSERT_NOTEBOOK':
+      return { ...state, notebooks: { ...state.notebooks, [action.entry.characterId]: action.entry } };
+    case 'SET_MY_NOTEBOOK':
+      return { ...state, notebook: { text: action.text, updatedAt: action.updatedAt } };
+    case 'NOTEBOOK_ACK':
+      return { ...state, notebookAckRev: Math.max(state.notebookAckRev, action.rev) };
     case 'SET_CONNECTION_STATUS':
       return state.role === 'guest' ? { ...state, connectionStatus: action.status } : state;
     case 'CONNECT_TIMEOUT':
@@ -438,6 +451,8 @@ interface SessionContextType {
   rollDice: (notation: string) => DiceResult | null;
   sendChatMessage: (text: string) => void;
   sendPlayerAction: (text: string) => void;
+  // Caderno do jogador (guest → host); rev volta no NOTEBOOK_SAVED
+  sendNotebook: (text: string, rev: number) => void;
   // Combat (host only)
   startCombat: (entries: InitiativeEntry[]) => void;
   endCombat: () => void;
@@ -655,6 +670,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           });
         }
         // Host autoritativo: guest só move o próprio token (peerId do dono), e só se destravado
+        if (msg.type === 'NOTEBOOK_SAVE' && worldId) {
+          const accepted = acceptNotebookSave(hostRef.current?.getPeerInfo(from), msg.text);
+          if (accepted) {
+            const entry: NotebookEntry = { worldId, ...accepted, updatedAt: new Date().toISOString() };
+            void upsertNotebookDB(entry)
+              .then(() => {
+                dispatch({ type: 'UPSERT_NOTEBOOK', entry });
+                hostRef.current?.sendTo(from, { type: 'NOTEBOOK_SAVED', rev: msg.rev, updatedAt: entry.updatedAt });
+              })
+              .catch(console.warn);
+          }
+        }
         if (msg.type === 'TOKEN_MOVE') {
           const cur = sessionRef.current;
           const rec = cur.activeBattleMapId ? cur.battleMaps.find(b => b.map.id === cur.activeBattleMapId) : null;
@@ -732,6 +759,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           const character = acceptedCharsRef.current.get(peerId);
           acceptedCharsRef.current.delete(peerId);
           if (!character || character.id !== characterId) return;
+          if (worldId) {
+            void loadNotebooksDB(worldId)
+              .then(entries => {
+                const nb = entries.find(e => e.characterId === characterId);
+                hostRef.current?.sendTo(peerId, { type: 'NOTEBOOK', text: nb?.text ?? '', updatedAt: nb?.updatedAt ?? null });
+              })
+              .catch(console.warn);
+          }
           void loadAvatars()
             .catch(() => [])
             .then(avatars => {
@@ -742,6 +777,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     );
 
     dispatch({ type: 'OPEN', code });
+    if (worldId) {
+      loadNotebooksDB(worldId).then(entries => dispatch({ type: 'SET_NOTEBOOKS', entries })).catch(console.warn);
+    }
     if (resume) {
       dispatch({
         type: 'RESTORE_SESSION',
@@ -860,7 +898,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       onSync: snapshot => dispatch({ type: 'APPLY_SNAPSHOT', snapshot }),
       onMessage: msg => {
-        if (msg.type === 'PEER_JOINED') {
+        if (msg.type === 'NOTEBOOK') {
+          dispatch({ type: 'SET_MY_NOTEBOOK', text: msg.text, updatedAt: msg.updatedAt });
+        } else if (msg.type === 'NOTEBOOK_SAVED') {
+          dispatch({ type: 'NOTEBOOK_ACK', rev: msg.rev });
+        } else if (msg.type === 'PEER_JOINED') {
           _addLog('system', 'Sistema', 'system', `${msg.peer.playerName} entrou na sessão.`);
         } else if (msg.type === 'PEER_LEFT') {
           _addLog('system', 'Sistema', 'system', `Um jogador saiu da sessão.`);
@@ -1068,6 +1110,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [reconnectNow]);
+
+  const sendNotebook = useCallback((text: string, rev: number) => {
+    guestRef.current?.send({ type: 'NOTEBOOK_SAVE', text, rev });
+  }, []);
 
   const chooseCharacter = useCallback((characterId: string, pin: string) => {
     pendingChoiceRef.current = { characterId, pin, auto: false };
@@ -1561,6 +1607,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       rollDice,
       sendChatMessage,
       sendPlayerAction,
+      sendNotebook,
       startCombat,
       endCombat,
       advanceTurn,

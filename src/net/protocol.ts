@@ -7,6 +7,10 @@ export type SessionMessage =
   // Pulso de vida (Fase 15): o PeerJS nem sempre emite 'close' quando o outro lado some
   | { type: 'PING' }
   | { type: 'PONG' }
+  // Caderno do jogador (Fase 15): só entre o dono e o host — nunca em broadcast nem no snapshot
+  | { type: 'NOTEBOOK'; text: string; updatedAt: string | null }
+  | { type: 'NOTEBOOK_SAVE'; text: string; rev: number }
+  | { type: 'NOTEBOOK_SAVED'; rev: number; updatedAt: string }
   | { type: 'ROSTER'; characters: RosterEntry[] }
   | { type: 'JOIN_REQUEST'; peerId: string; characterId: string; pin: string; deviceId: string }
   | { type: 'JOIN_ACCEPTED'; peerId: string; snapshot: SessionSnapshot }

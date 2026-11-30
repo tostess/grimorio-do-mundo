@@ -1,6 +1,6 @@
 import type { AppState, WorldMeta, Checkpoint } from '../types';
 import type { Character } from '../types/character';
-import type { SessionRecord, PersistedSessionData } from '../types/session';
+import type { SessionRecord, PersistedSessionData, NotebookEntry } from '../types/session';
 import { dbRun, dbQuery, dbExec, persistDB } from './db';
 import { migrateState, migrateLegacyIfNeeded, loadWorlds, loadActiveWorldId, loadWorldState, loadCheckpoints } from './storage';
 import { createDefaultState } from '../data/defaultState';
@@ -35,6 +35,7 @@ export async function deleteWorldFromDB(id: string): Promise<void> {
   await dbRun('DELETE FROM world_states WHERE world_id = ?', [id]);
   await dbRun('DELETE FROM checkpoints WHERE world_id = ?', [id]);
   await dbRun('DELETE FROM sessions WHERE world_id = ?', [id]);
+  await dbRun('DELETE FROM notebooks WHERE world_id = ?', [id]);
 }
 
 // ── Active world ──────────────────────────────────────────────────────────────
@@ -256,5 +257,28 @@ export async function upsertSessionDB(record: SessionRecord): Promise<void> {
 
 export async function deleteSessionDB(id: string): Promise<void> {
   await dbRun('DELETE FROM sessions WHERE id = ?', [id]);
+  persistDB().catch(console.warn);
+}
+
+// ── Cadernos dos jogadores (Fase 15) ──────────────────────────────────────────
+
+export async function loadNotebooksDB(worldId: string): Promise<NotebookEntry[]> {
+  const rows = await dbQuery<{ character_id: string; text: string; updated_at: string }>(
+    'SELECT character_id, text, updated_at FROM notebooks WHERE world_id = ?',
+    [worldId],
+  );
+  return rows.map(r => ({
+    worldId,
+    characterId: r.character_id as string,
+    text: r.text as string,
+    updatedAt: r.updated_at as string,
+  }));
+}
+
+export async function upsertNotebookDB(entry: NotebookEntry): Promise<void> {
+  await dbRun(
+    `INSERT OR REPLACE INTO notebooks (world_id, character_id, text, updated_at) VALUES (?, ?, ?, ?)`,
+    [entry.worldId, entry.characterId, entry.text, entry.updatedAt],
+  );
   persistDB().catch(console.warn);
 }

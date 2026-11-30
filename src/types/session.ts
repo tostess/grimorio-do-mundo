@@ -133,6 +133,10 @@ export interface SessionState {
   // Guest: personagens disponíveis para escolher e o erro da última tentativa (Fase 15)
   roster: RosterEntry[];
   joinError: JoinError | null;
+  // Caderno (Fase 15) — guest: o próprio, recebido do host; host: todos do mundo, por characterId
+  notebook: { text: string; updatedAt: string | null } | null;
+  notebookAckRev: number;
+  notebooks: Record<string, NotebookEntry>;
   peers: PeerInfo[];
   assignedCharacters: Record<string, AssignedCharacter>;
   combat: CombatState;
@@ -159,6 +163,9 @@ export const INITIAL_SESSION_STATE: SessionState = {
   connectionStatus: 'connected',
   roster: [],
   joinError: null,
+  notebook: null,
+  notebookAckRev: 0,
+  notebooks: {},
   peers: [],
   assignedCharacters: {},
   combat: { active: false, round: 0, currentTurnIndex: 0, entries: [] },
@@ -186,6 +193,14 @@ export interface PersistedSessionData {
   assignmentsByPlayer?: Record<string, AssignedCharacter>;
   log: LogEntry[];
   npcs: SessionNpc[];
+}
+
+// Caderno de um personagem, persistido no PC do mestre (tabela notebooks)
+export interface NotebookEntry {
+  worldId: string;
+  characterId: string;
+  text: string;
+  updatedAt: string;
 }
 
 export interface SessionRecord {

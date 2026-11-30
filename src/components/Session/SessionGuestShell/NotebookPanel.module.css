@@ -1,0 +1,55 @@
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.fill {
+  flex: 1;
+  min-height: 0;
+}
+
+.area {
+  width: 100%;
+  min-height: 180px;
+  resize: vertical;
+  font-size: 16px;
+  line-height: 1.5;
+  padding: 0.6rem 0.7rem;
+  background: var(--bg-card);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-family: inherit;
+}
+
+.fill .area {
+  flex: 1;
+  min-height: 0;
+  resize: none;
+}
+
+.footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+}
+
+.status {
+  color: var(--green-light);
+}
+
+.statusWarn {
+  color: var(--gold-light);
+}
+
+.count {
+  color: var(--text-dim);
+}
+
+.empty {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  margin: 0;
+}

@@ -195,6 +195,10 @@ export class SessionHost {
 
   // Remove definitivamente um peer que não vai voltar (ex: jogador saiu da mesa) —
   // ao contrário do close() normal, isso apaga o registro em vez de marcar connected:false
+  getPeerInfo(peerId: string): PeerInfo | undefined {
+    return this.peerInfos.get(peerId);
+  }
+
   forgetPeer(peerId: string) {
     this.connections.get(peerId)?.close();
     this.connections.delete(peerId);

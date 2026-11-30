@@ -9,6 +9,7 @@ import type { Character, Condition5e } from '../../../types/character';
 import { CONDITIONS, CONDITION_LABELS, CONDITION_DESCRIPTIONS } from '../../../types/character';
 import type { MapToken } from '../../../types/map';
 import { PinsSection } from './PinsSection';
+import { NotebooksPanel } from './NotebooksPanel';
 import { TOKEN_COLORS, tokenInitials } from '../../../types/map';
 import { gridDims } from '../../../utils/gridMath';
 import { AudioMixer } from '../AudioMixer/AudioMixer';
@@ -811,6 +812,7 @@ function InitiativeTracker({
 
 function ConnectionBar({
   onClose, showAudio, onToggleAudio, showBattle, onToggleBattle, showBestiary, onToggleBestiary,
+  showNotebooks, onToggleNotebooks,
 }: {
   onClose: () => void;
   showAudio: boolean;
@@ -819,6 +821,8 @@ function ConnectionBar({
   onToggleBattle: () => void;
   showBestiary: boolean;
   onToggleBestiary: () => void;
+  showNotebooks: boolean;
+  onToggleNotebooks: () => void;
 }) {
   const { session, activeSessionName } = useSessionStore();
   const [qrUrl, setQrUrl] = useState('');
@@ -877,6 +881,13 @@ function ConnectionBar({
       >
         📖
       </button>
+      <button
+        className={`btn btn-sm ${showNotebooks ? styles.btnAudioActive : ''}`}
+        onClick={onToggleNotebooks}
+        title="Cadernos dos jogadores"
+      >
+        📝
+      </button>
       <button className="btn btn-sm btn-danger" onClick={onClose}>Encerrar Sessão</button>
 
       {showQr && (
@@ -905,6 +916,7 @@ export function MasterDashboard({ onClose }: { onClose: () => void }) {
   // Abre direto no grid quando já há um mapa ativo (ex: veio de "Enviar ao Grid" no Mapa do Mundo)
   const [showBattle, setShowBattle] = useState(() => session.activeBattleMapId !== null);
   const [showBestiary, setShowBestiary] = useState(false);
+  const [showNotebooks, setShowNotebooks] = useState(false);
   // Snapshot da iniciativa no início do combate (host-local, nunca sincronizado) —
   // usado só pelo CombatReport para calcular dano sofrido/causado ao encerrar
   const combatStartRef = useRef<InitiativeEntry[]>([]);
@@ -963,12 +975,16 @@ export function MasterDashboard({ onClose }: { onClose: () => void }) {
         showAudio={showAudio}
         onToggleAudio={() => setShowAudio(s => !s)}
         showBattle={showBattle}
-        onToggleBattle={() => { setShowBattle(s => !s); setShowBestiary(false); }}
+        onToggleBattle={() => { setShowBattle(s => !s); setShowBestiary(false); setShowNotebooks(false); }}
         showBestiary={showBestiary}
-        onToggleBestiary={() => { setShowBestiary(s => !s); setShowBattle(false); }}
+        onToggleBestiary={() => { setShowBestiary(s => !s); setShowBattle(false); setShowNotebooks(false); }}
+        showNotebooks={showNotebooks}
+        onToggleNotebooks={() => { setShowNotebooks(s => !s); setShowBattle(false); setShowBestiary(false); }}
       />
       {showAudio && <AudioMixer />}
-      {showBestiary ? (
+      {showNotebooks ? (
+        <NotebooksPanel characters={characters} />
+      ) : showBestiary ? (
         <Bestiary />
       ) : showBattle ? (
         <BattleMapView />

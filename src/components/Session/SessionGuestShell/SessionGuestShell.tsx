@@ -6,6 +6,7 @@ import { GuestBattleView } from '../BattleMap/GuestBattleView';
 import { CharacterPicker } from './CharacterPicker';
 import { loadCredentials } from '../../../session/guestCredentials';
 import { useWakeLock } from './useWakeLock';
+import { NotebookPanel } from './NotebookPanel';
 import styles from './SessionGuestShell.module.css';
 
 function initials(name: string): string {
@@ -418,6 +419,10 @@ function GuestSidePanel() {
           />
           <button className="btn btn-sm" type="submit">Enviar</button>
         </form>
+      </CollapsibleSection>
+
+      <CollapsibleSection title="📝 Caderno">
+        <NotebookPanel />
       </CollapsibleSection>
 
       <CollapsibleSection title="🎲 Dados" defaultCollapsed>
