@@ -5,6 +5,7 @@ import type { AssignedCharacter } from '../../../types/session';
 import { GuestBattleView } from '../BattleMap/GuestBattleView';
 import { CharacterPicker } from './CharacterPicker';
 import { loadCredentials } from '../../../session/guestCredentials';
+import { useWakeLock } from './useWakeLock';
 import styles from './SessionGuestShell.module.css';
 
 function initials(name: string): string {
@@ -489,6 +490,8 @@ function ConnectionStatusScreen({ status }: { status: 'connecting' | 'failed' })
 export function SessionGuestShell() {
   const { session } = useSessionStore();
   const headerCharacter = session.myCharacter;
+  const inSession = session.connectionStatus === 'connected' || session.connectionStatus === 'reconnecting';
+  const wakeLock = useWakeLock(inSession);
 
   return (
     <div className={styles.shell}>
@@ -503,8 +506,19 @@ export function SessionGuestShell() {
           ) : headerCharacter ? (
             <span className={styles.statusAvatar}>{initials(headerCharacter.name)}</span>
           ) : null}
-          <span className={styles.dot} />
+          <span className={session.connectionStatus === 'reconnecting' ? styles.dotWarn : styles.dot} />
           <span>{session.myPlayerName}</span>
+          {wakeLock.supported && inSession && (
+            <button
+              className={styles.wakeBtn}
+              onClick={wakeLock.toggle}
+              title={wakeLock.enabled ? 'Tela sempre acesa durante a sessão (toque para desligar)' : 'Tela pode apagar (toque para manter acesa)'}
+              aria-label={wakeLock.enabled ? 'Desligar tela sempre acesa' : 'Manter tela acesa'}
+              aria-pressed={wakeLock.enabled}
+            >
+              {wakeLock.enabled ? '☀️' : '🌙'}
+            </button>
+          )}
         </div>
       </header>
 
@@ -514,6 +528,11 @@ export function SessionGuestShell() {
         <CharacterPicker />
       ) : (
         <>
+          {session.connectionStatus === 'reconnecting' && (
+            <div className={styles.reconnectBar} role="status">
+              <span className={styles.reconnectSpinner} /> Reconectando ao mestre…
+            </div>
+          )}
           <ReadyBanner />
           <AudioUnlockBanner />
 

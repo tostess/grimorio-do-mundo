@@ -2,6 +2,7 @@ import Peer, { type DataConnection } from 'peerjs';
 import type { PeerInfo, SessionSnapshot, RosterEntry, JoinRejectReason } from '../types/session';
 import type { SessionMessage } from './protocol';
 import { createSerialQueue, type BoundPeer } from '../session/join';
+import { HEARTBEAT_INTERVAL_MS, isConnectionStale } from '../session/reconnect';
 const CHUNK_SIZE = 64 * 1024; // 64 KB por chunk
 
 function _toBase64Chunk(buffer: ArrayBuffer, start: number, end: number): string {
@@ -41,6 +42,9 @@ export class SessionHost {
   // Privado do host: nunca vai em PeerInfo (que é público para a mesa)
   private deviceIds = new Map<string, string>();
   private runJoin = createSerialQueue();
+  // Última notícia de cada guest aceito — o 'close' do PeerJS não é confiável quando o aparelho some
+  private lastSeen = new Map<string, number>();
+  private liveness: ReturnType<typeof setInterval>;
   private _snapshot: SessionSnapshot;
 
   readonly code: string;
@@ -64,6 +68,23 @@ export class SessionHost {
     this.peer = new Peer(code);
     this.peer.on('connection', conn => this._accept(conn));
     this.peer.on('error', err => console.error('[SessionHost]', err));
+    this.liveness = setInterval(() => {
+      const now = Date.now();
+      for (const [pid, conn] of this.connections) {
+        if (isConnectionStale(this.lastSeen.get(pid) ?? now, now)) this._markGone(pid, conn);
+      }
+    }, HEARTBEAT_INTERVAL_MS);
+  }
+
+  private _markGone(pid: string, conn: DataConnection) {
+    if (this.connections.get(pid) !== conn) return;
+    this.connections.delete(pid);
+    this.lastSeen.delete(pid);
+    const info = this.peerInfos.get(pid);
+    if (info) this.peerInfos.set(pid, { ...info, connected: false, ready: false });
+    conn.close();
+    this.broadcast({ type: 'PEER_LEFT', peerId: pid } satisfies SessionMessage);
+    this.onPeersChange([...this.peerInfos.values()]);
   }
 
   private _accept(conn: DataConnection) {
@@ -77,21 +98,15 @@ export class SessionHost {
         void this.runJoin(() => this._handleJoin(conn, msg)).catch(err => console.warn('[SessionHost] join', err));
       } else if (this.connections.get(conn.peer) === conn) {
         // Conexão aceita e ainda vigente — as não aceitas ou já substituídas só falam roster/join
-        if (msg.type === 'PLAYER_READY') this.setPeerReady(conn.peer, msg.ready);
+        this.lastSeen.set(conn.peer, Date.now());
+        if (msg.type === 'PING') conn.send({ type: 'PONG' } satisfies SessionMessage);
+        else if (msg.type === 'PLAYER_READY') this.setPeerReady(conn.peer, msg.ready);
         else this.onGuestMessage(conn.peer, msg);
       }
     });
 
-    conn.on('close', () => {
-      const pid = conn.peer;
-      // Conexão substituída por uma retomada: o registro já pertence a outro peerId
-      if (this.connections.get(pid) !== conn) return;
-      this.connections.delete(pid);
-      const info = this.peerInfos.get(pid);
-      if (info) this.peerInfos.set(pid, { ...info, connected: false, ready: false });
-      this.broadcast({ type: 'PEER_LEFT', peerId: pid } satisfies SessionMessage);
-      this.onPeersChange([...this.peerInfos.values()]);
-    });
+    // Conexão substituída por uma retomada não mexe no registro (que já pertence a outro peerId)
+    conn.on('close', () => this._markGone(conn.peer, conn));
 
     conn.on('error', err => console.warn('[SessionHost] conn error', err));
   }
@@ -138,6 +153,7 @@ export class SessionHost {
       ready: false,
     };
     this.connections.set(msg.peerId, conn);
+    this.lastSeen.set(msg.peerId, Date.now());
     this.peerInfos.set(msg.peerId, info);
     this.deviceIds.set(msg.peerId, msg.deviceId);
 
@@ -286,6 +302,7 @@ export class SessionHost {
   }
 
   destroy() {
+    clearInterval(this.liveness);
     this.peer.destroy();
   }
 }

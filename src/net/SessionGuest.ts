@@ -1,6 +1,7 @@
 import Peer, { type DataConnection } from 'peerjs';
 import type { SessionSnapshot, RosterEntry, JoinRejectReason } from '../types/session';
 import type { SessionMessage } from './protocol';
+import { HEARTBEAT_INTERVAL_MS, isConnectionStale } from '../session/reconnect';
 
 // Tempo máximo para provar a conexão P2P com o host (até chegar o ROSTER). Cobre o caso em que
 // o broker registra o peer mas o data channel nunca abre — WebRTC/ICE bloqueado por
@@ -28,6 +29,9 @@ export class SessionGuest {
   private readonly cb: GuestCallbacks;
   // Entrada automática (credenciais salvas): usada só no primeiro ROSTER
   private auto: { characterId: string; pin: string } | null;
+  private lastHeardAt = Date.now();
+  private heartbeat: ReturnType<typeof setInterval> | null = null;
+  private lost = false;
 
   constructor(
     hostId: string,
@@ -62,6 +66,8 @@ export class SessionGuest {
 
       conn.on('data', (raw: unknown) => {
         const msg = raw as SessionMessage;
+        this.lastHeardAt = Date.now();
+        if (msg.type === 'PONG') return;
         if (msg.type === 'ROSTER') {
           proven = true;
           clearTimeout(timeoutId);
@@ -70,6 +76,7 @@ export class SessionGuest {
           if (pending) this.requestJoin(pending.characterId, pending.pin);
           else this.cb.onRoster(msg.characters);
         } else if (msg.type === 'JOIN_ACCEPTED') {
+          this._startHeartbeat();
           this.cb.onAccepted(msg.snapshot);
         } else if (msg.type === 'JOIN_REJECTED') {
           this.cb.onJoinRejected(msg.reason, msg.attemptsLeft, msg.retryInSec);
@@ -81,7 +88,7 @@ export class SessionGuest {
         }
       });
 
-      conn.on('close', () => { clearTimeout(timeoutId); this.cb.onDisconnect(); });
+      conn.on('close', () => { clearTimeout(timeoutId); this._lose(); });
       conn.on('error', err => console.warn('[SessionGuest] conn error', err));
     });
 
@@ -97,8 +104,30 @@ export class SessionGuest {
     this.send({ type: 'ROSTER_REQUEST' });
   }
 
+  // Conexão viva de fato: aberta e com notícia recente do host
   isOpen(): boolean {
-    return Boolean(this.conn?.open);
+    return Boolean(this.conn?.open) && !isConnectionStale(this.lastHeardAt, Date.now());
+  }
+
+  private _startHeartbeat() {
+    this.lastHeardAt = Date.now();
+    if (this.heartbeat) clearInterval(this.heartbeat);
+    this.heartbeat = setInterval(() => {
+      // Com a página oculta os timers atrasam; quem decide a queda nesse caso é o retorno à página
+      if (document.visibilityState === 'visible' && isConnectionStale(this.lastHeardAt, Date.now())) {
+        this.conn?.close();
+        this._lose();
+        return;
+      }
+      this.send({ type: 'PING' });
+    }, HEARTBEAT_INTERVAL_MS);
+  }
+
+  private _lose() {
+    if (this.heartbeat) { clearInterval(this.heartbeat); this.heartbeat = null; }
+    if (this.lost) return;
+    this.lost = true;
+    this.cb.onDisconnect();
   }
 
   send(msg: SessionMessage) {
@@ -106,6 +135,7 @@ export class SessionGuest {
   }
 
   destroy() {
+    if (this.heartbeat) { clearInterval(this.heartbeat); this.heartbeat = null; }
     this.peer.destroy();
   }
 }

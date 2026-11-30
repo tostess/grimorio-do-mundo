@@ -4,6 +4,9 @@ import type { BattleMapRecord } from '../types/map';
 export type SessionMessage =
   // Entrada por personagem + PIN (Fase 15): guest pede a lista, escolhe e manda o PIN; o host valida
   | { type: 'ROSTER_REQUEST' }
+  // Pulso de vida (Fase 15): o PeerJS nem sempre emite 'close' quando o outro lado some
+  | { type: 'PING' }
+  | { type: 'PONG' }
   | { type: 'ROSTER'; characters: RosterEntry[] }
   | { type: 'JOIN_REQUEST'; peerId: string; characterId: string; pin: string; deviceId: string }
   | { type: 'JOIN_ACCEPTED'; peerId: string; snapshot: SessionSnapshot }

@@ -24,6 +24,7 @@ import { toAssignedCharacter } from '../utils/assignedCharacter';
 import { createPinGuard } from '../session/pin';
 import { buildRoster, decideJoin } from '../session/join';
 import { loadCredentials, saveCredentials, clearCredentials, getDeviceId } from '../session/guestCredentials';
+import { nextReconnectAction, MAX_RECONNECT_ATTEMPTS, RECONNECT_DELAY_MS } from '../session/reconnect';
 
 // Cadeia de ancestrais (id+nome) do mapId até a raiz, na ordem raiz → atual (Fase 13)
 export function computeBreadcrumb(records: BattleMapRecord[], mapId: string | null): MapBreadcrumbItem[] {
@@ -90,6 +91,7 @@ type SessionAction =
   | { type: 'SET_ROSTER'; roster: RosterEntry[] }
   | { type: 'JOIN_REJECTED'; error: JoinError }
   | { type: 'CLEAR_JOIN_ERROR' }
+  | { type: 'SET_CONNECTION_STATUS'; status: SessionState['connectionStatus'] }
   | { type: 'SET_MY_PEER_ID'; peerId: string }
   | { type: 'SET_PEERS'; peers: PeerInfo[] }
   | { type: 'APPLY_SNAPSHOT'; snapshot: SessionSnapshot }
@@ -255,6 +257,8 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
       };
     case 'CLEAR_JOIN_ERROR':
       return { ...state, joinError: null };
+    case 'SET_CONNECTION_STATUS':
+      return state.role === 'guest' ? { ...state, connectionStatus: action.status } : state;
     case 'CONNECT_TIMEOUT':
       // Só rebaixa para 'failed' se ainda não tiver conectado — evita corrida com um
       // JOIN_ACCEPTED que chegue bem na hora em que o timeout dispara
@@ -508,7 +512,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const joinSessionRef = useRef<((hostId: string, auto?: { characterId: string; pin: string }) => void) | null>(null);
   // Personagem+PIN da tentativa em andamento — vira credencial salva quando o host aceita
   const pendingChoiceRef = useRef<{ characterId: string; pin: string; auto: boolean } | null>(null);
-  const MAX_RECONNECT_ATTEMPTS = 5;
+  const reconnectNowRef = useRef<((hostId: string) => void) | null>(null);
 
   // ── Sessão retomável (Fase 9.5) — só existe quando o host abriu com worldId ──
   const sessionMetaRef = useRef<{ id: string; worldId: string; name: string; code: string; createdAt: string } | null>(null);
@@ -755,10 +759,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [_addLog]);
 
   const joinSession = useCallback((hostId: string, auto?: { characterId: string; pin: string }) => {
-    hostRef.current?.destroy();
-    guestRef.current?.destroy();
+    // Solta as refs ANTES de destruir: o 'close' da conexão antiga não pode ser tratado como queda da nova
+    const oldHost = hostRef.current;
+    const oldGuest = guestRef.current;
     hostRef.current = null;
     guestRef.current = null;
+    oldHost?.destroy();
+    oldGuest?.destroy();
+    // Entrar nunca é uma saída intencional (a flag pode ter sobrado do cleanup do StrictMode)
+    intentionalDisconnectRef.current = false;
     pendingChoiceRef.current = auto ? { ...auto, auto: true } : null;
     const reconnecting = reconnectAttemptsRef.current > 0;
 
@@ -766,6 +775,51 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // (nova chamada a joinSession) antes de seu próprio onDisconnect dispersar, o handler
     // percebe que não é mais o guest ativo e não agenda uma reconexão duplicada
     let thisGuest: SessionGuest | null = null;
+    // Queda e timeout da mesma tentativa chegam os dois — só o primeiro conta
+    let lostHandled = false;
+
+    const handleConnectionLost = () => {
+      if (guestRef.current !== thisGuest || lostHandled) return;
+      lostHandled = true;
+      const intentional = intentionalDisconnectRef.current;
+      intentionalDisconnectRef.current = false;
+      const action = nextReconnectAction({
+        intentional,
+        hidden: document.visibilityState === 'hidden',
+        attempts: reconnectAttemptsRef.current,
+      });
+
+      if (action === 'stop') {
+        _addLog('system', 'Sistema', 'system', 'Desconectado do mestre.');
+        clearCredentials(sessionStorage);
+        reconnectAttemptsRef.current = 0;
+        audioManager.stopAll();
+        dispatch({ type: 'RESET' });
+        return;
+      }
+      if (action === 'give-up') {
+        // Mantém as credenciais: "Tentar novamente" volta ao mesmo personagem sem pedir PIN
+        _addLog('system', 'Sistema', 'system', 'Não foi possível reconectar ao mestre. Verifique sua rede e tente novamente.');
+        reconnectAttemptsRef.current = 0;
+        dispatch({ type: 'SET_CONNECTION_STATUS', status: 'failed' });
+        return;
+      }
+      dispatch({ type: 'SET_CONNECTION_STATUS', status: 'reconnecting' });
+      if (action === 'wait-visible') {
+        // Sem timer: o listener de visibilitychange reconecta quando o jogador voltar
+        if (reconnectAttemptsRef.current === 0) reconnectAttemptsRef.current = 1;
+        _addLog('system', 'Sistema', 'system', 'Conexão perdida. Reconectando quando você voltar ao app...');
+        return;
+      }
+      // Queda de rede com o app aberto: o host (reconexão graciosa) devolve ficha/combate/token intactos
+      reconnectAttemptsRef.current += 1;
+      _addLog('system', 'Sistema', 'system', `Conexão perdida. Tentando reconectar (${reconnectAttemptsRef.current}/${MAX_RECONNECT_ATTEMPTS})...`);
+      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = setTimeout(() => {
+        reconnectTimerRef.current = null;
+        reconnectNowRef.current?.(hostId);
+      }, RECONNECT_DELAY_MS);
+    };
 
     const guest = new SessionGuest(hostId, getDeviceId(sessionStorage), auto ?? null, {
       onPeerIdReady: peerId => {
@@ -773,6 +827,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       onConnectTimeout: () => {
         if (guestRef.current !== thisGuest) return; // guest antigo, já substituído — ignora
+        if (reconnecting) { handleConnectionLost(); return; }
+        lostHandled = true; // o destroy() do timeout também dispara close — não reconectar por ele
         dispatch({ type: 'CONNECT_TIMEOUT' });
       },
       onRoster: roster => {
@@ -981,42 +1037,37 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           if (amid) dispatch({ type: 'SET_FOG', mapId: amid, revealed: msg.revealed });
         }
       },
-      onDisconnect: () => {
-        if (guestRef.current !== thisGuest) return; // guest antigo, já substituído — ignora
-
-        const intentional = intentionalDisconnectRef.current;
-        intentionalDisconnectRef.current = false;
-
-        if (intentional || reconnectAttemptsRef.current >= MAX_RECONNECT_ATTEMPTS) {
-          if (!intentional) {
-            _addLog('system', 'Sistema', 'system', 'Não foi possível reconectar ao mestre. Verifique sua rede e entre novamente.');
-          } else {
-            _addLog('system', 'Sistema', 'system', 'Desconectado do mestre.');
-          }
-          clearCredentials(sessionStorage);
-          reconnectAttemptsRef.current = 0;
-          audioManager.stopAll();
-          dispatch({ type: 'RESET' });
-          return;
-        }
-
-        // Queda de rede inesperada: tenta reconectar sozinho em vez de encerrar a sessão —
-        // ao aceitar de volta, o host (reconexão graciosa) devolve ficha/combate/token intactos
-        reconnectAttemptsRef.current += 1;
-        _addLog('system', 'Sistema', 'system', `Conexão perdida. Tentando reconectar (${reconnectAttemptsRef.current}/${MAX_RECONNECT_ATTEMPTS})...`);
-        if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-        reconnectTimerRef.current = setTimeout(() => {
-          reconnectTimerRef.current = null;
-          const saved = loadCredentials(sessionStorage);
-          joinSessionRef.current?.(hostId, saved?.hostId === hostId ? saved : undefined);
-        }, 2000);
-      },
+      onDisconnect: () => handleConnectionLost(),
     });
 
     thisGuest = guest;
     guestRef.current = guest;
   }, [_addLog]);
   joinSessionRef.current = joinSession;
+
+  // Reconecta com as credenciais salvas (mesmo personagem, sem pedir PIN); sem elas, volta à lista
+  const reconnectNow = useCallback((hostId: string) => {
+    const saved = loadCredentials(sessionStorage);
+    joinSessionRef.current?.(hostId, saved?.hostId === hostId ? saved : undefined);
+  }, []);
+  reconnectNowRef.current = reconnectNow;
+
+  // Celular volta do bloqueio / de outro app: reconecta na hora, com a contagem zerada
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      const cur = sessionRef.current;
+      if (cur.role !== 'guest' || !cur.hostPeerId) return;
+      const dead = cur.connectionStatus === 'reconnecting'
+        || (cur.connectionStatus === 'connected' && !guestRef.current?.isOpen());
+      if (!dead) return;
+      if (reconnectTimerRef.current) { clearTimeout(reconnectTimerRef.current); reconnectTimerRef.current = null; }
+      reconnectAttemptsRef.current = 1;
+      reconnectNow(cur.hostPeerId);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [reconnectNow]);
 
   const chooseCharacter = useCallback((characterId: string, pin: string) => {
     pendingChoiceRef.current = { characterId, pin, auto: false };
@@ -1484,6 +1535,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   // Cleanup on unmount
   useEffect(() => {
+    intentionalDisconnectRef.current = false;
     return () => {
       intentionalDisconnectRef.current = true;
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
