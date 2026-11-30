@@ -28,3 +28,8 @@ test('página visível tenta até o limite e então desiste', () => {
   assert.equal(MAX_RECONNECT_ATTEMPTS, 5);
   assert.equal(nextReconnectAction({ intentional: false, hidden: false, attempts: 5 }), 'give-up');
 });
+
+test('mesa cheia recusada não vira tentativa de reconexão', () => {
+  assert.equal(nextReconnectAction({ intentional: false, hidden: false, attempts: 0, refused: true }), 'refused');
+  assert.equal(nextReconnectAction({ intentional: false, hidden: true, attempts: 0, refused: true }), 'refused');
+});

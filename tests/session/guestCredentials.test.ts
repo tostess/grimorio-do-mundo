@@ -65,3 +65,16 @@ test('rascunho corrompido é ignorado', () => {
   s.setItem('grimorio_notebook_draft_c1', JSON.stringify({ text: 1 }));
   assert.equal(loadNotebookDraft(s, 'c1'), null);
 });
+
+test('deviceId funciona sem crypto.randomUUID (HTTP comum na rede local)', () => {
+  const desc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(globalThis.crypto), 'randomUUID');
+  Object.defineProperty(globalThis.crypto, 'randomUUID', { value: undefined, configurable: true });
+  try {
+    const id = getDeviceId(fakeStorage());
+    assert.equal(typeof id, 'string');
+    assert.ok(id.length >= 16, id);
+  } finally {
+    delete (globalThis.crypto as unknown as Record<string, unknown>).randomUUID;
+    if (desc && !('randomUUID' in globalThis.crypto)) Object.defineProperty(Object.getPrototypeOf(globalThis.crypto), 'randomUUID', desc);
+  }
+});

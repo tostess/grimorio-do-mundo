@@ -1,5 +1,6 @@
 import type { BattleMapRecord } from './map';
 import type { PlayerSheet } from '../session/playerSheet';
+import type { NotebookLocal } from '../session/notebook';
 
 export type SessionRole = 'host' | 'guest' | 'offline';
 
@@ -135,8 +136,7 @@ export interface SessionState {
   roster: RosterEntry[];
   joinError: JoinError | null;
   // Caderno (Fase 15) — guest: o próprio, recebido do host; host: todos do mundo, por characterId
-  notebook: { text: string; updatedAt: string | null } | null;
-  notebookAckRev: number;
+  notebook: NotebookLocal | null;
   notebooks: Record<string, NotebookEntry>;
   // Guest: ficha completa recebida só por ele (o resumo público continua em assignedCharacters)
   mySheet: PlayerSheet | null;
@@ -167,7 +167,6 @@ export const INITIAL_SESSION_STATE: SessionState = {
   roster: [],
   joinError: null,
   notebook: null,
-  notebookAckRev: 0,
   notebooks: {},
   mySheet: null,
   peers: [],

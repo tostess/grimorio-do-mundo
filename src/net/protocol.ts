@@ -9,7 +9,7 @@ export type SessionMessage =
   | { type: 'PING' }
   | { type: 'PONG' }
   // Caderno do jogador (Fase 15): só entre o dono e o host — nunca em broadcast nem no snapshot
-  | { type: 'NOTEBOOK'; text: string; updatedAt: string | null }
+  | { type: 'NOTEBOOK'; characterId: string; text: string; updatedAt: string | null }
   | { type: 'NOTEBOOK_SAVE'; text: string; rev: number }
   | { type: 'NOTEBOOK_SAVED'; rev: number; updatedAt: string }
   // Ficha completa (sem notas do mestre) — só para o dono, ao entrar

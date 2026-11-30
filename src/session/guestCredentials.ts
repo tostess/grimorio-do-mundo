@@ -34,7 +34,16 @@ export function clearCredentials(s: KV): void {
   s.removeItem(PIN_KEY);
 }
 
-export function getDeviceId(s: KV, makeId: () => string = () => crypto.randomUUID()): string {
+// crypto.randomUUID só existe em contexto seguro (HTTPS/localhost); pela rede local em HTTP não
+function newDeviceId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  }
+  return Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10)).join('');
+}
+
+export function getDeviceId(s: KV, makeId: () => string = newDeviceId): string {
   const existing = s.getItem(DEVICE_KEY);
   if (existing) return existing;
   const id = makeId();

@@ -116,6 +116,8 @@ export class SessionHost {
     conn: DataConnection,
     msg: Extract<SessionMessage, { type: 'JOIN_REQUEST' }>,
   ) {
+    // O peerId que vale é o da conexão; o da mensagem poderia ser o de outro jogador da mesa
+    const pid = conn.peer;
     const boundInfo = [...this.peerInfos.values()].find(p => p.characterId === msg.characterId) ?? null;
     const bound: BoundPeer | null = boundInfo
       ? { peerId: boundInfo.peerId, connected: boundInfo.connected, deviceId: this.deviceIds.get(boundInfo.peerId) ?? null }
@@ -123,7 +125,7 @@ export class SessionHost {
     const connectedCount = [...this.peerInfos.values()].filter(p => p.connected).length;
 
     const verdict = await this.hooks.onJoinRequest(
-      { peerId: msg.peerId, characterId: msg.characterId, pin: msg.pin, deviceId: msg.deviceId },
+      { peerId: pid, characterId: msg.characterId, pin: msg.pin, deviceId: msg.deviceId },
       { bound, connectedCount },
     );
     if (!conn.open) return;
@@ -137,33 +139,34 @@ export class SessionHost {
     }
 
     const oldId = verdict.replacePeerId;
-    if (oldId && oldId !== msg.peerId) {
+    if (oldId && oldId !== pid) {
       const oldConn = this.connections.get(oldId);
       this.connections.delete(oldId);
       this.peerInfos.delete(oldId);
       this.deviceIds.delete(oldId);
       oldConn?.close();
-      this.hooks.onReturningPeer(oldId, msg.peerId);
+      this.lastSeen.delete(oldId);
+      this.hooks.onReturningPeer(oldId, pid);
     }
 
     const info: PeerInfo = {
-      peerId: msg.peerId,
+      peerId: pid,
       playerName: verdict.playerName,
       characterId: msg.characterId,
       connected: true,
       ready: false,
     };
-    this.connections.set(msg.peerId, conn);
-    this.lastSeen.set(msg.peerId, Date.now());
-    this.peerInfos.set(msg.peerId, info);
-    this.deviceIds.set(msg.peerId, msg.deviceId);
+    this.connections.set(pid, conn);
+    this.lastSeen.set(pid, Date.now());
+    this.peerInfos.set(pid, info);
+    this.deviceIds.set(pid, msg.deviceId);
 
-    const accepted: SessionMessage = { type: 'JOIN_ACCEPTED', peerId: msg.peerId, snapshot: this._currentSnapshot() };
+    const accepted: SessionMessage = { type: 'JOIN_ACCEPTED', peerId: pid, snapshot: this._currentSnapshot() };
     this._checkPayloadSize(accepted);
     conn.send(accepted);
-    this.broadcast({ type: 'PEER_JOINED', peer: info } satisfies SessionMessage, msg.peerId);
+    this.broadcast({ type: 'PEER_JOINED', peer: info } satisfies SessionMessage, pid);
     this.onPeersChange([...this.peerInfos.values()]);
-    this.hooks.onJoined(msg.peerId, msg.characterId);
+    this.hooks.onJoined(pid, msg.characterId);
   }
 
   broadcast(msg: SessionMessage, excludePeerId?: string) {

@@ -23,10 +23,14 @@ import { loadAvatars, makeAvatarThumb } from '../utils/avatarStorage';
 import { toAssignedCharacter } from '../utils/assignedCharacter';
 import { createPinGuard } from '../session/pin';
 import { buildRoster, decideJoin } from '../session/join';
-import { acceptNotebookSave } from '../session/notebook';
+import { acceptNotebookSave, notebookOnJoin, notebookOnEdit, notebookOnAck, type NotebookLocal } from '../session/notebook';
 import { pickSnapshot } from '../session/snapshot';
+import { stampSender } from '../session/sender';
 import { toPlayerSheet, type PlayerSheet } from '../session/playerSheet';
-import { loadCredentials, saveCredentials, clearCredentials, getDeviceId } from '../session/guestCredentials';
+import {
+  loadCredentials, saveCredentials, clearCredentials, getDeviceId,
+  loadNotebookDraft, saveNotebookDraft, clearNotebookDraft,
+} from '../session/guestCredentials';
 import { nextReconnectAction, MAX_RECONNECT_ATTEMPTS, RECONNECT_DELAY_MS } from '../session/reconnect';
 
 // Cadeia de ancestrais (id+nome) do mapId até a raiz, na ordem raiz → atual (Fase 13)
@@ -97,8 +101,7 @@ type SessionAction =
   | { type: 'SET_CONNECTION_STATUS'; status: SessionState['connectionStatus'] }
   | { type: 'SET_NOTEBOOKS'; entries: NotebookEntry[] }
   | { type: 'UPSERT_NOTEBOOK'; entry: NotebookEntry }
-  | { type: 'SET_MY_NOTEBOOK'; text: string; updatedAt: string | null }
-  | { type: 'NOTEBOOK_ACK'; rev: number }
+  | { type: 'SET_NOTEBOOK_LOCAL'; local: NotebookLocal | null }
   | { type: 'SET_MY_SHEET'; sheet: PlayerSheet }
   | { type: 'SET_MY_PEER_ID'; peerId: string }
   | { type: 'SET_PEERS'; peers: PeerInfo[] }
@@ -269,12 +272,10 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
       return { ...state, notebooks: Object.fromEntries(action.entries.map(e => [e.characterId, e])) };
     case 'UPSERT_NOTEBOOK':
       return { ...state, notebooks: { ...state.notebooks, [action.entry.characterId]: action.entry } };
-    case 'SET_MY_NOTEBOOK':
-      return { ...state, notebook: { text: action.text, updatedAt: action.updatedAt } };
+    case 'SET_NOTEBOOK_LOCAL':
+      return { ...state, notebook: action.local };
     case 'SET_MY_SHEET':
       return { ...state, mySheet: action.sheet };
-    case 'NOTEBOOK_ACK':
-      return { ...state, notebookAckRev: Math.max(state.notebookAckRev, action.rev) };
     case 'SET_CONNECTION_STATUS':
       return state.role === 'guest' ? { ...state, connectionStatus: action.status } : state;
     case 'CONNECT_TIMEOUT':
@@ -458,7 +459,7 @@ interface SessionContextType {
   sendChatMessage: (text: string) => void;
   sendPlayerAction: (text: string) => void;
   // Caderno do jogador (guest → host); rev volta no NOTEBOOK_SAVED
-  sendNotebook: (text: string, rev: number) => void;
+  editNotebook: (text: string) => void;
   // Combat (host only)
   startCombat: (entries: InitiativeEntry[]) => void;
   endCombat: () => void;
@@ -534,6 +535,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // Personagem+PIN da tentativa em andamento — vira credencial salva quando o host aceita
   const pendingChoiceRef = useRef<{ characterId: string; pin: string; auto: boolean } | null>(null);
   const reconnectNowRef = useRef<((hostId: string) => void) | null>(null);
+  // Fonte da verdade do caderno do guest (o estado React pode estar um render atrás entre teclas)
+  const notebookRef = useRef<NotebookLocal | null>(null);
+  const notebookTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const setNotebookLocal = useCallback((local: NotebookLocal | null) => {
+    notebookRef.current = local;
+    dispatch({ type: 'SET_NOTEBOOK_LOCAL', local });
+  }, []);
 
   // ── Sessão retomável (Fase 9.5) — só existe quando o host abriu com worldId ──
   const sessionMetaRef = useRef<{ id: string; worldId: string; name: string; code: string; createdAt: string } | null>(null);
@@ -654,6 +662,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       (from, msg) => {
         if (msg.type === 'DICE_ROLL' || msg.type === 'CHAT_MESSAGE' || msg.type === 'PLAYER_ACTION') {
+          const stamped = stampSender(msg, hostRef.current?.getPeerInfo(from));
+          if (!stamped) return;
+          msg = stamped;
           hostRef.current?.broadcast(msg, from);
           const logType = msg.type === 'DICE_ROLL' ? 'dice' : msg.type === 'CHAT_MESSAGE' ? 'chat' : 'action';
           const logText = msg.type === 'DICE_ROLL'
@@ -769,7 +780,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             void loadNotebooksDB(worldId)
               .then(entries => {
                 const nb = entries.find(e => e.characterId === characterId);
-                hostRef.current?.sendTo(peerId, { type: 'NOTEBOOK', text: nb?.text ?? '', updatedAt: nb?.updatedAt ?? null });
+                hostRef.current?.sendTo(peerId, { type: 'NOTEBOOK', characterId, text: nb?.text ?? '', updatedAt: nb?.updatedAt ?? null });
               })
               .catch(console.warn);
           }
@@ -816,6 +827,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     intentionalDisconnectRef.current = false;
     pendingChoiceRef.current = auto ? { ...auto, auto: true } : null;
     const reconnecting = reconnectAttemptsRef.current > 0;
+    if (!reconnecting) notebookRef.current = null;
 
     // Guarda de identidade: se este guest for substituído por uma tentativa mais nova
     // (nova chamada a joinSession) antes de seu próprio onDisconnect dispersar, o handler
@@ -823,6 +835,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     let thisGuest: SessionGuest | null = null;
     // Queda e timeout da mesma tentativa chegam os dois — só o primeiro conta
     let lostHandled = false;
+    // Mesa cheia: o host fecha a conexão junto com a recusa — isso não é queda a reconectar
+    let refused = false;
 
     const handleConnectionLost = () => {
       if (guestRef.current !== thisGuest || lostHandled) return;
@@ -833,7 +847,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         intentional,
         hidden: document.visibilityState === 'hidden',
         attempts: reconnectAttemptsRef.current,
+        refused,
       });
+
+      if (action === 'refused') return;
 
       if (action === 'stop') {
         _addLog('system', 'Sistema', 'system', 'Desconectado do mestre.');
@@ -897,6 +914,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const wasAuto = pendingChoiceRef.current?.auto ?? false;
         pendingChoiceRef.current = null;
         reconnectAttemptsRef.current = 0;
+        if (reason === 'full') refused = true;
         dispatch({ type: 'JOIN_REJECTED', error: { reason, attemptsLeft, retryInSec } });
         // Credencial salva deixou de valer (ex.: mestre trocou o PIN) — esquece e mostra a lista
         if (wasAuto && reason !== 'full') {
@@ -909,9 +927,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (msg.type === 'MY_SHEET') {
           dispatch({ type: 'SET_MY_SHEET', sheet: msg.sheet });
         } else if (msg.type === 'NOTEBOOK') {
-          dispatch({ type: 'SET_MY_NOTEBOOK', text: msg.text, updatedAt: msg.updatedAt });
+          const draft = loadNotebookDraft(sessionStorage, msg.characterId);
+          const joined = notebookOnJoin(notebookRef.current, msg.text, draft, msg.characterId);
+          setNotebookLocal(joined.local);
+          if (joined.resend) guestRef.current?.send({ type: 'NOTEBOOK_SAVE', text: joined.local.text, rev: joined.local.rev });
         } else if (msg.type === 'NOTEBOOK_SAVED') {
-          dispatch({ type: 'NOTEBOOK_ACK', rev: msg.rev });
+          const cur = notebookRef.current;
+          if (cur) {
+            const acked = notebookOnAck(cur, msg.rev);
+            setNotebookLocal(acked.local);
+            if (acked.clearDraft) clearNotebookDraft(sessionStorage, cur.characterId);
+          }
         } else if (msg.type === 'PEER_JOINED') {
           _addLog('system', 'Sistema', 'system', `${msg.peer.playerName} entrou na sessão.`);
         } else if (msg.type === 'PEER_LEFT') {
@@ -1121,9 +1147,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [reconnectNow]);
 
-  const sendNotebook = useCallback((text: string, rev: number) => {
-    guestRef.current?.send({ type: 'NOTEBOOK_SAVE', text, rev });
-  }, []);
+  // Edição do caderno (guest): rascunho imediato no aparelho, envio ~1s após parar de digitar
+  const editNotebook = useCallback((text: string) => {
+    const cur = notebookRef.current;
+    if (!cur) return;
+    const next = notebookOnEdit(cur, text);
+    setNotebookLocal(next);
+    saveNotebookDraft(sessionStorage, { characterId: next.characterId, text: next.text, rev: next.rev });
+    if (notebookTimerRef.current) clearTimeout(notebookTimerRef.current);
+    notebookTimerRef.current = setTimeout(() => {
+      notebookTimerRef.current = null;
+      const latest = notebookRef.current;
+      if (latest) guestRef.current?.send({ type: 'NOTEBOOK_SAVE', text: latest.text, rev: latest.rev });
+    }, 1000);
+  }, [setNotebookLocal]);
 
   const chooseCharacter = useCallback((characterId: string, pin: string) => {
     pendingChoiceRef.current = { characterId, pin, auto: false };
@@ -1617,7 +1654,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       rollDice,
       sendChatMessage,
       sendPlayerAction,
-      sendNotebook,
+      editNotebook,
       startCombat,
       endCombat,
       advanceTurn,
