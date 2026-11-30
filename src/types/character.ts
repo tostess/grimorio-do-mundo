@@ -164,6 +164,8 @@ export interface Character {
   id: string;
   worldId: string;
   playerName: string;
+  // 4 dígitos; com PIN o personagem aparece na lista de entrada da sessão. Nunca enviado a guests.
+  pin?: string;
   avatarId?: string;
   // Basic
   name: string;

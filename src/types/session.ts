@@ -17,6 +17,19 @@ export interface PeerInfo {
   ready: boolean;
 }
 
+export type JoinRejectReason = 'full' | 'banned' | 'wrong_pin' | 'locked' | 'in_use' | 'unknown_character';
+
+// Personagem selecionável na tela de entrada — nunca carrega o PIN
+export interface RosterEntry {
+  id: string;
+  name: string;
+  race: string;
+  class: string;
+  level: number;
+  avatarThumb?: string;
+  status: 'free' | 'in_use' | 'locked';
+}
+
 export interface AssignedCharacter {
   id: string;
   playerName: string;
