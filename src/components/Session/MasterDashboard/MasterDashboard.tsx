@@ -8,6 +8,7 @@ import type { AssignedCharacter, InitiativeEntry, SessionNpc } from '../../../ty
 import type { Character, Condition5e } from '../../../types/character';
 import { CONDITIONS, CONDITION_LABELS, CONDITION_DESCRIPTIONS } from '../../../types/character';
 import type { MapToken } from '../../../types/map';
+import { PinsSection } from './PinsSection';
 import { TOKEN_COLORS, tokenInitials } from '../../../types/map';
 import { gridDims } from '../../../utils/gridMath';
 import { AudioMixer } from '../AudioMixer/AudioMixer';
@@ -1028,6 +1029,7 @@ export function MasterDashboard({ onClose }: { onClose: () => void }) {
           <div className={styles.peersPanel}>
             <PeersPanel characters={characters} avatars={avatars} onPersistCharacterUpdate={persistCharacterPatch} />
             <NpcSection />
+            <PinsSection characters={characters} />
           </div>
           <InitiativeTracker
             characters={characters}

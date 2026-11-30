@@ -9,6 +9,7 @@ import {
 } from '../../../types/character';
 import { rollDice, rollModifier, type DiceResult } from '../../../utils/dice';
 import { loadAvatars, type AvatarEntry } from '../../../utils/avatarStorage';
+import { isValidPin, generatePin } from '../../../session/pin';
 import styles from './CharacterSheet.module.css';
 
 type SheetTab = 'basico' | 'combate' | 'pericias' | 'magias' | 'recursos' | 'notas';
@@ -166,6 +167,34 @@ function AvatarPicker({ avatarId, onPick }: { avatarId?: string; onPick: (id: st
   );
 }
 
+// Rascunho local: 1–3 dígitos ficam só na tela até completar 4 (um PIN parcial nunca é gravado)
+function PinField({ pin, onChange }: { pin?: string; onChange: (pin: string | undefined) => void }) {
+  const [draft, setDraft] = useState(pin ?? '');
+  useEffect(() => { setDraft(pin ?? ''); }, [pin]);
+
+  function handle(value: string) {
+    const digits = value.replace(/\D/g, '').slice(0, 4);
+    setDraft(digits);
+    if (digits === '') onChange(undefined);
+    else if (isValidPin(digits)) onChange(digits);
+  }
+
+  const partial = draft.length > 0 && !isValidPin(draft);
+  return (
+    <>
+      <div className={styles.pinRow}>
+        <input className={`${styles.fieldInput} ${styles.pinInput}`} value={draft}
+          inputMode="numeric" maxLength={4} placeholder="0000" aria-label="PIN de 4 números"
+          onChange={e => handle(e.target.value)} />
+        <button type="button" className="btn btn-sm" onClick={() => handle(generatePin())}>🎲 Gerar</button>
+      </div>
+      {partial
+        ? <span className={styles.pinWarn}>O PIN precisa de 4 números</span>
+        : <span className={styles.pinHint}>Com PIN, o personagem aparece para os jogadores escolherem na sessão.</span>}
+    </>
+  );
+}
+
 function TabBasico({ char, update }: { char: Character; update: (p: Partial<Character>) => void }) {
   return (
     <div className={styles.tabBody}>
@@ -178,6 +207,8 @@ function TabBasico({ char, update }: { char: Character; update: (p: Partial<Char
           <label className={styles.fieldLabel}>Jogador</label>
           <input className={styles.fieldInput} value={char.playerName}
             onChange={e => update({ playerName: e.target.value })} placeholder="Nome do jogador" />
+          <label className={styles.fieldLabel}>PIN de entrada na sessão</label>
+          <PinField pin={char.pin} onChange={pin => update({ pin })} />
         </div>
       </div>
 

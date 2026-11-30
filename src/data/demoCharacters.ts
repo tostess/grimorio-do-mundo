@@ -69,7 +69,7 @@ function baseChar(overrides: Partial<Character> & Pick<Character, 'id' | 'player
 export function createDemoCharacters(): Character[] {
   return [
     baseChar({
-      id: 'vhaleth-pc-alaric', playerName: 'Jogador 1', name: 'Ser Alaric Vharen',
+      id: 'vhaleth-pc-alaric', pin: '1111', playerName: 'Jogador 1', name: 'Ser Alaric Vharen',
       race: 'Humano', class: 'Guerreiro', subclass: 'Mestre de Batalha', level: 5, alignment: 'Leal e Bom',
       hpMax: 44, hpCurrent: 44, armorClass: 18, initiative: 1,
       abilities: { str: 17, dex: 12, con: 15, int: 10, wis: 13, cha: 11 },
@@ -91,7 +91,7 @@ export function createDemoCharacters(): Character[] {
     }),
 
     baseChar({
-      id: 'vhaleth-pc-lyanea', playerName: 'Jogador 2', name: 'Lyanea Aisinn',
+      id: 'vhaleth-pc-lyanea', pin: '2222', playerName: 'Jogador 2', name: 'Lyanea Aisinn',
       race: 'Meio-elfa', class: 'Ladina', subclass: 'Trapaceira Arcana', level: 5, alignment: 'Neutra',
       hpMax: 33, hpCurrent: 33, armorClass: 15, initiative: 3,
       abilities: { str: 9, dex: 16, con: 12, int: 15, wis: 13, cha: 14 },
@@ -119,7 +119,7 @@ export function createDemoCharacters(): Character[] {
     }),
 
     baseChar({
-      id: 'vhaleth-pc-doran', playerName: 'Jogador 3', name: 'Doran Solmar',
+      id: 'vhaleth-pc-doran', pin: '3333', playerName: 'Jogador 3', name: 'Doran Solmar',
       race: 'Humano', class: 'Bardo', subclass: 'Colégio dos Sussurros', level: 5, alignment: 'Neutro e Mau',
       hpMax: 33, hpCurrent: 33, armorClass: 14, initiative: 2,
       abilities: { str: 8, dex: 14, con: 13, int: 12, wis: 10, cha: 17 },
@@ -147,7 +147,7 @@ export function createDemoCharacters(): Character[] {
     }),
 
     baseChar({
-      id: 'vhaleth-pc-brenna', playerName: 'Jogador 4', name: 'Brenna Drûval',
+      id: 'vhaleth-pc-brenna', pin: '4444', playerName: 'Jogador 4', name: 'Brenna Drûval',
       race: 'Humana', class: 'Paladina', subclass: 'Juramento da Coroa', level: 5, alignment: 'Leal e Neutra',
       hpMax: 44, hpCurrent: 44, armorClass: 18, initiative: 0,
       abilities: { str: 16, dex: 10, con: 14, int: 9, wis: 12, cha: 15 },
@@ -178,7 +178,7 @@ export function createDemoCharacters(): Character[] {
     }),
 
     baseChar({
-      id: 'vhaleth-pc-kaelith', playerName: 'Jogador 5', name: 'Kaelith, a Corva',
+      id: 'vhaleth-pc-kaelith', pin: '5555', playerName: 'Jogador 5', name: 'Kaelith, a Corva',
       race: 'Humana (sangue Torvic)', class: 'Feiticeira', subclass: 'Origem: Sopro Gélido', level: 5, alignment: 'Neutra e Boa',
       hpMax: 33, hpCurrent: 33, armorClass: 12, initiative: 2,
       abilities: { str: 8, dex: 14, con: 14, int: 12, wis: 11, cha: 17 },
