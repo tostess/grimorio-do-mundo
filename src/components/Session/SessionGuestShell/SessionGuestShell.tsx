@@ -1,4 +1,4 @@
-import { useState } from 'react';
+
 import { useSessionStore } from '../../../store/sessionContext';
 import { GuestBattleView } from '../BattleMap/GuestBattleView';
 import { CharacterPicker } from './CharacterPicker';
@@ -6,32 +6,12 @@ import { loadCredentials } from '../../../session/guestCredentials';
 import { useWakeLock } from './useWakeLock';
 import { NotebookPanel } from './NotebookPanel';
 import styles from './SessionGuestShell.module.css';
-import { initials, Portrait, CollapsibleSection } from './parts';
+import { initials, CollapsibleSection, AudioUnlockBanner } from './parts';
+import { PeersList, InitiativeList, LogFeed, ChatPanel } from './tablePanels';
+import { MobileShell } from './MobileShell';
+import { useIsMobile } from './useIsMobile';
 import { PlayerSheetView } from './PlayerSheetView';
 
-function AudioUnlockBanner() {
-  const { unlockAudio } = useSessionStore();
-  const [dismissed, setDismissed] = useState(false);
-  if (dismissed) return null;
-  return (
-    <div className={styles.audioBanner}>
-      <span>🔊 Clique para habilitar áudio de ambientação</span>
-      <button
-        className="btn btn-sm"
-        onClick={() => { unlockAudio(); setDismissed(true); }}
-      >
-        Habilitar Áudio
-      </button>
-      <button
-        className="btn btn-sm"
-        onClick={() => setDismissed(true)}
-        title="Fechar"
-      >
-        ✕
-      </button>
-    </div>
-  );
-}
 
 // Destaque grande e chamativo — o jogador não deve ter dúvida de onde marcar "pronto"
 function ReadyBanner() {
@@ -53,135 +33,25 @@ function ReadyBanner() {
 // ── Side Panel (direita) — peers, iniciativa, log de interações, chat, dados ──
 
 function GuestSidePanel() {
-  const { session, closeSession, sendChatMessage } = useSessionStore();
-  const [chatInput, setChatInput] = useState('');
-  const { combat } = session;
-  const myCharacter = session.myCharacter;
-
-  function avatarForEntry(peerId?: string, characterId?: string): string | undefined {
-    if (peerId) return session.assignedCharacters[peerId]?.avatarDataUrl;
-    if (myCharacter && characterId === myCharacter.id) return myCharacter.avatarDataUrl;
-    return undefined;
-  }
-
-  function avatarForPeer(peerId: string): string | undefined {
-    return session.assignedCharacters[peerId]?.avatarDataUrl;
-  }
-
-  function characterLabelForPeer(peerId: string): string | null {
-    const assigned = session.assignedCharacters[peerId];
-    return assigned ? `${assigned.name} - ${assigned.class} ${assigned.level}` : null;
-  }
-
-  function sendChat(e: React.FormEvent) {
-    e.preventDefault();
-    if (!chatInput.trim()) return;
-    sendChatMessage(chatInput);
-    setChatInput('');
-  }
-
-  // Log de interações: tudo que NÃO é chat livre (movimentos, dano/condição, dados, sistema)
-  const logEntries = session.log.filter(e => e.type !== 'chat');
-  const chatEntries = session.log.filter(e => e.type === 'chat');
-
+  const { session, closeSession } = useSessionStore();
   return (
     <div className={styles.sidePanel}>
       <CollapsibleSection title="Jogadores na Mesa">
-        <ul className={styles.peerList}>
-          <li className={styles.peerItem}>
-            <span className={`${styles.peerDot} ${styles.peerDotHost}`} />
-            <span className={styles.peerName}>Mestre</span>
-          </li>
-          {session.peers.map(p => (
-            <li key={p.peerId} className={styles.peerItem}>
-              <Portrait name={p.playerName} src={avatarForPeer(p.peerId)} small />
-              <span className={styles.peerDot} />
-              <span className={styles.peerName}>
-                {p.playerName}
-                {p.peerId === session.myPeerId && ' (você)'}
-              </span>
-              {!combat.active && !p.connected && <span className={styles.peerOffline}>desconectado</span>}
-              {!combat.active && p.connected && (
-                <span className={p.ready ? styles.peerReady : styles.peerNotReady}>
-                  {p.ready ? '✅' : '⏳'}
-                </span>
-              )}
-              {characterLabelForPeer(p.peerId) && (
-                <span className={styles.peerCharacter}>{characterLabelForPeer(p.peerId)}</span>
-              )}
-            </li>
-          ))}
-        </ul>
+        <PeersList />
       </CollapsibleSection>
 
-      {combat.active && (
-        <CollapsibleSection title={`⚔️ Iniciativa — Round ${combat.round}`}>
-          {combat.entries[combat.currentTurnIndex] && (
-            <div className={styles.currentTurnGuest}>
-              Turno de <strong>{combat.entries[combat.currentTurnIndex].name}</strong>
-            </div>
-          )}
-          <ul className={styles.initiativeList}>
-            {combat.entries.map((entry, idx) => (
-              <li
-                key={entry.id}
-                className={`${styles.initiativeItem} ${idx === combat.currentTurnIndex ? styles.initiativeActive : ''}`}
-              >
-                <span className={styles.iniIni}>{entry.initiative}</span>
-                <Portrait name={entry.name} src={avatarForEntry(entry.peerId, entry.characterId)} small />
-                <span className={styles.iniName}>{entry.name}</span>
-                <span className={styles.iniHp}>{entry.hp}/{entry.hpMax}</span>
-                {entry.conditions.length > 0 && (
-                  <span className={styles.iniConds}>{entry.conditions.length} cond.</span>
-                )}
-                {idx === combat.currentTurnIndex && <span className={styles.iniTurnArrow}>←</span>}
-              </li>
-            ))}
-          </ul>
+      {session.combat.active && (
+        <CollapsibleSection title={`⚔️ Iniciativa — Round ${session.combat.round}`}>
+          <InitiativeList />
         </CollapsibleSection>
       )}
 
       <CollapsibleSection title="Log de Interações">
-        <div className={styles.logList}>
-          {logEntries.length === 0 ? (
-            <p className={styles.empty}>Nenhuma atividade ainda.</p>
-          ) : (
-            [...logEntries].reverse().map(entry => (
-              <div key={entry.id} className={`${styles.logEntry} ${styles[`log_${entry.type}`]}`}>
-                <span className={styles.logTime}>
-                  {new Date(entry.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                </span>
-                <span className={styles.logText}>{entry.text}</span>
-              </div>
-            ))
-          )}
-        </div>
+        <LogFeed />
       </CollapsibleSection>
 
       <CollapsibleSection title="💬 Chat">
-        <div className={styles.logList}>
-          {chatEntries.length === 0 ? (
-            <p className={styles.empty}>Nenhuma mensagem ainda.</p>
-          ) : (
-            [...chatEntries].reverse().map(entry => (
-              <div key={entry.id} className={styles.logEntry}>
-                <span className={styles.logTime}>
-                  {new Date(entry.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                </span>
-                <span className={styles.logText}>{entry.text}</span>
-              </div>
-            ))
-          )}
-        </div>
-        <form className={styles.chatForm} onSubmit={sendChat}>
-          <input
-            className={styles.chatInput}
-            value={chatInput}
-            onChange={e => setChatInput(e.target.value)}
-            placeholder="Sua mensagem..."
-          />
-          <button className="btn btn-sm" type="submit">Enviar</button>
-        </form>
+        <ChatPanel />
       </CollapsibleSection>
 
       <CollapsibleSection title="📝 Caderno">
@@ -256,6 +126,9 @@ export function SessionGuestShell() {
   const headerCharacter = session.myCharacter;
   const inSession = session.connectionStatus === 'connected' || session.connectionStatus === 'reconnecting';
   const wakeLock = useWakeLock(inSession);
+  const isMobile = useIsMobile();
+
+  if (isMobile && inSession) return <MobileShell wakeLock={wakeLock} />;
 
   return (
     <div className={styles.shell}>

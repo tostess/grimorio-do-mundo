@@ -3,6 +3,7 @@ import type { PeerInfo, SessionSnapshot, RosterEntry, JoinRejectReason } from '.
 import type { SessionMessage } from './protocol';
 import { createSerialQueue, type BoundPeer } from '../session/join';
 import { HEARTBEAT_INTERVAL_MS, isConnectionStale } from '../session/reconnect';
+import { pickSnapshot } from '../session/snapshot';
 const CHUNK_SIZE = 64 * 1024; // 64 KB por chunk
 
 function _toBase64Chunk(buffer: ArrayBuffer, start: number, end: number): string {
@@ -208,7 +209,7 @@ export class SessionHost {
   }
 
   updateSnapshot(snapshot: SessionSnapshot) {
-    this._snapshot = snapshot;
+    this._snapshot = pickSnapshot(snapshot);
   }
 
   private _checkPayloadSize(msg: SessionMessage) {

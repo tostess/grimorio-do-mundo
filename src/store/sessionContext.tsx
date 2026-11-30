@@ -24,6 +24,7 @@ import { toAssignedCharacter } from '../utils/assignedCharacter';
 import { createPinGuard } from '../session/pin';
 import { buildRoster, decideJoin } from '../session/join';
 import { acceptNotebookSave } from '../session/notebook';
+import { pickSnapshot } from '../session/snapshot';
 import { toPlayerSheet, type PlayerSheet } from '../session/playerSheet';
 import { loadCredentials, saveCredentials, clearCredentials, getDeviceId } from '../session/guestCredentials';
 import { nextReconnectAction, MAX_RECONNECT_ATTEMPTS, RECONNECT_DELAY_MS } from '../session/reconnect';
@@ -287,7 +288,8 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
     case 'SET_PEERS':
       return { ...state, peers: action.peers };
     case 'APPLY_SNAPSHOT': {
-      const { battle, breadcrumb, ...rest } = action.snapshot;
+      // Só os campos públicos — nunca deixar um snapshot sobrescrever papel, peerId ou estado local
+      const { battle, breadcrumb, ...rest } = pickSnapshot(action.snapshot);
       const myPeerId = state.myPeerId;
       const myPeer = myPeerId ? action.snapshot.peers.find(p => p.peerId === myPeerId) : undefined;
       return {
@@ -695,9 +697,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             hostRef.current?.broadcast(msg, from);
             const movedTokens = rec.tokens.map(t => t.id === msg.tokenId ? { ...t, x: msg.x, y: msg.y } : t);
             hostRef.current?.updateSnapshot({
-              ...sessionRef.current,
+              ...pickSnapshot({ ...cur, battle: null }),
               battle: { ...rec, tokens: movedTokens },
-            } as SessionSnapshot);
+            });
             _addLog('host', 'Sistema', 'action', `${token.name} moveu para a célula (${msg.x + 1}, ${msg.y + 1})`);
           }
         }

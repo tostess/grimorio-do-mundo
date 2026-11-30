@@ -3,6 +3,7 @@ import { Stage, Layer, Image as KonvaImage, Rect } from 'react-konva';
 import { useSessionStore } from '../../../store/sessionContext';
 import { getMapImageUrl } from '../../../utils/mapStorage';
 import { useBattleStage, GridShape, FogShapes, BattleTokenNode, MarkerNode, FrozenBattlePreview } from './BattleCanvas';
+import { cellCenter } from '../../../utils/gridMath';
 import styles from './BattleMap.module.css';
 
 export function GuestBattleView() {
@@ -102,7 +103,17 @@ export function GuestBattleView() {
         {myTokens.length > 0 && myTokens.every(t => t.locked) && (
           <span className={styles.transferHint}>🔒 Aguardando o mestre liberar seu token</span>
         )}
-        <button className="btn btn-sm" onClick={stage.fitToScreen} title="Ajustar à tela">🔍</button>
+        {myTokens[0] && (
+          <button
+            className="btn btn-sm"
+            onClick={() => stage.centerOn(cellCenter(map.gridType, map.cellSize, myTokens[0].x, myTokens[0].y))}
+            title="Centralizar no meu token"
+            aria-label="Centralizar no meu token"
+          >
+            🎯
+          </button>
+        )}
+        <button className="btn btn-sm" onClick={stage.fitToScreen} title="Ajustar à tela" aria-label="Ajustar à tela">🔍</button>
       </div>
 
       {/* Cadeia de ancestrais do mapa ativo (Fase 13) — só o mestre navega; aqui é somente leitura */}
