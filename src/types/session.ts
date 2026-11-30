@@ -113,7 +113,14 @@ export interface SessionSnapshot {
 // Guest: 'connecting' (peer registrado no broker, aguardando handshake P2P com o host),
 // 'connected' (JOIN_ACCEPTED recebido), 'failed' (handshake não completou a tempo — ver
 // SessionGuest.onConnectTimeout). Host/offline sempre 'connected' (irrelevante nesses papéis).
-export type ConnectionStatus = 'connecting' | 'connected' | 'failed';
+export type ConnectionStatus = 'connecting' | 'choosing' | 'connected' | 'reconnecting' | 'failed';
+
+// Erro da última tentativa de entrar com um personagem (mostrado na tela de escolha)
+export interface JoinError {
+  reason: JoinRejectReason;
+  attemptsLeft?: number;
+  retryInSec?: number;
+}
 
 export interface SessionState {
   role: SessionRole;
@@ -123,6 +130,9 @@ export interface SessionState {
   myCharacter: AssignedCharacter | null;
   myPlayerName: string;
   connectionStatus: ConnectionStatus;
+  // Guest: personagens disponíveis para escolher e o erro da última tentativa (Fase 15)
+  roster: RosterEntry[];
+  joinError: JoinError | null;
   peers: PeerInfo[];
   assignedCharacters: Record<string, AssignedCharacter>;
   combat: CombatState;
@@ -147,6 +157,8 @@ export const INITIAL_SESSION_STATE: SessionState = {
   myCharacter: null,
   myPlayerName: '',
   connectionStatus: 'connected',
+  roster: [],
+  joinError: null,
   peers: [],
   assignedCharacters: {},
   combat: { active: false, round: 0, currentTurnIndex: 0, entries: [] },

@@ -5,6 +5,7 @@ import {
 import type {
   SessionState, SessionRole, PeerInfo, SessionSnapshot, LogEntry,
   CombatState, InitiativeEntry, AssignedCharacter, SessionRecord, SessionNpc, MapBreadcrumbItem,
+  RosterEntry, JoinError,
 } from '../types/session';
 import type { SessionMessage } from '../net/protocol';
 import { CONDITION_LABELS, type Character } from '../types/character';
@@ -22,6 +23,7 @@ import { loadAvatars, makeAvatarThumb } from '../utils/avatarStorage';
 import { toAssignedCharacter } from '../utils/assignedCharacter';
 import { createPinGuard } from '../session/pin';
 import { buildRoster, decideJoin } from '../session/join';
+import { loadCredentials, saveCredentials, clearCredentials, getDeviceId } from '../session/guestCredentials';
 
 // Cadeia de ancestrais (id+nome) do mapId até a raiz, na ordem raiz → atual (Fase 13)
 export function computeBreadcrumb(records: BattleMapRecord[], mapId: string | null): MapBreadcrumbItem[] {
@@ -83,8 +85,11 @@ function base64ToArrayBuffer(base64: string): ArrayBuffer {
 
 type SessionAction =
   | { type: 'OPEN'; code: string }
-  | { type: 'JOIN'; hostPeerId: string; myPeerId: string; playerName: string }
+  | { type: 'JOIN'; hostPeerId: string; myPeerId: string; reconnecting: boolean }
   | { type: 'CONNECT_TIMEOUT' }
+  | { type: 'SET_ROSTER'; roster: RosterEntry[] }
+  | { type: 'JOIN_REJECTED'; error: JoinError }
+  | { type: 'CLEAR_JOIN_ERROR' }
   | { type: 'SET_MY_PEER_ID'; peerId: string }
   | { type: 'SET_PEERS'; peers: PeerInfo[] }
   | { type: 'APPLY_SNAPSHOT'; snapshot: SessionSnapshot }
@@ -229,18 +234,33 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
     case 'OPEN':
       return { ...INITIAL_SESSION_STATE, role: 'host', myPeerId: action.code, hostPeerId: action.code };
     case 'JOIN':
+      // Reconexão mantém mapa/ficha/log na tela; só troca o peerId e sinaliza o estado
+      if (action.reconnecting && state.role === 'guest') {
+        return { ...state, hostPeerId: action.hostPeerId, myPeerId: action.myPeerId, connectionStatus: 'reconnecting' };
+      }
       return {
         ...INITIAL_SESSION_STATE,
         role: 'guest',
         hostPeerId: action.hostPeerId,
         myPeerId: action.myPeerId,
-        myPlayerName: action.playerName,
         connectionStatus: 'connecting',
       };
+    case 'SET_ROSTER':
+      return { ...state, roster: action.roster, connectionStatus: 'choosing' };
+    case 'JOIN_REJECTED':
+      return {
+        ...state,
+        joinError: action.error,
+        connectionStatus: action.error.reason === 'full' ? 'failed' : 'choosing',
+      };
+    case 'CLEAR_JOIN_ERROR':
+      return { ...state, joinError: null };
     case 'CONNECT_TIMEOUT':
       // Só rebaixa para 'failed' se ainda não tiver conectado — evita corrida com um
       // JOIN_ACCEPTED que chegue bem na hora em que o timeout dispara
-      return state.connectionStatus === 'connected' ? state : { ...state, connectionStatus: 'failed' };
+      return state.connectionStatus === 'connected' || state.connectionStatus === 'choosing'
+        ? state
+        : { ...state, connectionStatus: 'failed' };
     case 'SET_MY_PEER_ID':
       return { ...state, myPeerId: action.peerId };
     case 'SET_PEERS':
@@ -253,6 +273,8 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
         ...state,
         ...rest,
         connectionStatus: 'connected',
+        joinError: null,
+        myPlayerName: myPeer?.playerName ?? state.myPlayerName,
         battleMaps: battle ? [battle] : [],
         activeBattleMapId: battle?.map.id ?? null,
         breadcrumb: breadcrumb ?? [],
@@ -273,6 +295,7 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
         assignedCharacters,
         myCharacterId: action.peerId === state.myPeerId ? action.characterId : state.myCharacterId,
         myCharacter: action.peerId === state.myPeerId ? action.character : state.myCharacter,
+        myPlayerName: action.peerId === state.myPeerId && action.character ? action.character.name : state.myPlayerName,
       };
     }
     case 'ADD_LOG':
@@ -402,7 +425,9 @@ interface SessionContextType {
   mapTransferProgress: Record<string, number>;
   activeSessionName: string | null;
   openSession: (options?: OpenSessionOptions) => string;
-  joinSession: (hostId: string, playerName: string) => void;
+  // auto: credenciais salvas (reconexão / F5) — entra direto sem mostrar a lista
+  joinSession: (hostId: string, auto?: { characterId: string; pin: string }) => void;
+  chooseCharacter: (characterId: string, pin: string) => void;
   closeSession: () => void;
   sendMessage: (msg: SessionMessage) => void;
   broadcastFromHost: (msg: SessionMessage, excludePeer?: string) => void;
@@ -480,7 +505,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const reconnectAttemptsRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // joinSession é definida mais abaixo — ref para poder chamá-la de dentro do próprio onDisconnect
-  const joinSessionRef = useRef<((hostId: string, playerName: string) => void) | null>(null);
+  const joinSessionRef = useRef<((hostId: string, auto?: { characterId: string; pin: string }) => void) | null>(null);
+  // Personagem+PIN da tentativa em andamento — vira credencial salva quando o host aceita
+  const pendingChoiceRef = useRef<{ characterId: string; pin: string; auto: boolean } | null>(null);
   const MAX_RECONNECT_ATTEMPTS = 5;
 
   // ── Sessão retomável (Fase 9.5) — só existe quando o host abriu com worldId ──
@@ -727,43 +754,53 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return code;
   }, [_addLog]);
 
-  const joinSession = useCallback((hostId: string, playerName: string) => {
+  const joinSession = useCallback((hostId: string, auto?: { characterId: string; pin: string }) => {
     hostRef.current?.destroy();
     guestRef.current?.destroy();
     hostRef.current = null;
     guestRef.current = null;
-
-    // Persist host+name so the page refresh can auto-reconnect
-    sessionStorage.setItem('grimorio_join_host', hostId);
-    sessionStorage.setItem('grimorio_join_name', playerName);
+    pendingChoiceRef.current = auto ? { ...auto, auto: true } : null;
+    const reconnecting = reconnectAttemptsRef.current > 0;
 
     // Guarda de identidade: se este guest for substituído por uma tentativa mais nova
     // (nova chamada a joinSession) antes de seu próprio onDisconnect dispersar, o handler
     // percebe que não é mais o guest ativo e não agenda uma reconexão duplicada
     let thisGuest: SessionGuest | null = null;
 
-    const guest = new SessionGuest(hostId, playerName, null, {
+    const guest = new SessionGuest(hostId, getDeviceId(sessionStorage), auto ?? null, {
       onPeerIdReady: peerId => {
-        dispatch({ type: 'JOIN', hostPeerId: hostId, myPeerId: peerId, playerName });
+        dispatch({ type: 'JOIN', hostPeerId: hostId, myPeerId: peerId, reconnecting });
       },
       onConnectTimeout: () => {
         if (guestRef.current !== thisGuest) return; // guest antigo, já substituído — ignora
         dispatch({ type: 'CONNECT_TIMEOUT' });
       },
+      onRoster: roster => {
+        if (guestRef.current !== thisGuest) return;
+        dispatch({ type: 'SET_ROSTER', roster });
+      },
       onAccepted: snapshot => {
         const wasReconnecting = reconnectAttemptsRef.current > 0;
         reconnectAttemptsRef.current = 0;
+        const choice = pendingChoiceRef.current;
+        if (choice) saveCredentials(sessionStorage, { hostId, characterId: choice.characterId, pin: choice.pin });
+        pendingChoiceRef.current = null;
         dispatch({ type: 'APPLY_SNAPSHOT', snapshot });
         _addLog('system', 'Sistema', 'system', wasReconnecting ? 'Reconectado! Estado restaurado.' : 'Conectado à sessão do mestre.');
         // Carrega cache de metadados do IDB para o AudioManager
         audioManager.refreshMeta().catch(() => { /* non-fatal */ });
       },
-      onRejected: reason => {
-        const msg = reason === 'full' ? 'Sessão lotada (máx. 6 jogadores).' : `Rejeitado: ${reason}`;
-        _addLog('system', 'Sistema', 'system', msg);
-        guestRef.current?.destroy();
-        guestRef.current = null;
-        dispatch({ type: 'RESET' });
+      onJoinRejected: (reason, attemptsLeft, retryInSec) => {
+        if (guestRef.current !== thisGuest) return;
+        const wasAuto = pendingChoiceRef.current?.auto ?? false;
+        pendingChoiceRef.current = null;
+        reconnectAttemptsRef.current = 0;
+        dispatch({ type: 'JOIN_REJECTED', error: { reason, attemptsLeft, retryInSec } });
+        // Credencial salva deixou de valer (ex.: mestre trocou o PIN) — esquece e mostra a lista
+        if (wasAuto && reason !== 'full') {
+          clearCredentials(sessionStorage);
+          guest.requestRoster();
+        }
       },
       onSync: snapshot => dispatch({ type: 'APPLY_SNAPSHOT', snapshot }),
       onMessage: msg => {
@@ -956,8 +993,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           } else {
             _addLog('system', 'Sistema', 'system', 'Desconectado do mestre.');
           }
-          sessionStorage.removeItem('grimorio_join_host');
-          sessionStorage.removeItem('grimorio_join_name');
+          clearCredentials(sessionStorage);
           reconnectAttemptsRef.current = 0;
           audioManager.stopAll();
           dispatch({ type: 'RESET' });
@@ -971,7 +1007,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = setTimeout(() => {
           reconnectTimerRef.current = null;
-          joinSessionRef.current?.(hostId, playerName);
+          const saved = loadCredentials(sessionStorage);
+          joinSessionRef.current?.(hostId, saved?.hostId === hostId ? saved : undefined);
         }, 2000);
       },
     });
@@ -981,12 +1018,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [_addLog]);
   joinSessionRef.current = joinSession;
 
+  const chooseCharacter = useCallback((characterId: string, pin: string) => {
+    pendingChoiceRef.current = { characterId, pin, auto: false };
+    dispatch({ type: 'CLEAR_JOIN_ERROR' });
+    guestRef.current?.requestJoin(characterId, pin);
+  }, []);
+
   const closeSession = useCallback(() => {
     intentionalDisconnectRef.current = true;
     if (reconnectTimerRef.current) { clearTimeout(reconnectTimerRef.current); reconnectTimerRef.current = null; }
     reconnectAttemptsRef.current = 0;
-    sessionStorage.removeItem('grimorio_join_host');
-    sessionStorage.removeItem('grimorio_join_name');
+    clearCredentials(sessionStorage);
     // Flush final da sessão retomável antes de derrubar o host
     if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
     _persistSessionNow();
@@ -1460,6 +1502,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       activeSessionName,
       openSession,
       joinSession,
+      chooseCharacter,
       closeSession,
       sendMessage,
       broadcastFromHost,

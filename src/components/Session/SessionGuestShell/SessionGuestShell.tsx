@@ -3,6 +3,8 @@ import { useSessionStore } from '../../../store/sessionContext';
 import { CONDITION_LABELS, CONDITION_DESCRIPTIONS } from '../../../types/character';
 import type { AssignedCharacter } from '../../../types/session';
 import { GuestBattleView } from '../BattleMap/GuestBattleView';
+import { CharacterPicker } from './CharacterPicker';
+import { loadCredentials } from '../../../session/guestCredentials';
 import styles from './SessionGuestShell.module.css';
 
 function initials(name: string): string {
@@ -440,7 +442,9 @@ function ConnectionStatusScreen({ status }: { status: 'connecting' | 'failed' })
   const { session, joinSession, closeSession } = useSessionStore();
 
   function retry() {
-    if (session.hostPeerId) joinSession(session.hostPeerId, session.myPlayerName);
+    if (!session.hostPeerId) return;
+    const saved = loadCredentials(sessionStorage);
+    joinSession(session.hostPeerId, saved?.hostId === session.hostPeerId ? saved : undefined);
   }
 
   return (
@@ -450,6 +454,16 @@ function ConnectionStatusScreen({ status }: { status: 'connecting' | 'failed' })
           <span className={styles.connectSpinner} />
           <h2>Conectando ao mestre...</h2>
           <p>Aguardando a confirmação da sessão. Isso costuma levar poucos segundos.</p>
+        </>
+      ) : session.joinError?.reason === 'full' ? (
+        <>
+          <span className={styles.connectFailIcon}>🪑</span>
+          <h2>Mesa cheia</h2>
+          <p>A sessão já tem 6 jogadores conectados. Fale com o mestre.</p>
+          <div className={styles.connectActions}>
+            <button className="btn btn-primary" onClick={retry}>🔄 Tentar novamente</button>
+            <button className="btn btn-sm" onClick={closeSession}>← Voltar</button>
+          </div>
         </>
       ) : (
         <>
@@ -494,8 +508,10 @@ export function SessionGuestShell() {
         </div>
       </header>
 
-      {session.connectionStatus !== 'connected' ? (
+      {session.connectionStatus === 'connecting' || session.connectionStatus === 'failed' ? (
         <ConnectionStatusScreen status={session.connectionStatus} />
+      ) : session.connectionStatus === 'choosing' ? (
+        <CharacterPicker />
       ) : (
         <>
           <ReadyBanner />
