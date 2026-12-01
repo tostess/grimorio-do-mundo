@@ -33,7 +33,11 @@ import {
   saveSessionCode, forgetCharacter,
 } from '../session/guestCredentials';
 import { guestStorage, isPlayerMode } from '../session/playerDevice';
+import { parseDiceRoll, type DiceResult } from '../session/dice';
 import { nextReconnectAction, MAX_RECONNECT_ATTEMPTS, RECONNECT_DELAY_MS } from '../session/reconnect';
+
+// Quem importa do store continua funcionando; a regra vive em session/dice (testável sem React)
+export { parseDiceRoll, type DiceResult };
 
 // Cadeia de ancestrais (id+nome) do mapId até a raiz, na ordem raiz → atual (Fase 13)
 export function computeBreadcrumb(records: BattleMapRecord[], mapId: string | null): MapBreadcrumbItem[] {
@@ -48,36 +52,6 @@ export function computeBreadcrumb(records: BattleMapRecord[], mapId: string | nu
     cur = cur.parentMapId ? byId.get(cur.parentMapId) : undefined;
   }
   return chain;
-}
-
-// ── Dice parser ───────────────────────────────────────────────────────────────
-
-export interface DiceResult {
-  notation: string;
-  rolls: number[];
-  modifier: number;
-  total: number;
-  breakdown: string;
-}
-
-export function parseDiceRoll(notation: string): DiceResult | null {
-  const m = notation.trim().toLowerCase().match(/^(\d*)d(\d+)([+-]\d+)?$/);
-  if (!m) return null;
-
-  const count = Math.min(parseInt(m[1] || '1', 10), 100);
-  const sides = parseInt(m[2], 10);
-  const modifier = parseInt(m[3] ?? '0', 10);
-
-  if (count < 1 || sides < 2 || sides > 10000) return null;
-
-  const rolls = Array.from({ length: count }, () => Math.floor(Math.random() * sides) + 1);
-  const sum = rolls.reduce((a, b) => a + b, 0);
-  const total = sum + modifier;
-  const modStr = modifier > 0 ? ` + ${modifier}` : modifier < 0 ? ` - ${Math.abs(modifier)}` : '';
-  const rollsStr = count > 1 ? `[${rolls.join(', ')}]` : `${rolls[0]}`;
-  const breakdown = count > 1 || modifier !== 0 ? `${rollsStr}${modStr} = ${total}` : `${rolls[0]}`;
-
-  return { notation: notation.trim().toLowerCase(), rolls, modifier, total, breakdown };
 }
 
 // ── Base64 helper (guest-side: reconstruct ArrayBuffer from chunks) ──────────
