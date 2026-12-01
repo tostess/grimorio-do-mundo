@@ -9,7 +9,7 @@ import { useWakeLock } from './useWakeLock';
 import { NotebookPanel } from './NotebookPanel';
 import styles from './SessionGuestShell.module.css';
 import { initials, CollapsibleSection, AudioUnlockBanner, useConfirmLeave } from './parts';
-import { PeersList, InitiativeList, LogFeed, ChatPanel } from './tablePanels';
+import { PeersList, InitiativeList, LogFeed, RollsFeed, ChatPanel } from './tablePanels';
 import { MobileShell } from './MobileShell';
 import { useIsMobile } from './useIsMobile';
 import { PlayerSheetView } from './PlayerSheetView';
@@ -51,6 +51,10 @@ function GuestSidePanel() {
 
       <CollapsibleSection title="Log de Interações">
         <LogFeed />
+      </CollapsibleSection>
+
+      <CollapsibleSection title="🎲 Rolagens">
+        <RollsFeed />
       </CollapsibleSection>
 
       <CollapsibleSection title="💬 Chat">

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useSessionStore } from '../../../store/sessionContext';
 import type { LogEntry } from '../../../types/session';
+import { formatNotation } from '../../../session/dice';
 import { Portrait } from './parts';
 import styles from './SessionGuestShell.module.css';
 
@@ -89,10 +90,43 @@ function Feed({ entries, empty, typed }: { entries: LogEntry[]; empty: string; t
   );
 }
 
-// Log de interações: tudo que NÃO é chat livre (movimentos, dano/condição, dados, sistema)
+// Log de interações: tudo que NÃO é chat livre nem rolagem (movimentos, dano/condição, sistema)
 export function LogFeed() {
   const { session } = useSessionStore();
-  return <Feed entries={session.log.filter(e => e.type !== 'chat')} empty="Nenhuma atividade ainda." typed />;
+  return <Feed entries={session.log.filter(e => e.type !== 'chat' && e.type !== 'dice')} empty="Nenhuma atividade ainda." typed />;
+}
+
+// Todas as rolagens da mesa, mais recente no topo
+export function RollsFeed() {
+  const { session } = useSessionStore();
+  const rolls = session.log.filter(e => e.type === 'dice');
+  return (
+    <div className={styles.logList}>
+      {rolls.length === 0 ? <p className={styles.empty}>Nenhuma rolagem ainda.</p> : (
+        [...rolls].reverse().map(entry => (
+          // Entradas sem diceTotal (sessões antigas) caem no texto simples
+          entry.diceTotal === undefined ? (
+            <div key={entry.id} className={`${styles.logEntry} ${styles.log_dice}`}>
+              <span className={styles.logTime}>{time(entry.timestamp)}</span>
+              <span className={styles.logText}>{entry.text}</span>
+            </div>
+          ) : (
+            <div key={entry.id} className={styles.rollEntry}>
+              <span className={styles.rollTotal}>{entry.diceTotal}</span>
+              <span className={styles.rollBody}>
+                <span className={styles.rollHead}>
+                  <span className={styles.rollWho}>{entry.playerName}</span>
+                  <span className={styles.logTime}>{time(entry.timestamp)}</span>
+                </span>
+                {entry.diceNotation && <span className={styles.rollNotation}>{formatNotation(entry.diceNotation)}</span>}
+                {entry.diceBreakdown && <span className={styles.rollBreakdown}>{entry.diceBreakdown}</span>}
+              </span>
+            </div>
+          )
+        ))
+      )}
+    </div>
+  );
 }
 
 export function ChatPanel() {

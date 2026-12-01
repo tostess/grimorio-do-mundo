@@ -592,6 +592,56 @@
 
 .logText { flex: 1; }
 
+.rollEntry {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.45rem 0.1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.rollTotal {
+  flex-shrink: 0;
+  min-width: 2.6rem;
+  text-align: center;
+  font-size: 1.6rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--gold-light);
+}
+
+.rollBody {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.rollHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.rollWho {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rollNotation {
+  font-size: 0.78rem;
+  color: var(--gold);
+}
+
+.rollBreakdown {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
 .chatForm {
   display: flex;
   gap: 0.4rem;

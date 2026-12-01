@@ -3,12 +3,12 @@ import { useSessionStore } from '../../../store/sessionContext';
 import { GuestBattleView } from '../BattleMap/GuestBattleView';
 import { PlayerSheetView } from './PlayerSheetView';
 import { NotebookPanel } from './NotebookPanel';
-import { PeersList, InitiativeList, LogFeed, ChatPanel } from './tablePanels';
+import { PeersList, InitiativeList, LogFeed, RollsFeed, ChatPanel } from './tablePanels';
 import { initials, AudioUnlockBanner, useConfirmLeave } from './parts';
 import styles from './MobileShell.module.css';
 
 type Tab = 'map' | 'chat' | 'sheet' | 'notes';
-type ChatView = 'chat' | 'log' | 'table';
+type ChatView = 'chat' | 'rolls' | 'log' | 'table';
 
 const TABS: { id: Tab; icon: string; label: string }[] = [
   { id: 'map', icon: '🗺️', label: 'Mapa' },
@@ -105,7 +105,7 @@ export function MobileShell({ wakeLock }: { wakeLock: { supported: boolean; enab
 
         <section className={styles.pane} hidden={tab !== 'chat'} aria-label="Chat">
           <div className={styles.segmented} role="tablist">
-            {([['chat', 'Chat'], ['log', 'Log'], ['table', 'Mesa']] as const).map(([id, label]) => (
+            {([['chat', 'Chat'], ['rolls', 'Rolagens'], ['log', 'Log'], ['table', 'Mesa']] as const).map(([id, label]) => (
               <button key={id} role="tab" aria-selected={chatView === id}
                 className={`${styles.segment} ${chatView === id ? styles.segmentOn : ''}`}
                 onClick={() => setChatView(id)}>
@@ -115,6 +115,7 @@ export function MobileShell({ wakeLock }: { wakeLock: { supported: boolean; enab
           </div>
           <div className={styles.segmentBody}>
             {chatView === 'chat' && <ChatPanel />}
+            {chatView === 'rolls' && <RollsFeed />}
             {chatView === 'log' && <LogFeed />}
             {chatView === 'table' && <PeersList />}
           </div>

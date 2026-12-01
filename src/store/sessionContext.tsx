@@ -650,7 +650,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           const logText = msg.type === 'DICE_ROLL'
             ? `${msg.playerName} rolou ${msg.notation}: ${msg.total} (${msg.breakdown})`
             : `${msg.playerName}: ${msg.text}`;
-          _addLog(msg.peerId, msg.playerName, logType, logText);
+          const diceExtra = msg.type === 'DICE_ROLL'
+            ? { diceNotation: msg.notation, diceTotal: msg.total, diceBreakdown: msg.breakdown }
+            : undefined;
+          _addLog(msg.peerId, msg.playerName, logType, logText, diceExtra);
         }
         if (msg.type === 'AUDIO_ASSET_ACK') {
           setAudioTransferProgress(prev => {
@@ -930,6 +933,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           _addLog(
             msg.peerId, msg.playerName, 'dice',
             `${msg.playerName} rolou ${msg.notation}: ${msg.total} (${msg.breakdown})`,
+            { diceNotation: msg.notation, diceTotal: msg.total, diceBreakdown: msg.breakdown },
           );
         } else if (msg.type === 'CHAT_MESSAGE') {
           _addLog(msg.peerId, msg.playerName, 'chat', `${msg.playerName}: ${msg.text}`);
@@ -1204,13 +1208,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       breakdown: result.breakdown,
     };
 
-    const logText = `${playerName} rolou ${result.notation}: **${result.total}** (${result.breakdown})`;
+    const logText = `${playerName} rolou ${result.notation}: ${result.total} (${result.breakdown})`;
+    const diceExtra = { diceNotation: result.notation, diceTotal: result.total, diceBreakdown: result.breakdown };
 
     if (cur.role === 'host') {
-      _addLog(peerId, playerName, 'dice', logText);
+      _addLog(peerId, playerName, 'dice', logText, diceExtra);
       hostRef.current?.broadcast(msg);
     } else if (cur.role === 'guest') {
-      _addLog(peerId, playerName, 'dice', logText);
+      _addLog(peerId, playerName, 'dice', logText, diceExtra);
       guestRef.current?.send(msg);
     }
 
