@@ -34,6 +34,40 @@ export function clearCredentials(s: KV): void {
   s.removeItem(PIN_KEY);
 }
 
+export function saveSessionCode(s: KV, hostId: string): void {
+  s.setItem(HOST_KEY, hostId);
+}
+
+export function loadSessionCode(s: KV): string | null {
+  return s.getItem(HOST_KEY) || null;
+}
+
+// Troca de personagem: o código da sessão fica, para voltar direto à lista
+export function forgetCharacter(s: KV): void {
+  s.removeItem(CHARACTER_KEY);
+  s.removeItem(PIN_KEY);
+}
+
+export interface PlayerStart {
+  hostId: string;
+  auto?: { characterId: string; pin: string };
+}
+
+export function decidePlayerStart(s: KV, urlCode: string | null): PlayerStart | null {
+  const link = urlCode ? urlCode.toLowerCase() : null;
+  const saved = loadCredentials(s);
+  const savedCode = loadSessionCode(s);
+  if (link && savedCode && link !== savedCode.toLowerCase()) {
+    // link de outra sessão: o personagem salvo não vale nela
+    clearCredentials(s);
+    return { hostId: link };
+  }
+  const hostId = link ?? savedCode;
+  if (!hostId) return null;
+  if (saved) return { hostId, auto: { characterId: saved.characterId, pin: saved.pin } };
+  return { hostId };
+}
+
 // crypto.randomUUID só existe em contexto seguro (HTTPS/localhost); pela rede local em HTTP não
 function newDeviceId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();

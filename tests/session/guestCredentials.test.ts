@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   loadCredentials, saveCredentials, clearCredentials, getDeviceId,
   loadNotebookDraft, saveNotebookDraft, clearNotebookDraft,
+  saveSessionCode, loadSessionCode, forgetCharacter, decidePlayerStart,
 } from '../../src/session/guestCredentials.ts';
 
 function fakeStorage() {
@@ -77,4 +78,61 @@ test('deviceId funciona sem crypto.randomUUID (HTTP comum na rede local)', () =>
     delete (globalThis.crypto as unknown as Record<string, unknown>).randomUUID;
     if (desc && !('randomUUID' in globalThis.crypto)) Object.defineProperty(Object.getPrototypeOf(globalThis.crypto), 'randomUUID', desc);
   }
+});
+
+test('código salvo sem personagem não vira credencial', () => {
+  const s = fakeStorage();
+  saveSessionCode(s, 'abc123');
+  assert.equal(loadSessionCode(s), 'abc123');
+  assert.equal(loadCredentials(s), null);
+});
+
+test('esquecer personagem mantém o código', () => {
+  const s = fakeStorage();
+  saveCredentials(s, creds);
+  forgetCharacter(s);
+  assert.equal(loadCredentials(s), null);
+  assert.equal(loadSessionCode(s), 'abc123');
+});
+
+test('sair apaga o código e preserva rascunho', () => {
+  const s = fakeStorage();
+  saveCredentials(s, creds);
+  saveNotebookDraft(s, { characterId: 'c1', text: 'x', rev: 1 });
+  clearCredentials(s);
+  assert.equal(loadSessionCode(s), null);
+  assert.notEqual(loadNotebookDraft(s, 'c1'), null);
+});
+
+test('start: nada salvo e sem link → null', () => {
+  assert.equal(decidePlayerStart(fakeStorage(), null), null);
+});
+
+test('start: só link', () => {
+  assert.deepEqual(decidePlayerStart(fakeStorage(), 'xyz789'), { hostId: 'xyz789' });
+});
+
+test('start: sessão salva sem link volta ao personagem', () => {
+  const s = fakeStorage();
+  saveCredentials(s, creds);
+  assert.deepEqual(decidePlayerStart(s, null), { hostId: 'abc123', auto: { characterId: 'c1', pin: '1234' } });
+});
+
+test('start: só código salvo volta à lista', () => {
+  const s = fakeStorage();
+  saveSessionCode(s, 'abc123');
+  assert.deepEqual(decidePlayerStart(s, null), { hostId: 'abc123' });
+});
+
+test('start: link da mesma sessão mantém o personagem', () => {
+  const s = fakeStorage();
+  saveCredentials(s, creds);
+  assert.deepEqual(decidePlayerStart(s, 'ABC123'), { hostId: 'abc123', auto: { characterId: 'c1', pin: '1234' } });
+});
+
+test('start: link de outra sessão troca a sessão', () => {
+  const s = fakeStorage();
+  saveCredentials(s, creds);
+  assert.deepEqual(decidePlayerStart(s, 'xyz789'), { hostId: 'xyz789' });
+  assert.equal(loadCredentials(s), null);
 });
