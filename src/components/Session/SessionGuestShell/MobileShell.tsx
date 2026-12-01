@@ -4,7 +4,7 @@ import { GuestBattleView } from '../BattleMap/GuestBattleView';
 import { PlayerSheetView } from './PlayerSheetView';
 import { NotebookPanel } from './NotebookPanel';
 import { PeersList, InitiativeList, LogFeed, ChatPanel } from './tablePanels';
-import { initials, AudioUnlockBanner } from './parts';
+import { initials, AudioUnlockBanner, useConfirmLeave } from './parts';
 import styles from './MobileShell.module.css';
 
 type Tab = 'map' | 'chat' | 'sheet' | 'notes';
@@ -20,7 +20,8 @@ const TABS: { id: Tab; icon: string; label: string }[] = [
 // Layout do jogador no celular: uma área por vez, abas fixas no rodapé.
 // Todas as abas ficam montadas (só escondidas) para o mapa não perder zoom nem o caderno o texto.
 export function MobileShell({ wakeLock }: { wakeLock: { supported: boolean; enabled: boolean; toggle: () => void } }) {
-  const { session, setReady, closeSession } = useSessionStore();
+  const { session, setReady } = useSessionStore();
+  const handleLeave = useConfirmLeave();
   const [tab, setTab] = useState<Tab>('map');
   const [chatView, setChatView] = useState<ChatView>('chat');
   const [iniOpen, setIniOpen] = useState(false);
@@ -41,10 +42,6 @@ export function MobileShell({ wakeLock }: { wakeLock: { supported: boolean; enab
   const next = combat.active && combat.entries.length > 1
     ? combat.entries[(combat.currentTurnIndex + 1) % combat.entries.length]
     : undefined;
-
-  function handleLeave() {
-    if (window.confirm('Sair da sessão? Para voltar você vai precisar do código e do PIN.')) closeSession();
-  }
 
   return (
     <div className={styles.root}>

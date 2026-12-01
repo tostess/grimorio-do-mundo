@@ -13,6 +13,14 @@ export function initials(name: string): string {
     .join('') || '?';
 }
 
+// Saída da tela de jogo (os dois layouts): sair apaga código e PIN salvos, então confirma antes
+export function useConfirmLeave(): () => void {
+  const { closeSession } = useSessionStore();
+  return () => {
+    if (window.confirm('Sair da sessão? Para voltar você vai precisar do código e do PIN.')) closeSession();
+  };
+}
+
 export function Portrait({ name, src, small = false }: { name: string; src?: string; small?: boolean }) {
   return (
     <span className={`${styles.portrait} ${small ? styles.portraitSmall : ''}`}>

@@ -7,7 +7,7 @@ import { guestStorage } from '../../../session/playerDevice';
 import { useWakeLock } from './useWakeLock';
 import { NotebookPanel } from './NotebookPanel';
 import styles from './SessionGuestShell.module.css';
-import { initials, CollapsibleSection, AudioUnlockBanner } from './parts';
+import { initials, CollapsibleSection, AudioUnlockBanner, useConfirmLeave } from './parts';
 import { PeersList, InitiativeList, LogFeed, ChatPanel } from './tablePanels';
 import { MobileShell } from './MobileShell';
 import { useIsMobile } from './useIsMobile';
@@ -34,7 +34,8 @@ function ReadyBanner() {
 // ── Side Panel (direita) — peers, iniciativa, log de interações, chat, dados ──
 
 function GuestSidePanel() {
-  const { session, closeSession } = useSessionStore();
+  const { session } = useSessionStore();
+  const confirmLeave = useConfirmLeave();
   return (
     <div className={styles.sidePanel}>
       <CollapsibleSection title="Jogadores na Mesa">
@@ -60,8 +61,8 @@ function GuestSidePanel() {
       </CollapsibleSection>
 
       <div className={styles.actions}>
-        <button className="btn btn-danger btn-sm" onClick={closeSession}>
-          Sair da Sessão
+        <button className="btn btn-danger btn-sm" onClick={confirmLeave}>
+          Sair da sessão
         </button>
       </div>
     </div>
@@ -128,6 +129,7 @@ export function SessionGuestShell() {
   const inSession = session.connectionStatus === 'connected' || session.connectionStatus === 'reconnecting';
   const wakeLock = useWakeLock(inSession);
   const isMobile = useIsMobile();
+  const confirmLeave = useConfirmLeave();
 
   if (isMobile && inSession) return <MobileShell wakeLock={wakeLock} />;
 
@@ -155,6 +157,16 @@ export function SessionGuestShell() {
               aria-pressed={wakeLock.enabled}
             >
               {wakeLock.enabled ? '☀️' : '🌙'}
+            </button>
+          )}
+          {inSession && (
+            <button
+              className={styles.wakeBtn}
+              onClick={confirmLeave}
+              title="Sair da sessão"
+              aria-label="Sair da sessão"
+            >
+              🚪
             </button>
           )}
         </div>

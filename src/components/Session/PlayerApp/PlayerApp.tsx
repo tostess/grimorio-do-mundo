@@ -46,6 +46,7 @@ export function PlayerApp() {
             autoCapitalize="none"
             autoCorrect="off"
             autoComplete="off"
+            enterKeyHint="go"
           />
         </label>
         <button className="btn btn-primary" type="submit" disabled={!code.trim()}>
