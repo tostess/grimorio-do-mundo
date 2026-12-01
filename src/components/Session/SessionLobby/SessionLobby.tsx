@@ -3,6 +3,7 @@ import { useSessionStore } from '../../../store/sessionContext';
 import { useWorldStore } from '../../../store/worldContext';
 import { parseJoinCode } from '../../../net/qr';
 import { loadCredentials } from '../../../session/guestCredentials';
+import { guestStorage } from '../../../session/playerDevice';
 import type { SessionRecord } from '../../../types/session';
 import { loadSessionsDB, deleteSessionDB } from '../../../utils/storageDB';
 import { MasterDashboard } from '../MasterDashboard/MasterDashboard';
@@ -30,7 +31,7 @@ function JoinForm() {
     const host = urlCode.toLowerCase();
     setCode(host);
     setJoining(true);
-    const saved = loadCredentials(sessionStorage);
+    const saved = loadCredentials(guestStorage());
     joinSession(host, saved?.hostId === host ? { characterId: saved.characterId, pin: saved.pin } : undefined);
   // Run once on mount only
   // eslint-disable-next-line react-hooks/exhaustive-deps

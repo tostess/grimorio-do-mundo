@@ -32,6 +32,7 @@ export class SessionGuest {
   private lastHeardAt = Date.now();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private lost = false;
+  private openTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     hostId: string,
@@ -45,7 +46,18 @@ export class SessionGuest {
     this.auto = auto;
 
     this.peer = new Peer();
+    // Sem internet ou com o broker fora do ar o 'open' nunca vem — sem este timer o jogador
+    // ficaria em "Conectando…" para sempre. Ao abrir, o timer de handshake abaixo assume.
+    this.openTimer = setTimeout(() => {
+      this.openTimer = null;
+      this.cb.onConnectTimeout();
+      this.peer.destroy();
+    }, CONNECT_TIMEOUT_MS);
+
     this.peer.on('open', id => {
+      if (!this.openTimer) return; // já expirou (peer destruído) — não conecta tarde demais
+      clearTimeout(this.openTimer);
+      this.openTimer = null;
       this.myPeerId = id;
       this.cb.onPeerIdReady(id);
 
@@ -135,6 +147,7 @@ export class SessionGuest {
   }
 
   destroy() {
+    if (this.openTimer) { clearTimeout(this.openTimer); this.openTimer = null; }
     if (this.heartbeat) { clearInterval(this.heartbeat); this.heartbeat = null; }
     this.peer.destroy();
   }

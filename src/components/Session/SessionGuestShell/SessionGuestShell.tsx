@@ -3,6 +3,7 @@ import { useSessionStore } from '../../../store/sessionContext';
 import { GuestBattleView } from '../BattleMap/GuestBattleView';
 import { CharacterPicker } from './CharacterPicker';
 import { loadCredentials } from '../../../session/guestCredentials';
+import { guestStorage } from '../../../session/playerDevice';
 import { useWakeLock } from './useWakeLock';
 import { NotebookPanel } from './NotebookPanel';
 import styles from './SessionGuestShell.module.css';
@@ -68,17 +69,17 @@ function GuestSidePanel() {
 }
 
 // ── Connecting / falha de conexão ──────────────────────────────────────────────
-// A UI só deve parecer "conectado" depois do JOIN_ACCEPTED de verdade — antes disso o
-// peer já tem um id do broker (role já virou 'guest'), mas o handshake P2P com o host
-// pode ainda estar em andamento ou nunca completar (firewall/antivírus/VPN bloqueando
-// o WebRTC, por exemplo). Ver SessionGuest.onConnectTimeout.
+// A UI só deve parecer "conectado" depois do JOIN_ACCEPTED de verdade — role vira 'guest'
+// assim que a entrada começa, mas o broker pode nem responder (sem internet) ou o handshake
+// P2P com o host pode nunca completar (firewall/antivírus/VPN bloqueando o WebRTC, por
+// exemplo). Ver SessionGuest.onConnectTimeout.
 
 function ConnectionStatusScreen({ status }: { status: 'connecting' | 'failed' }) {
   const { session, joinSession, closeSession } = useSessionStore();
 
   function retry() {
     if (!session.hostPeerId) return;
-    const saved = loadCredentials(sessionStorage);
+    const saved = loadCredentials(guestStorage());
     joinSession(session.hostPeerId, saved?.hostId === session.hostPeerId ? saved : undefined);
   }
 

@@ -30,7 +30,9 @@ import { toPlayerSheet, type PlayerSheet } from '../session/playerSheet';
 import {
   loadCredentials, saveCredentials, clearCredentials, getDeviceId,
   loadNotebookDraft, saveNotebookDraft, clearNotebookDraft,
+  saveSessionCode, forgetCharacter,
 } from '../session/guestCredentials';
+import { guestStorage, isPlayerMode } from '../session/playerDevice';
 import { nextReconnectAction, MAX_RECONNECT_ATTEMPTS, RECONNECT_DELAY_MS } from '../session/reconnect';
 
 // Cadeia de ancestrais (id+nome) do mapId até a raiz, na ordem raiz → atual (Fase 13)
@@ -93,6 +95,7 @@ function base64ToArrayBuffer(base64: string): ArrayBuffer {
 
 type SessionAction =
   | { type: 'OPEN'; code: string }
+  | { type: 'JOIN_STARTED'; hostPeerId: string }
   | { type: 'JOIN'; hostPeerId: string; myPeerId: string; reconnecting: boolean }
   | { type: 'CONNECT_TIMEOUT' }
   | { type: 'SET_ROSTER'; roster: RosterEntry[] }
@@ -246,6 +249,9 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
   switch (action.type) {
     case 'OPEN':
       return { ...INITIAL_SESSION_STATE, role: 'host', myPeerId: action.code, hostPeerId: action.code };
+    case 'JOIN_STARTED':
+      // Antes do peer abrir no broker: já mostra "Conectando…" e dá ao CONNECT_TIMEOUT onde cair
+      return { ...INITIAL_SESSION_STATE, role: 'guest', hostPeerId: action.hostPeerId, connectionStatus: 'connecting' };
     case 'JOIN':
       // Reconexão mantém mapa/ficha/log na tela; só troca o peerId e sinaliza o estado
       if (action.reconnecting && state.role === 'guest') {
@@ -854,7 +860,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
       if (action === 'stop') {
         _addLog('system', 'Sistema', 'system', 'Desconectado do mestre.');
-        clearCredentials(sessionStorage);
+        clearCredentials(guestStorage());
         reconnectAttemptsRef.current = 0;
         audioManager.stopAll();
         dispatch({ type: 'RESET' });
@@ -884,7 +890,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }, RECONNECT_DELAY_MS);
     };
 
-    const guest = new SessionGuest(hostId, getDeviceId(sessionStorage), auto ?? null, {
+    // Código guardado já na entrada: quem fechar o app na lista de personagens volta a ela
+    saveSessionCode(guestStorage(), hostId);
+    if (!reconnecting) dispatch({ type: 'JOIN_STARTED', hostPeerId: hostId });
+
+    const guest = new SessionGuest(hostId, getDeviceId(guestStorage()), auto ?? null, {
       onPeerIdReady: peerId => {
         dispatch({ type: 'JOIN', hostPeerId: hostId, myPeerId: peerId, reconnecting });
       },
@@ -902,7 +912,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const wasReconnecting = reconnectAttemptsRef.current > 0;
         reconnectAttemptsRef.current = 0;
         const choice = pendingChoiceRef.current;
-        if (choice) saveCredentials(sessionStorage, { hostId, characterId: choice.characterId, pin: choice.pin });
+        if (choice) saveCredentials(guestStorage(), { hostId, characterId: choice.characterId, pin: choice.pin });
         pendingChoiceRef.current = null;
         dispatch({ type: 'APPLY_SNAPSHOT', snapshot });
         _addLog('system', 'Sistema', 'system', wasReconnecting ? 'Reconectado! Estado restaurado.' : 'Conectado à sessão do mestre.');
@@ -918,7 +928,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         dispatch({ type: 'JOIN_REJECTED', error: { reason, attemptsLeft, retryInSec } });
         // Credencial salva deixou de valer (ex.: mestre trocou o PIN) — esquece e mostra a lista
         if (wasAuto && reason !== 'full') {
-          clearCredentials(sessionStorage);
+          forgetCharacter(guestStorage());
           guest.requestRoster();
         }
       },
@@ -927,7 +937,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (msg.type === 'MY_SHEET') {
           dispatch({ type: 'SET_MY_SHEET', sheet: msg.sheet });
         } else if (msg.type === 'NOTEBOOK') {
-          const draft = loadNotebookDraft(sessionStorage, msg.characterId);
+          const draft = loadNotebookDraft(guestStorage(), msg.characterId);
           const joined = notebookOnJoin(notebookRef.current, msg.text, draft, msg.characterId);
           setNotebookLocal(joined.local);
           if (joined.resend) guestRef.current?.send({ type: 'NOTEBOOK_SAVE', text: joined.local.text, rev: joined.local.rev });
@@ -936,7 +946,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           if (cur) {
             const acked = notebookOnAck(cur, msg.rev);
             setNotebookLocal(acked.local);
-            if (acked.clearDraft) clearNotebookDraft(sessionStorage, cur.characterId);
+            if (acked.clearDraft) clearNotebookDraft(guestStorage(), cur.characterId);
           }
         } else if (msg.type === 'PEER_JOINED') {
           _addLog('system', 'Sistema', 'system', `${msg.peer.playerName} entrou na sessão.`);
@@ -1125,7 +1135,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   // Reconecta com as credenciais salvas (mesmo personagem, sem pedir PIN); sem elas, volta à lista
   const reconnectNow = useCallback((hostId: string) => {
-    const saved = loadCredentials(sessionStorage);
+    const saved = loadCredentials(guestStorage());
     joinSessionRef.current?.(hostId, saved?.hostId === hostId ? saved : undefined);
   }, []);
   reconnectNowRef.current = reconnectNow;
@@ -1153,7 +1163,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!cur) return;
     const next = notebookOnEdit(cur, text);
     setNotebookLocal(next);
-    saveNotebookDraft(sessionStorage, { characterId: next.characterId, text: next.text, rev: next.rev });
+    saveNotebookDraft(guestStorage(), { characterId: next.characterId, text: next.text, rev: next.rev });
     if (notebookTimerRef.current) clearTimeout(notebookTimerRef.current);
     notebookTimerRef.current = setTimeout(() => {
       notebookTimerRef.current = null;
@@ -1172,7 +1182,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     intentionalDisconnectRef.current = true;
     if (reconnectTimerRef.current) { clearTimeout(reconnectTimerRef.current); reconnectTimerRef.current = null; }
     reconnectAttemptsRef.current = 0;
-    clearCredentials(sessionStorage);
+    clearCredentials(guestStorage());
+    // Sem o código no endereço o app do jogador não reconecta sozinho pelo link ao reabrir
+    if (isPlayerMode()) history.replaceState(null, '', location.pathname + location.hash);
     // Flush final da sessão retomável antes de derrubar o host
     if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
     _persistSessionNow();
