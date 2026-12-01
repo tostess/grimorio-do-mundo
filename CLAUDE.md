@@ -224,13 +224,13 @@ relações de eventos, gerador de NPC) ficam como sub-itens posteriores. A integ
 - [x] Build verificado: `npm run build` passou (01/07/2026)
 
 #### Próxima sessão
-- Fase 15 (Jogador no Celular) concluída em 30/11/2026 no branch `feat/jogador-mobile` — **ainda não integrado à `main`** (aguarda o usuário escolher: merge local, PR ou manter). Testes locais pelo usuário em andamento (`npx vite --host` → PC + celular na mesma rede).
+- Fase 15 (Jogador no Celular) concluída em 30/11/2026 e Fase 15.1 (Celular e tablet só como jogador) concluída em 01/12/2026, ambas no branch `feat/jogador-mobile` — **ainda não integrado à `main`** (aguarda o usuário escolher: merge local, PR ou manter). Testes locais pelo usuário em andamento (`npx vite --host` → PC + celular na mesma rede).
 - **Próximas etapas em aberto:**
   1. **Mestre editar o caderno dos jogadores** — design proposto em 01/12/2026, **aguardando aprovação** (ver "Proposta pendente" no fim da Fase 15)
-  2. Teste em aparelhos reais (celulares dos jogadores + PC do mestre na mesma rede) — o fluxo foi verificado em celular emulado no Chrome, não em hardware
+  2. Teste em aparelhos reais (celulares dos jogadores + PC do mestre na mesma rede) — o fluxo foi verificado em celular/tablet emulado no Chrome, não em hardware
   3. Livro do Jogador em PDF, adiado — ver "Adiado" na Fase 15
   4. Pendências menores da revisão final da Fase 15 (lista na própria fase)
-- Nota (Fase 9.5): o compartilhamento de mapa da sessão (`MAP_SHARE` + `GuestMapView` + player pins) foi aposentado — o fluxo agora é "⚔️ Enviar ao Grid" (grid de batalha com a imagem do mapa como fundo). O Mapa do Mundo permanece como ferramenta de worldbuilding offline.
+  5. **Futuro — tela de seleção mestre/jogador** na abertura do app (substitui a decisão só pelo aparelho da Fase 15.1; o ponto de entrada já está isolado em `main.tsx`)
 
 #### Worldbuilding Avançado (posterior — manter como pendente)
 - [ ] Árvore genealógica de personagens/facções
@@ -867,6 +867,29 @@ Pedido do usuário; regra definida por ele: edição simultânea é rara e, em c
 
 **Adiado — Livro do Jogador (PDF):** o mestre importará o PDF pelo app (nunca na pasta do projeto: `public/` publicaria no site e o `.gitignore` não bloqueia PDF). Celular não mostra PDF dentro da página → vai precisar de `pdf.js` (nova exceção). Opções registradas no design: enviar o PDF inteiro a cada celular, ou **página sob demanda** (recomendada: o PC desenha a página pedida e envia a imagem; busca roda no PC).
 
+### ✅ Fase 15.1 — Celular e tablet só como jogador — CONCLUÍDA (01/12/2026)
+
+**Design:** `docs/superpowers/specs/2026-12-01-mobile-so-jogador-design.md` · **Plano:** `docs/superpowers/plans/2026-12-01-mobile-so-jogador.md`
+
+**Motivação:** o celular que abria o site sem o link da sessão (inclusive pelo ícone instalado) caía na
+tela de campanhas do mestre. Em celular e tablet o app agora serve só para jogar; o mestre conduz pelo PC.
+
+- [x] **Regra de aparelho** (`src/session/playerDevice.ts`, função pura `isPlayerDevice`, coberta por `npm test`): é aparelho de jogador quem tem Android/iPhone/iPad/iPod no user agent, o iPad que se apresenta como Mac (`platform === 'MacIntel'` com `maxTouchPoints > 1`) ou qualquer aparelho com toque como controle principal e sem cursor (`pointer: coarse` + `hover: none`). Notebook com tela de toque usado com mouse/touchpad continua computador. `isPlayerMode()` decide **uma vez** e fixa o resultado — girar a tela ou ligar um mouse não troca o modo
+- [x] **Ponto único de decisão** em `main.tsx`: aparelho de jogador → `SessionProvider` → `PlayerApp` (sem `WorldProvider`, sem SQLite); computador → árvore de sempre. É aqui que a futura tela de seleção mestre/jogador vai entrar
+- [x] **`PlayerApp`** (`src/components/Session/PlayerApp/`): `?join=código` no endereço → conecta; senão, sessão salva no aparelho → conecta direto (personagem salvo, ou lista se ainda não escolheu); senão → **tela do código** (só "⚔ Mesa Digital", campo do código e "Entrar na Sessão"). Depois segue o `SessionGuestShell` de sempre (Conectando… → personagem + PIN → jogo). Link de **outra** sessão troca a sessão salva e esquece o personagem anterior (`decidePlayerStart`)
+- [x] **Persistência até "Sair da sessão":** no aparelho de jogador, `guestStorage()` devolve `localStorage` (no PC continua `sessionStorage`) — código da sessão, personagem, PIN, `deviceId` e rascunho do caderno sobrevivem a fechar o app, recarregar ou reiniciar o celular. O código é salvo já ao entrar (`saveSessionCode`), para quem fechar na lista de personagens voltar a ela; `saveSessionCode` com um código diferente do salvo **esquece o personagem da sessão anterior** (ele não pode virar credencial da mesa nova). PIN trocado pelo mestre esquece só o personagem; o código fica. Sair apaga código/personagem/PIN (o `deviceId` e rascunho não confirmado ficam)
+- [x] **Onde fica "Sair da sessão":** botão 🚪 no cabeçalho do jogo (celular e layout largo), com confirmação "Sair da sessão? Para voltar você vai precisar do código e do PIN."; no layout largo também no fim do painel lateral (mesma confirmação). Na lista de personagens e na tela de falha de conexão, "Sair da sessão" sem confirmação (nada se perde). O botão antigo de Chat › Mesa saiu. Em modo jogador, sair também remove `?join` do endereço (`history.replaceState`) para não reconectar sozinho pelo link
+- [x] **Timeout antes do peer abrir:** `SessionGuest` arma o timer de 10 s já ao criar o peer — sem internet ou com o broker PeerJS fora do ar, o app não fica preso em "Conectando…" e mostra a tela de falha com "Tentar novamente" e "Sair da sessão"
+- [x] Consequência útil: como sessões retomadas reutilizam o mesmo código (Fase 9.5), o jogador que deixou o app na sessão entra sozinho quando o mestre retoma a sessão
+
+**Verificado (01/12/2026)** com `playwright-core` + Chrome do sistema (fora do projeto), mestre em desktop e jogador em iPhone 13 / iPad Pro 11 emulados, mundo-demo Vháleth — 20/20 cenários:
+- Celular: abrir sem link → tela do código (nada do mestre); abrir com link → lista → PIN → jogo (credenciais no `localStorage`, nada no `sessionStorage`); fechar a página e reabrir sem link → mesmo personagem em ~1,5 s sem lista nem PIN; link da mesma sessão salva → personagem salvo; fechar na lista e reabrir → lista; 🚪 → confirmação (cancelar mantém no jogo; aceitar → código vazio, endereço sem `?join`, só `grimorio_device_id` sobra) → reabrir mostra a tela do código; "Sair da sessão" da lista e da tela de falha sem confirmação; link de outra sessão estando em uma → lista da nova sessão, personagem antigo esquecido; girar para paisagem (844×390) e recarregar → continua jogador (layout largo)
+- Mestre fora do ar com sessão salva → tela de falha em ~11 s; broker PeerJS inacessível ao abrir (Chrome com `--host-resolver-rules` mapeando `0.peerjs.com` para 127.0.0.1) → tela de falha com "Sair da sessão" em ~11 s
+- Tablet (iPad Pro 11, 834px) → jogador no layout largo com 🚪 e "Sair da sessão" no painel; iPad apresentando-se como Mac (UA Macintosh + `MacIntel` + toque) → tela do código
+- PC sem mudança: abertura no app do mestre, "Nova Sessão" gera o código, jogador por link no PC entra no layout de 3 colunas com credenciais só no `sessionStorage` (F5 volta sem PIN; nova aba sem link abre o app do mestre)
+
+**Fora do escopo (registrado no design):** tela de seleção mestre/jogador; não baixar o código do mestre no celular (cache offline); apagar campanhas que já existam no aparelho (continuam salvas, só não aparecem). É restrição de interface, não proteção de segurança.
+
 ---
 
 ## Regras de Negócio
@@ -989,7 +1012,8 @@ Os três caminhos convergem para o mesmo `JOIN_REQUEST` no protocolo.
 #### Modos de UI — Mestre vs Jogador
 - O app tem **dois modos** ramificados cedo em `App.tsx` (ou no `SessionProvider`): **modo mestre** (UI completa: grimório, fichas, mixer, mapa, bestário) e **modo jogador** (UI enxuta: ficha própria + mapa + iniciativa + log de dados).
 - O modo é determinado pelo `SessionState.role` (`'host'` vs `'guest'`). Ao entrar via QR/link/código, o role é `'guest'` automaticamente; ao abrir sessão, é `'host'`.
-- Offline (sem sessão ativa), o app sempre roda em modo mestre.
+- **No computador**, offline (sem sessão ativa), o app sempre roda em modo mestre — sem mudança.
+- **Celular e tablet são sempre jogador (Fase 15.1):** `isPlayerMode()` (`src/session/playerDevice.ts`) decide pelo tipo de aparelho, uma vez na abertura, em `main.tsx`; o aparelho de jogador abre o `PlayerApp` (tela do código → personagem + PIN → jogo) e nunca vê campanhas, fichas ou o painel do mestre. Nele as credenciais do jogador ficam no `localStorage` até "Sair da sessão"; no PC continuam no `sessionStorage` (só enquanto a aba estiver aberta).
 
 #### Áudio — Política de Assets (revisada na Fase 8)
 - Caminho principal: mestre importa arquivos via upload → `ArrayBuffer` em IndexedDB (`grimorio-audio`). Não há dependência de assets externos.
@@ -1198,7 +1222,8 @@ src/
   session/                — (Fase 15) Regras puras da sessão, sem React/PeerJS/DOM, testadas com node --test:
     pin.ts                — isValidPin, generatePin, createPinGuard (5 erros → 30 s)
     join.ts               — buildRoster, decideJoin, createSerialQueue
-    guestCredentials.ts   — credenciais, deviceId e rascunho do caderno no sessionStorage
+    guestCredentials.ts   — credenciais, código da sessão (saveSessionCode), deviceId, rascunho do caderno e decidePlayerStart; storage vem de guestStorage()
+    playerDevice.ts       — (Fase 15.1) isPlayerDevice (regra de aparelho), isPlayerMode (decide uma vez), guestStorage (localStorage no jogador, sessionStorage no PC)
     reconnect.ts          — nextReconnectAction (incl. 'refused' para mesa cheia), pulso de vida (isConnectionStale)
     notebook.ts           — acceptNotebookSave, resolveNotebookOnJoin; estado do caderno no store (NotebookLocal, notebookOnJoin/OnEdit/OnAck, isNotebookPending)
     sender.ts             — stampSender (host carimba o remetente real de chat/dados/ações)
@@ -1243,6 +1268,7 @@ src/
       CharacterSheet/     — Editor full-page: 6 sub-abas + rolador de dados
     Session/              — Todos os componentes de sessão ao vivo:
       SessionLobby/       — Host: delega a MasterDashboard. Offline: botão abrir sessão + form entrada (guest). Não renderiza mais nada para role==='guest' (Fase 14 — GuestConnectedView/DiceRoller removidos, código morto após o layout unificado do SessionGuestShell)
+      PlayerApp/          — (Fase 15.1) App do jogador em celular/tablet (montado sem WorldProvider): tela do código ou entrada direta por ?join=/sessão salva → SessionGuestShell
       SessionGuestShell/  — Tela do jogador. PC (Fase 14): grid 3 colunas — PlayerSheetView, GuestBattleView, GuestSidePanel. Celular ≤767px (Fase 15): MobileShell com abas Mapa/Chat/Ficha/Caderno. Fase 15 também: CharacterPicker (personagem + PIN), PlayerSheetView (ficha completa), NotebookPanel + useNotebookDraft (caderno), useWakeLock, useIsMobile, tablePanels (PeersList/InitiativeList/LogFeed/ChatPanel) e parts (peças comuns)
       MasterDashboard/    — (Fase 15: + PinsSection, NotebooksPanel) (Fase 7) Painel do mestre: Peers (+ edição de HP/condição a qualquer momento — Fase 11), NpcSection (roster de NPCs — Fase 11), Iniciativa, Log
       AudioMixer/         — Mixer: Ambiência (crossfade) + SFX + import IDB + distribuição P2P chunked (Fase 8)
