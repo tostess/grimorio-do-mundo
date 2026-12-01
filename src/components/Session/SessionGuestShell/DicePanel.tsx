@@ -28,15 +28,29 @@ export function DicePanel({ onClose }: { onClose: () => void }) {
   const [bonusText, setBonusText] = useState('');
   const [d20Mode, setD20Mode] = useState<D20Mode>('normal');
   const [last, setLast] = useState<DiceResult | null>(null);
-  const [error, setError] = useState(false);
+  // Notação que a rolagem recusou: o aviso some sozinho quando a seleção muda
+  const [errorFor, setErrorFor] = useState<string | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  // O pai passa uma função nova a cada render; guardar a última evita refazer o foco
+  // (que fecharia o teclado do celular durante a digitação do bônus)
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      onCloseRef.current();
+    };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      opener?.focus();
+    };
+  }, []);
 
   const parsed = parseInt(bonusText, 10);
   const bonus = Number.isNaN(parsed) ? 0 : clampBonus(parsed);
@@ -59,7 +73,7 @@ export function DicePanel({ onClose }: { onClose: () => void }) {
   const handleRoll = () => {
     if (!notation || !canRoll) return;
     const result = rollDice(notation);
-    setError(result === null);
+    setErrorFor(result === null ? notation : null);
     if (result) setLast(result);
   };
 
@@ -68,17 +82,19 @@ export function DicePanel({ onClose }: { onClose: () => void }) {
     setBonusText('');
     setD20Mode('normal');
     setLast(null);
-    setError(false);
+    setErrorFor(null);
   };
 
   return createPortal(
-    <div className={styles.overlay} onClick={onClose}>
+    <div
+      className={styles.overlay}
+      onPointerDown={e => { if (e.target === e.currentTarget) onClose(); }}
+    >
       <div
         className={styles.panel}
         role="dialog"
         aria-modal="true"
         aria-label="Dados"
-        onClick={e => e.stopPropagation()}
       >
         <div className={styles.header}>
           <span className={styles.title}>🎲 Dados</span>
@@ -146,7 +162,7 @@ export function DicePanel({ onClose }: { onClose: () => void }) {
           {notation ? formatNotation(notation) : 'Escolha os dados'}
         </div>
         {tooMany && <div className={styles.hint}>Máximo de 100 dados por rolagem.</div>}
-        {error && <div className={styles.hint}>Não foi possível rolar. Confira os dados escolhidos.</div>}
+        {errorFor !== null && errorFor === notation && <div className={styles.hint}>Não foi possível rolar. Confira os dados escolhidos.</div>}
 
         <div className={styles.actions}>
           <button className={`btn btn-primary ${styles.actionBtn}`} onClick={handleRoll} disabled={!canRoll}>
