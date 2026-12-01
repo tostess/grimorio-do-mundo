@@ -38,7 +38,7 @@ test('primeira parcela pode ter sinal', () => assert.equal(parseDiceRoll('-2+1d4
 test('só constante é aceita', () => assert.equal(parseDiceRoll('5')!.total, 5));
 test('100 dados é o limite', () => assert.ok(parseDiceRoll('100d6', () => 1)));
 for (const bad of ['', 'd', '1d1', '101d6', '2d6++3', 'abc', '3d6kh4', '1d20+x', 'd10001', '0d6', '2d6kh0',
-  '60d6+60d6', Array(21).fill('1').join('+')])
+  '60d6+60d6', '1d20+1234567', '1d20+99999999999999999999', Array(21).fill('1').join('+')])
   test(`inválida: ${JSON.stringify(bad)}`, () => assert.equal(parseDiceRoll(bad), null));
 test('20 parcelas é aceito', () => assert.ok(parseDiceRoll(Array(20).fill('1').join('+'))));
 
@@ -53,3 +53,4 @@ test('toda notação do buildNotation é aceita pelo parseDiceRoll', () =>
   assert.ok(parseDiceRoll(buildNotation({ 4: 20, 100: 20, 20: 1 }, -7, 'advantage')!)));
 test('formatNotation põe espaços', () => assert.equal(formatNotation('2d6+1d8-3'), '2d6 + 1d8 - 3'));
 test('formatNotation com sinal inicial', () => assert.equal(formatNotation('-1d4+2'), '-1d4 + 2'));
+test('constante de 6 dígitos é aceita', () => assert.equal(parseDiceRoll('999999')!.total, 999999));

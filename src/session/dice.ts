@@ -15,7 +15,8 @@ const MAX_TERMS = 20;
 const MAX_SIDES = 10000;
 
 const DICE_TERM = /^([+-])?(\d*)d(\d+)(?:(kh|kl)(\d+))?$/;
-const CONST_TERM = /^([+-])?(\d+)$/;
+// até 6 dígitos: acima disso o Number perde precisão e o total vira lixo
+const CONST_TERM = /^([+-])?(\d{1,6})$/;
 
 const defaultRand = (sides: number): number => Math.floor(Math.random() * sides) + 1;
 
@@ -98,5 +99,6 @@ export function buildNotation(counts: Partial<Record<DieSides, number>>, bonus: 
 }
 
 export function formatNotation(notation: string): string {
-  return notation.replace(/(?<=.)([+-])/g, ' $1 ');
+  // sem lookbehind: Safari/iOS < 16.4 falha ao parsear o bundle inteiro com ele
+  return notation.slice(0, 1) + notation.slice(1).replace(/([+-])/g, ' $1 ');
 }
