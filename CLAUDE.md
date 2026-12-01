@@ -800,12 +800,12 @@ celular para consulta fora dela).
 - [x] Mestre define/gera o PIN na sub-aba Básico da ficha e vê todos na seção "🔑 PINs dos personagens" do `MasterDashboard`
 - [x] Protocolo: `ROSTER_REQUEST`/`ROSTER` (lista sem PIN) → `JOIN_REQUEST { characterId, pin, deviceId }` → `JOIN_ACCEPTED` ou `JOIN_REJECTED { reason: 'wrong_pin'|'locked'|'in_use'|'full'|'unknown_character', attemptsLeft?, retryInSec? }`. Erro de PIN não derruba a conexão
 - [x] Host valida lendo a ficha do SQLite a cada pedido (PIN trocado durante a sessão vale na hora); 5 erros seguidos → personagem bloqueado 30 s; pedidos de entrada processados em fila (dois aparelhos não pegam o mesmo personagem)
-- [x] Personagem em jogo fica bloqueado para outros aparelhos; o mesmo aparelho (`deviceId` no `sessionStorage`, privado do host) retoma mesmo se o host ainda achar a conexão antiga viva
+- [x] Personagem em jogo fica bloqueado para outros aparelhos; o mesmo aparelho (`deviceId` no `sessionStorage` — no celular/tablet: `localStorage`, ver Fase 15.1 — privado do host) retoma mesmo se o host ainda achar a conexão antiga viva
 - [x] Vínculo da ficha é automático na entrada. Removidos: dropdown "Ficha" do `PeersPanel` e reatribuição por nome (`assignmentsByPlayer` não é mais escrito; sessões antigas ainda carregam)
 - [x] Mundo-demo: os 5 PCs têm PIN `1111`…`5555` (Alaric, Lyanea, Doran, Brenna, Kaelith)
 
 #### 2. Reconexão e tela bloqueada
-- [x] Credenciais (host, personagem, PIN) no `sessionStorage`: F5 ou volta ao app entram direto, sem lista; somem ao sair da sessão ou fechar a aba
+- [x] Credenciais (host, personagem, PIN) no `sessionStorage` (no celular/tablet: `localStorage` — ver Fase 15.1): F5 ou volta ao app entram direto, sem lista; somem ao sair da sessão ou fechar a aba
 - [x] Página oculta não gasta tentativas de reconexão; ao voltar (`visibilitychange`) reconecta na hora. Com o app visível: 5 tentativas a cada 2 s, depois tela de falha com "Tentar novamente" (que reaproveita as credenciais)
 - [x] **Pulso de vida `PING`/`PONG`** (guest a cada 4 s; queda após 12 s sem notícias, dos dois lados) — o PeerJS não emite `close` quando o outro lado some, então a reconexão automática da Fase 10 nunca disparava de fato
 - [x] Wake Lock: tela acesa durante a sessão, botão ☀️/🌙 no cabeçalho (preferência em `localStorage`)
@@ -814,7 +814,7 @@ celular para consulta fora dela).
 #### 3. Caderno do jogador
 - [x] Tabela SQLite `notebooks (world_id, character_id, text, updated_at)`; um caderno por personagem e mundo, persiste entre sessões, até 50.000 caracteres
 - [x] `NOTEBOOK` (host → dono ao entrar), `NOTEBOOK_SAVE { text, rev }` (dono → host, ~1 s após parar de digitar), `NOTEBOOK_SAVED { rev }`. O host grava sempre no personagem vinculado ao remetente, nunca num id vindo da mensagem
-- [x] Rascunho no `sessionStorage` até a confirmação: sobrevive a queda, F5 e mestre fora do ar; reenviado ao reconectar
+- [x] Rascunho no `sessionStorage` (no celular/tablet: `localStorage` — ver Fase 15.1) até a confirmação: sobrevive a queda, F5 e mestre fora do ar; reenviado ao reconectar
 - [x] Texto, `rev` e confirmação do caderno vivem no **store da sessão** (`SessionState.notebook: NotebookLocal`, espelhado em `notebookRef` no provider), não no componente — recolher a seção no PC ou girar o celular (troca de layout) remonta o painel sem perder nada. Edição via `editNotebook(text)` do contexto (rascunho imediato + envio ~1 s depois)
 - [x] Mestre: botão 📝 na `ConnectionBar` abre o `NotebooksPanel` (só leitura, ao vivo, inclui personagens desconectados)
 
@@ -878,15 +878,28 @@ tela de campanhas do mestre. Em celular e tablet o app agora serve só para joga
 - [x] **Ponto único de decisão** em `main.tsx`: aparelho de jogador → `SessionProvider` → `PlayerApp` (sem `WorldProvider`, sem SQLite); computador → árvore de sempre. É aqui que a futura tela de seleção mestre/jogador vai entrar
 - [x] **`PlayerApp`** (`src/components/Session/PlayerApp/`): `?join=código` no endereço → conecta; senão, sessão salva no aparelho → conecta direto (personagem salvo, ou lista se ainda não escolheu); senão → **tela do código** (só "⚔ Mesa Digital", campo do código e "Entrar na Sessão"). Depois segue o `SessionGuestShell` de sempre (Conectando… → personagem + PIN → jogo). Link de **outra** sessão troca a sessão salva e esquece o personagem anterior (`decidePlayerStart`)
 - [x] **Persistência até "Sair da sessão":** no aparelho de jogador, `guestStorage()` devolve `localStorage` (no PC continua `sessionStorage`) — código da sessão, personagem, PIN, `deviceId` e rascunho do caderno sobrevivem a fechar o app, recarregar ou reiniciar o celular. O código é salvo já ao entrar (`saveSessionCode`), para quem fechar na lista de personagens voltar a ela; `saveSessionCode` com um código diferente do salvo **esquece o personagem da sessão anterior** (ele não pode virar credencial da mesa nova). PIN trocado pelo mestre esquece só o personagem; o código fica. Sair apaga código/personagem/PIN (o `deviceId` e rascunho não confirmado ficam)
-- [x] **Onde fica "Sair da sessão":** botão 🚪 no cabeçalho do jogo (celular e layout largo), com confirmação "Sair da sessão? Para voltar você vai precisar do código e do PIN."; no layout largo também no fim do painel lateral (mesma confirmação). Na lista de personagens e na tela de falha de conexão, "Sair da sessão" sem confirmação (nada se perde). O botão antigo de Chat › Mesa saiu. Em modo jogador, sair também remove `?join` do endereço (`history.replaceState`) para não reconectar sozinho pelo link
+- [x] **Onde fica "Sair da sessão":** botão 🚪 no cabeçalho do jogo (celular e layout largo), com confirmação "Sair da sessão? Para voltar você vai precisar do código e do PIN."; no layout largo também no fim do painel lateral (mesma confirmação). Na lista de personagens e na tela de falha de conexão, "Sair da sessão" sem confirmação (nada se perde). O botão antigo de Chat › Mesa saiu. Sair de uma sessão de jogador (celular **e** PC) também remove `?join` do endereço (`history.replaceState`, antes do `RESET` porque `App.tsx` lê o `?join` no render) para não reconectar sozinho pelo link
 - [x] **Timeout antes do peer abrir:** `SessionGuest` arma o timer de 10 s já ao criar o peer — sem internet ou com o broker PeerJS fora do ar, o app não fica preso em "Conectando…" e mostra a tela de falha com "Tentar novamente" e "Sair da sessão"
-- [x] Consequência útil: como sessões retomadas reutilizam o mesmo código (Fase 9.5), o jogador que deixou o app na sessão entra sozinho quando o mestre retoma a sessão
+- [x] Consequência útil (dedução, **não testado**): como sessões retomadas reutilizam o mesmo código (Fase 9.5), o jogador que deixou o app na sessão deve entrar sozinho quando o mestre retoma a sessão. No iPhone, o Safari pode apagar os dados salvos do site depois de 7 dias sem uso, a menos que o app esteja instalado na tela de início — aí o jogador volta à tela do código
 
 **Verificado (01/12/2026)** com `playwright-core` + Chrome do sistema (fora do projeto), mestre em desktop e jogador em iPhone 13 / iPad Pro 11 emulados, mundo-demo Vháleth — 20/20 cenários:
 - Celular: abrir sem link → tela do código (nada do mestre); abrir com link → lista → PIN → jogo (credenciais no `localStorage`, nada no `sessionStorage`); fechar a página e reabrir sem link → mesmo personagem em ~1,5 s sem lista nem PIN; link da mesma sessão salva → personagem salvo; fechar na lista e reabrir → lista; 🚪 → confirmação (cancelar mantém no jogo; aceitar → código vazio, endereço sem `?join`, só `grimorio_device_id` sobra) → reabrir mostra a tela do código; "Sair da sessão" da lista e da tela de falha sem confirmação; link de outra sessão estando em uma → lista da nova sessão, personagem antigo esquecido; girar para paisagem (844×390) e recarregar → continua jogador (layout largo)
 - Mestre fora do ar com sessão salva → tela de falha em ~11 s; broker PeerJS inacessível ao abrir (Chrome com `--host-resolver-rules` mapeando `0.peerjs.com` para 127.0.0.1) → tela de falha com "Sair da sessão" em ~11 s
 - Tablet (iPad Pro 11, 834px) → jogador no layout largo com 🚪 e "Sair da sessão" no painel; iPad apresentando-se como Mac (UA Macintosh + `MacIntel` + toque) → tela do código
 - PC sem mudança: abertura no app do mestre, "Nova Sessão" gera o código, jogador por link no PC entra no layout de 3 colunas com credenciais só no `sessionStorage` (F5 volta sem PIN; nova aba sem link abre o app do mestre)
+
+**Correções da revisão final (01/12/2026):**
+- **PC — sair não reentra mais:** antes, só o modo jogador tirava o `?join` do endereço; no PC o `JoinForm` remontava depois do `RESET` e entrava de novo pelo link (e a confirmação "Para voltar você vai precisar do código e do PIN" mentia). Agora `closeSession` tira o `?join` sempre que a sessão era de jogador. No PC, sair volta ao seletor de campanhas (sem mundo) ou à aba Sessão com o formulário vazio
+- **Tela do código vazia ao sair:** o `PlayerApp` fica montado durante a sessão; o campo é limpo ao entrar
+- **Link colado no campo do código:** `extractJoinCode` (`playerDevice.ts`, com testes) aceita o código ou o link inteiro (`…?join=abc123`), ignora maiúsculas/espaços; o botão fica desabilitado sem um código válido (1–6 letras/números)
+- **Texto da falha de conexão:** cita primeiro a causa mais comum (mestre sem a sessão aberta, ou já encerrada, ou código errado) e só depois firewall/antivírus/VPN
+- **Ponto de status no layout largo:** neutro (`--text-dim`) enquanto conecta, vermelho (`--red-light`) na falha — antes ficava verde. 🚪 (e ☀️/🌙) com área de toque de 44px
+- Verificado com o mesmo setup de navegador: PC entra pelo link e sai → sem `?join`, não reentra em 6 s, formulário vazio; celular digita código (maiúsculo), entra e sai → campo vazio; celular cola o link inteiro → entra naquela sessão; tablet com código inexistente → texto novo e ponto vermelho
+
+**Pendências:**
+- Duas abas/janelas no mesmo aparelho compartilham o personagem salvo (mesmo `localStorage`): no iPad em tela dividida elas podem ficar tomando o personagem uma da outra; `reconnectNow` não confere se o personagem salvo é o que aquela aba estava jogando
+- Sem como corrigir quando a detecção de aparelho erra (ex.: notebook de toque usado só com toque vira jogador) — a futura tela de seleção mestre/jogador resolve
+- `window.confirm` pode ser suprimido em alguns navegadores embutidos (WebView de apps); aí o 🚪 não sai
 
 **Fora do escopo (registrado no design):** tela de seleção mestre/jogador; não baixar o código do mestre no celular (cache offline); apagar campanhas que já existam no aparelho (continuam salvas, só não aparecem). É restrição de interface, não proteção de segurança.
 
@@ -1341,6 +1354,12 @@ src/
 
 ```
 StrictMode
+  [isPlayerMode() — celular/tablet, Fase 15.1]
+  SessionProvider
+    PlayerApp            ← tela do código / ?join= / sessão salva (sem WorldProvider, sem SQLite)
+      SessionGuestShell
+
+  [computador]
   SessionProvider        ← WebRTC, SessionState, role (efêmero, não persiste)
     WorldProvider        ← lista de mundos, SQLite init, checkpoints
       App.tsx
