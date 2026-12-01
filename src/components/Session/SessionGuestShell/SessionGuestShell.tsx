@@ -98,7 +98,7 @@ function ConnectionStatusScreen({ status }: { status: 'connecting' | 'failed' })
           <p>A sessão já tem 6 jogadores conectados. Fale com o mestre.</p>
           <div className={styles.connectActions}>
             <button className="btn btn-primary" onClick={retry}>🔄 Tentar novamente</button>
-            <button className="btn btn-sm" onClick={closeSession}>← Voltar</button>
+            <button className="btn btn-sm" onClick={closeSession}>Sair da sessão</button>
           </div>
         </>
       ) : (
@@ -112,7 +112,7 @@ function ConnectionStatusScreen({ status }: { status: 'connecting' | 'failed' })
           </p>
           <div className={styles.connectActions}>
             <button className="btn btn-primary" onClick={retry}>🔄 Tentar novamente</button>
-            <button className="btn btn-sm" onClick={closeSession}>← Voltar</button>
+            <button className="btn btn-sm" onClick={closeSession}>Sair da sessão</button>
           </div>
         </>
       )}

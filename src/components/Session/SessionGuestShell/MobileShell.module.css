@@ -204,11 +204,6 @@
   min-height: 0;
 }
 
-.leave {
-  align-self: flex-start;
-  margin-top: 0.75rem;
-}
-
 .tabbar {
   display: grid;
   grid-template-columns: repeat(4, 1fr);

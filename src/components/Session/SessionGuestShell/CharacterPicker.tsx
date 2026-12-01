@@ -133,7 +133,7 @@ export function CharacterPicker() {
           ))}
         </ul>
       )}
-      <button className={`btn btn-sm ${styles.leave}`} onClick={closeSession}>← Sair</button>
+      <button className={`btn btn-sm ${styles.leave}`} onClick={closeSession}>Sair da sessão</button>
     </div>
   );
 }

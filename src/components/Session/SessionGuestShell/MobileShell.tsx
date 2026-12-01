@@ -42,6 +42,10 @@ export function MobileShell({ wakeLock }: { wakeLock: { supported: boolean; enab
     ? combat.entries[(combat.currentTurnIndex + 1) % combat.entries.length]
     : undefined;
 
+  function handleLeave() {
+    if (window.confirm('Sair da sessão? Para voltar você vai precisar do código e do PIN.')) closeSession();
+  }
+
   return (
     <div className={styles.root}>
       <header className={styles.header}>
@@ -74,6 +78,14 @@ export function MobileShell({ wakeLock }: { wakeLock: { supported: boolean; enab
             {wakeLock.enabled ? '☀️' : '🌙'}
           </button>
         )}
+        <button
+          className={styles.iconBtn}
+          onClick={handleLeave}
+          aria-label="Sair da sessão"
+          title="Sair da sessão"
+        >
+          🚪
+        </button>
       </header>
 
       {session.connectionStatus === 'reconnecting' && (
@@ -107,12 +119,7 @@ export function MobileShell({ wakeLock }: { wakeLock: { supported: boolean; enab
           <div className={styles.segmentBody}>
             {chatView === 'chat' && <ChatPanel />}
             {chatView === 'log' && <LogFeed />}
-            {chatView === 'table' && (
-              <>
-                <PeersList />
-                <button className={`btn btn-danger btn-sm ${styles.leave}`} onClick={closeSession}>Sair da Sessão</button>
-              </>
-            )}
+            {chatView === 'table' && <PeersList />}
           </div>
         </section>
 
