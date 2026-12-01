@@ -224,7 +224,12 @@ relações de eventos, gerador de NPC) ficam como sub-itens posteriores. A integ
 - [x] Build verificado: `npm run build` passou (01/07/2026)
 
 #### Próxima sessão
-- Fase 15 (Jogador no Celular) concluída em 30/11/2026 no branch `feat/jogador-mobile`. **Próximas etapas em aberto:** (1) teste em aparelhos reais (celulares dos jogadores + PC do mestre na mesma rede) — o fluxo foi verificado em celular emulado no Chrome, não em hardware; (2) Livro do Jogador em PDF, adiado — ver "Adiado" na Fase 15
+- Fase 15 (Jogador no Celular) concluída em 30/11/2026 no branch `feat/jogador-mobile` — **ainda não integrado à `main`** (aguarda o usuário escolher: merge local, PR ou manter). Testes locais pelo usuário em andamento (`npx vite --host` → PC + celular na mesma rede).
+- **Próximas etapas em aberto:**
+  1. **Mestre editar o caderno dos jogadores** — design proposto em 01/12/2026, **aguardando aprovação** (ver "Proposta pendente" no fim da Fase 15)
+  2. Teste em aparelhos reais (celulares dos jogadores + PC do mestre na mesma rede) — o fluxo foi verificado em celular emulado no Chrome, não em hardware
+  3. Livro do Jogador em PDF, adiado — ver "Adiado" na Fase 15
+  4. Pendências menores da revisão final da Fase 15 (lista na própria fase)
 - Nota (Fase 9.5): o compartilhamento de mapa da sessão (`MAP_SHARE` + `GuestMapView` + player pins) foi aposentado — o fluxo agora é "⚔️ Enviar ao Grid" (grid de batalha com a imagem do mapa como fundo). O Mapa do Mundo permanece como ferramenta de worldbuilding offline.
 
 #### Worldbuilding Avançado (posterior — manter como pendente)
@@ -810,6 +815,7 @@ celular para consulta fora dela).
 - [x] Tabela SQLite `notebooks (world_id, character_id, text, updated_at)`; um caderno por personagem e mundo, persiste entre sessões, até 50.000 caracteres
 - [x] `NOTEBOOK` (host → dono ao entrar), `NOTEBOOK_SAVE { text, rev }` (dono → host, ~1 s após parar de digitar), `NOTEBOOK_SAVED { rev }`. O host grava sempre no personagem vinculado ao remetente, nunca num id vindo da mensagem
 - [x] Rascunho no `sessionStorage` até a confirmação: sobrevive a queda, F5 e mestre fora do ar; reenviado ao reconectar
+- [x] Texto, `rev` e confirmação do caderno vivem no **store da sessão** (`SessionState.notebook: NotebookLocal`, espelhado em `notebookRef` no provider), não no componente — recolher a seção no PC ou girar o celular (troca de layout) remonta o painel sem perder nada. Edição via `editNotebook(text)` do contexto (rascunho imediato + envio ~1 s depois)
 - [x] Mestre: botão 📝 na `ConnectionBar` abre o `NotebooksPanel` (só leitura, ao vivo, inclui personagens desconectados)
 
 #### 4. Ficha completa
@@ -827,11 +833,37 @@ celular para consulta fora dela).
 - **Canvas do mapa com tamanho fixo:** o jogador que já estava na aba Mapa quando o mestre criava o mapa ficava com canvas 800×520 e o token fora da tela. `useBattleStage` agora mede quando a área aparece
 - **Reconexão apagava as credenciais:** ao reconectar, o `close` da conexão antiga era tratado como queda da nova (e, em dev, somado a uma flag de "saída intencional" deixada pelo StrictMode)
 
+#### Correções da revisão final (commit `fec6b77`)
+Um revisor independente leu o branch inteiro e apontou 1 problema grave e 4 importantes, todos corrigidos com teste:
+- **Grave — caderno revertia ao remontar o painel:** o texto e o `rev` viviam no componente; ao recolher a seção (PC) ou girar o celular, o caderno voltava ao texto da entrada e a próxima letra sobrescrevia no mestre o que já estava salvo. Agora vive no store (`notebookOnJoin`/`notebookOnEdit`/`notebookOnAck`/`isNotebookPending` em `src/session/notebook.ts`)
+- **Mesa cheia em laço de reconexão:** a recusa `full` derrubava a conexão e isso disparava nova tentativa, para sempre. `nextReconnectAction` ganhou `refused` → ação `'refused'` (não reconecta; mostra "Mesa cheia")
+- **`peerId` forjado no `JOIN_REQUEST`:** o host usava o `peerId` escrito na mensagem; um jogador podia ocupar a vaga de outro. Agora usa sempre `conn.peer`
+- **`deviceId` em HTTP comum:** `crypto.randomUUID` só existe em contexto seguro; pela rede local (`http://192.168.x.x`) a entrada travava. Fallback para `getRandomValues`/`Math.random`
+- **Remetente forjado em chat/dados/ação:** o host agora carimba `peerId`/`playerName` com quem está na conexão (`stampSender` em `src/session/sender.ts`)
+
+**Pendências menores da revisão (não corrigidas):**
+- Breadcrumb dos mapas some para os jogadores depois que um jogador move o token (`TOKEN_MOVE` usa `cur.breadcrumb`, vazio no host — trocar por `computeBreadcrumb`)
+- Lista de personagens não se atualiza depois de uma recusa "em jogo" (precisa sair e entrar de novo)
+- "Duplicar aba" copia credenciais e `deviceId` → as duas abas disputam o personagem
+- `NOTEBOOK_SAVE` não valida o tipo do texto na borda (só um cliente modificado quebraria o handler)
+- Cada gravação de caderno serializa o SQLite inteiro no IndexedDB (~1/s por jogador digitando) — considerar debounce no `persistDB`
+- `toPlayerSheet` é lista de exclusão — um campo privado novo em `Character` vazaria ao dono por padrão (trocar por lista de inclusão)
+- Área de toque mínima dos tokens vale também para o mestre — com zoom afastado, tokens vizinhos se sobrepõem
+- Dois comentários fora do lugar (`sessionContext` acima do `NOTEBOOK_SAVE`; `SessionHost` acima de `getPeerInfo`)
+- Cada reconexão repete "X vinculada a um jogador." no log
+
 #### Testes
-- `npm test` — 36 testes (`node --test`, Node 26 roda `.ts` direto) das regras puras em `src/session/`
+- `npm test` — 43 testes (`node --test`, Node 26 roda `.ts` direto) das regras puras em `src/session/`
 - Verificação ponta a ponta com navegador automatizado (`playwright-core` + Chrome do sistema, fora do projeto): mestre em desktop + jogadores em iPhone/Pixel emulados — entrada, PIN/bloqueio, F5, reconexão, caderno offline, ficha, condição/dano ao vivo, troca de PIN, layout
 
 **Desvios do plano:** pulso de vida não estava previsto (necessário, ver acima); PIN num único campo em vez de 4 caixas; 🎯 na barra do mapa em vez de flutuante; rolador de dados livre saiu do painel direito para o fim da ficha; faixa de iniciativa no celular verificada só por leitura de código.
+
+**Proposta pendente — mestre editar o caderno dos jogadores (01/12/2026, aguardando aprovação):**
+Pedido do usuário; regra definida por ele: edição simultânea é rara e, em conflito, **o texto do mestre prevalece**. Design proposto:
+- No `NotebooksPanel`, o texto vira campo editável (salva ~1 s após parar de digitar, com "Salvo"/"Salvando…")
+- O host envia a edição ao celular do dono na hora; o jogador vê "✏️ O mestre editou seu caderno às HH:MM"
+- Tabela `notebooks` ganha coluna `edited_by` (`'player'|'master'`; `ALTER TABLE` protegido para bancos já criados). Gravação do jogador baseada numa versão anterior a uma edição do mestre é recusada e o host devolve a versão do mestre — vale para digitação quase simultânea e para rascunho escrito offline que reconecta depois
+- Enquanto o mestre tem texto não salvo, o campo dele não é substituído por atualizações do jogador
 
 **Adiado — Livro do Jogador (PDF):** o mestre importará o PDF pelo app (nunca na pasta do projeto: `public/` publicaria no site e o `.gitignore` não bloqueia PDF). Celular não mostra PDF dentro da página → vai precisar de `pdf.js` (nova exceção). Opções registradas no design: enviar o PDF inteiro a cada celular, ou **página sob demanda** (recomendada: o PC desenha a página pedida e envia a imagem; busca roda no PC).
 
@@ -935,6 +967,7 @@ veem a mesma coisa, rotulada simplesmente "🗺️ Mapa" nas duas UIs.
 
 #### Entrada na Sessão — personagem + PIN (Fase 15)
 - Depois de abrir o link/QR/código, o jogador **escolhe o personagem** numa lista e digita o **PIN de 4 números** — não digita nome. A identidade na sessão é o personagem (`PeerInfo.characterId`; `playerName` = nome do personagem).
+- **Identidade vem da conexão, nunca da mensagem:** o host usa `conn.peer` na entrada e carimba `peerId`/`playerName` de chat, dados e ações (`stampSender`); caderno e "pronto" também são resolvidos pelo remetente real.
 - Só fichas com PIN aparecem. O mestre vê e troca os PINs no PC; o PIN nunca vai para nenhum guest.
 - 5 erros seguidos bloqueiam aquele personagem por 30 s. Um personagem conectado não pode ser escolhido por outro aparelho; o mesmo aparelho retoma.
 - Caderno e ficha completa são mensagens privadas host ↔ dono. O snapshot (broadcast) só leva os campos de `pickSnapshot()`.
@@ -1166,8 +1199,9 @@ src/
     pin.ts                — isValidPin, generatePin, createPinGuard (5 erros → 30 s)
     join.ts               — buildRoster, decideJoin, createSerialQueue
     guestCredentials.ts   — credenciais, deviceId e rascunho do caderno no sessionStorage
-    reconnect.ts          — nextReconnectAction, pulso de vida (isConnectionStale)
-    notebook.ts           — acceptNotebookSave, resolveNotebookOnJoin
+    reconnect.ts          — nextReconnectAction (incl. 'refused' para mesa cheia), pulso de vida (isConnectionStale)
+    notebook.ts           — acceptNotebookSave, resolveNotebookOnJoin; estado do caderno no store (NotebookLocal, notebookOnJoin/OnEdit/OnAck, isNotebookPending)
+    sender.ts             — stampSender (host carimba o remetente real de chat/dados/ações)
     playerSheet.ts        — toPlayerSheet (ficha sem notas do mestre/PIN)
     snapshot.ts           — pickSnapshot (só campos públicos vão no broadcast)
   net/                    — Camada de transporte P2P — separada de src/store/
@@ -1184,7 +1218,7 @@ src/
     dateUtils.ts          — dateToAbsoluteDays, formatDuration, etc.
     storage.ts            — localStorage multi-mundo (legado, apenas leitura)
     db.ts                 — wa-sqlite singleton + _enqueue() FIFO
-    storageDB.ts          — CRUD async por entidade (worlds, states, checkpoints, characters, sessions)
+    storageDB.ts          — CRUD async por entidade (worlds, states, checkpoints, characters, sessions, notebooks)
     dice.ts               — Parser de notação de dados: rollDice(), rollModifier() (Fase 6)
     gridMath.ts           — Matemática de grade quadrada/hexagonal: cellCenter, pointToCell, cellDistance, gridDims (Fase 9)
     avatarStorage.ts      — CRUD de avatares em IndexedDB grimorio-avatars (Fase 6)
