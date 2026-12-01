@@ -87,6 +87,21 @@ test('código salvo sem personagem não vira credencial', () => {
   assert.equal(loadCredentials(s), null);
 });
 
+test('código novo esquece o personagem da sessão anterior', () => {
+  const s = fakeStorage();
+  saveCredentials(s, creds);
+  saveSessionCode(s, 'xyz789');
+  assert.equal(loadCredentials(s), null);
+  assert.equal(loadSessionCode(s), 'xyz789');
+});
+
+test('mesmo código mantém o personagem', () => {
+  const s = fakeStorage();
+  saveCredentials(s, creds);
+  saveSessionCode(s, 'abc123');
+  assert.deepEqual(loadCredentials(s), creds);
+});
+
 test('esquecer personagem mantém o código', () => {
   const s = fakeStorage();
   saveCredentials(s, creds);

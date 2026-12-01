@@ -34,7 +34,10 @@ export function clearCredentials(s: KV): void {
   s.removeItem(PIN_KEY);
 }
 
+// Sessão nova: o personagem salvo era de outra mesa e não pode virar credencial desta
 export function saveSessionCode(s: KV, hostId: string): void {
+  const previous = s.getItem(HOST_KEY);
+  if (previous && previous.toLowerCase() !== hostId.toLowerCase()) forgetCharacter(s);
   s.setItem(HOST_KEY, hostId);
 }
 
