@@ -704,12 +704,27 @@
   box-shadow: 0 0 5px var(--gold-light);
 }
 
+.dotIdle {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+
+.dotFail {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--red-light);
+  box-shadow: 0 0 5px var(--red-light);
+}
+
 .wakeBtn {
   background: none;
   border: 1px solid var(--border);
   border-radius: 999px;
-  min-width: 36px;
-  min-height: 36px;
+  min-width: 44px;
+  min-height: 44px;
   font-size: 1rem;
   cursor: pointer;
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isPlayerDevice, type DeviceInfo } from '../../src/session/playerDevice.ts';
+import { isPlayerDevice, extractJoinCode, type DeviceInfo } from '../../src/session/playerDevice.ts';
 
 function dev(partial: Partial<DeviceInfo> = {}): DeviceInfo {
   return {
@@ -47,4 +47,20 @@ test('notebook com toque usado com mouse é mestre', () => {
 
 test('toque sem cursor e sistema desconhecido é jogador', () => {
   assert.equal(isPlayerDevice(dev({ coarsePointer: true, hoverNone: true })), true);
+});
+
+test('código digitado vira minúsculo e sem espaços', () => {
+  assert.equal(extractJoinCode('  AbC123 '), 'abc123');
+});
+
+test('link colado inteiro devolve o código', () => {
+  assert.equal(extractJoinCode('http://localhost:5173/?join=xy9z01'), 'xy9z01');
+  assert.equal(extractJoinCode('Entra aí: https://grimorio.app/?a=1&join=QWE123#x'), 'qwe123');
+});
+
+test('texto sem código válido devolve vazio', () => {
+  assert.equal(extractJoinCode(''), '');
+  assert.equal(extractJoinCode('abc1234'), '');
+  assert.equal(extractJoinCode('ab-12'), '');
+  assert.equal(extractJoinCode('http://localhost:5173/?join='), '');
 });

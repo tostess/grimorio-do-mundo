@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSessionStore } from '../../../store/sessionContext';
 import { SessionGuestShell } from '../SessionGuestShell/SessionGuestShell';
 import { decidePlayerStart } from '../../../session/guestCredentials';
-import { guestStorage } from '../../../session/playerDevice';
+import { guestStorage, extractJoinCode } from '../../../session/playerDevice';
 import { parseJoinCode } from '../../../net/qr';
 import styles from './PlayerApp.module.css';
 
@@ -22,11 +22,14 @@ export function PlayerApp() {
 
   if (session.role === 'guest') return <SessionGuestShell />;
 
+  const joinCode = extractJoinCode(code);
+
   function handleJoin(e: React.FormEvent) {
     e.preventDefault();
-    const trimmed = code.trim().toLowerCase();
-    if (!trimmed) return;
-    joinSession(trimmed);
+    if (!joinCode) return;
+    joinSession(joinCode);
+    // Este componente continua montado durante a sessão; ao sair, a tela de código volta vazia
+    setCode('');
   }
 
   return (
@@ -39,17 +42,15 @@ export function PlayerApp() {
           <input
             className={styles.input}
             value={code}
-            onChange={e => setCode(e.target.value.toLowerCase())}
-            placeholder="abc123"
-            maxLength={6}
-            pattern="[a-z0-9]{1,6}"
+            onChange={e => setCode(e.target.value)}
+            placeholder="abc123 ou o link"
             autoCapitalize="none"
             autoCorrect="off"
             autoComplete="off"
             enterKeyHint="go"
           />
         </label>
-        <button className="btn btn-primary" type="submit" disabled={!code.trim()}>
+        <button className="btn btn-primary" type="submit" disabled={!joinCode}>
           Entrar na Sessão
         </button>
       </form>

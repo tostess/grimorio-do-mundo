@@ -87,8 +87,8 @@
 }
 
 .iconBtn {
-  min-width: 40px;
-  min-height: 40px;
+  min-width: 44px;
+  min-height: 44px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: none;

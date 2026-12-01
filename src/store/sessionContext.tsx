@@ -1183,8 +1183,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (reconnectTimerRef.current) { clearTimeout(reconnectTimerRef.current); reconnectTimerRef.current = null; }
     reconnectAttemptsRef.current = 0;
     clearCredentials(guestStorage());
-    // Sem o código no endereço o app do jogador não reconecta sozinho pelo link ao reabrir
-    if (isPlayerMode()) history.replaceState(null, '', location.pathname + location.hash);
+    // Sem o código no endereço o jogador não reentra sozinho: no PC o JoinForm remonta após o RESET e
+    // entraria de novo pelo ?join=; tem que sair antes do RESET porque App.tsx lê o ?join= no render
+    if (sessionRef.current.role === 'guest' || isPlayerMode()) {
+      const params = new URLSearchParams(location.search);
+      params.delete('join');
+      const query = params.toString();
+      history.replaceState(null, '', location.pathname + (query ? `?${query}` : '') + location.hash);
+    }
     // Flush final da sessão retomável antes de derrubar o host
     if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
     _persistSessionNow();

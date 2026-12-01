@@ -1,5 +1,6 @@
 
 import { useSessionStore } from '../../../store/sessionContext';
+import type { SessionState } from '../../../types/session';
 import { GuestBattleView } from '../BattleMap/GuestBattleView';
 import { CharacterPicker } from './CharacterPicker';
 import { loadCredentials } from '../../../session/guestCredentials';
@@ -107,9 +108,9 @@ function ConnectionStatusScreen({ status }: { status: 'connecting' | 'failed' })
           <span className={styles.connectFailIcon}>⚠️</span>
           <h2>Não foi possível conectar ao mestre</h2>
           <p>
-            O dispositivo do mestre não confirmou sua entrada na sessão a tempo. Isso geralmente
-            acontece quando um firewall, antivírus ou VPN bloqueia a conexão direta entre os
-            dispositivos (P2P/WebRTC). Verifique sua rede e tente novamente.
+            O mestre não confirmou sua entrada a tempo. Confira se ele está com a sessão aberta
+            (ou se ela já foi encerrada) e se o código está certo. Se estiver, um firewall,
+            antivírus ou VPN pode estar bloqueando a conexão direta entre os aparelhos (P2P/WebRTC).
           </p>
           <div className={styles.connectActions}>
             <button className="btn btn-primary" onClick={retry}>🔄 Tentar novamente</button>
@@ -122,6 +123,13 @@ function ConnectionStatusScreen({ status }: { status: 'connecting' | 'failed' })
 }
 
 // ── Root ──────────────────────────────────────────────────────────────────────
+
+function dotClass(status: SessionState['connectionStatus']): string {
+  if (status === 'reconnecting') return styles.dotWarn;
+  if (status === 'connecting') return styles.dotIdle;
+  if (status === 'failed') return styles.dotFail;
+  return styles.dot;
+}
 
 export function SessionGuestShell() {
   const { session } = useSessionStore();
@@ -146,7 +154,7 @@ export function SessionGuestShell() {
           ) : headerCharacter ? (
             <span className={styles.statusAvatar}>{initials(headerCharacter.name)}</span>
           ) : null}
-          <span className={session.connectionStatus === 'reconnecting' ? styles.dotWarn : styles.dot} />
+          <span className={dotClass(session.connectionStatus)} />
           <span>{session.myPlayerName}</span>
           {wakeLock.supported && inSession && (
             <button
