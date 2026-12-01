@@ -31,6 +31,10 @@ export function DicePanel({ onClose }: { onClose: () => void }) {
   // Notação que a rolagem recusou: o aviso some sozinho quando a seleção muda
   const [errorFor, setErrorFor] = useState<string | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
+  // O toque no fundo só fecha no click (e se começou no fundo): fechar no pointerdown deixa o
+  // click do toque cair no que está embaixo (Pronto?, 🚪) e arrastar de dentro do painel para fora fecharia
+  const pressStartedOnOverlay = useRef(false);
   // O pai passa uma função nova a cada render; guardar a última evita refazer o foco
   // (que fecharia o teclado do celular durante a digitação do bônus)
   const onCloseRef = useRef(onClose);
@@ -52,12 +56,18 @@ export function DicePanel({ onClose }: { onClose: () => void }) {
     };
   }, []);
 
+  useEffect(() => {
+    // Em tela baixa o resultado nasce abaixo da dobra do painel
+    resultRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [last]);
+
   const parsed = parseInt(bonusText, 10);
   const bonus = Number.isNaN(parsed) ? 0 : clampBonus(parsed);
-  const totalDice = DIE_SIDES.reduce((sum, s) => sum + (counts[s] ?? 0), 0);
-  const tooMany = totalDice > MAX_TOTAL_DICE;
   const advantageEnabled = (counts[20] ?? 0) === 1;
   const effectiveMode: D20Mode = advantageEnabled ? d20Mode : 'normal';
+  // Vantagem/desvantagem rola 2d20 no lugar do d20 escolhido
+  const totalDice = DIE_SIDES.reduce((sum, s) => sum + (counts[s] ?? 0), 0) + (effectiveMode !== 'normal' ? 1 : 0);
+  const tooMany = totalDice > MAX_TOTAL_DICE;
   const notation = buildNotation(counts, bonus, effectiveMode);
   const canRoll = notation !== null && !tooMany;
 
@@ -88,7 +98,12 @@ export function DicePanel({ onClose }: { onClose: () => void }) {
   return createPortal(
     <div
       className={styles.overlay}
-      onPointerDown={e => { if (e.target === e.currentTarget) onClose(); }}
+      onPointerDown={e => { pressStartedOnOverlay.current = e.target === e.currentTarget; }}
+      onClick={e => {
+        const started = pressStartedOnOverlay.current;
+        pressStartedOnOverlay.current = false;
+        if (started && e.target === e.currentTarget) onClose();
+      }}
     >
       <div
         className={styles.panel}
@@ -172,7 +187,7 @@ export function DicePanel({ onClose }: { onClose: () => void }) {
         </div>
 
         {last && (
-          <div className={styles.result} aria-live="polite">
+          <div ref={resultRef} className={styles.result} aria-live="polite">
             <div className={styles.total}>{last.total}</div>
             <div className={styles.breakdown}>{last.breakdown}</div>
           </div>

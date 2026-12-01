@@ -103,7 +103,7 @@ export function MobileShell({ wakeLock }: { wakeLock: { supported: boolean; enab
           <GuestBattleView />
         </section>
 
-        <section className={styles.pane} hidden={tab !== 'chat'} aria-label="Chat">
+        <section className={`${styles.pane} ${styles.chatPane}`} hidden={tab !== 'chat'} aria-label="Chat">
           <div className={styles.segmented} role="tablist">
             {([['chat', 'Chat'], ['rolls', 'Rolagens'], ['log', 'Log'], ['table', 'Mesa']] as const).map(([id, label]) => (
               <button key={id} role="tab" aria-selected={chatView === id}

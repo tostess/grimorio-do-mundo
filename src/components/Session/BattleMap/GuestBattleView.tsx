@@ -7,7 +7,19 @@ import { cellCenter } from '../../../utils/gridMath';
 import { DicePanel } from '../SessionGuestShell/DicePanel';
 import styles from './BattleMap.module.css';
 
+// O painel de dados vive aqui, fora do conteúdo: se o mestre ativar um mapa com o painel aberto,
+// o conteúdo troca de ramo (sem mapa → com mapa) mas o painel continua montado e mantém a seleção
 export function GuestBattleView() {
+  const [diceOpen, setDiceOpen] = useState(false);
+  return (
+    <>
+      <GuestBattleContent onOpenDice={() => setDiceOpen(true)} />
+      {diceOpen && <DicePanel onClose={() => setDiceOpen(false)} />}
+    </>
+  );
+}
+
+function GuestBattleContent({ onOpenDice }: { onOpenDice: () => void }) {
   const { session, moveBattleToken } = useSessionStore();
   const record = session.battleMaps[0] ?? null;
   const map = record?.map ?? null;
@@ -19,7 +31,6 @@ export function GuestBattleView() {
   const blobUrlRef = useRef<string | null>(null);
 
   const stage = useBattleStage(map?.width ?? 0, map?.height ?? 0);
-  const [diceOpen, setDiceOpen] = useState(false);
 
   // ── Cross-fade ao navegar entre mapas (Fase 13) — mesmo padrão do BattleMapView ──
   const prevSnapshotRef = useRef<{ id: string; record: typeof record; imageEl: HTMLImageElement | null } | null>(null);
@@ -74,8 +85,7 @@ export function GuestBattleView() {
       <div className={styles.emptyState} style={{ height: '100%', minHeight: 300 }}>
         <span className={styles.emptyIcon}>⚔️</span>
         <span>O mestre ainda não ativou um grid de batalha.</span>
-        <button className="btn btn-sm" onClick={() => setDiceOpen(true)} title="Rolar dados" aria-label="Rolar dados">🎲</button>
-        {diceOpen && <DicePanel onClose={() => setDiceOpen(false)} />}
+        <button className="btn btn-sm" onClick={onOpenDice} title="Rolar dados" aria-label="Rolar dados">🎲</button>
       </div>
     );
   }
@@ -107,7 +117,7 @@ export function GuestBattleView() {
         {myTokens.length > 0 && myTokens.every(t => t.locked) && (
           <span className={styles.transferHint}>🔒 Aguardando o mestre liberar seu token</span>
         )}
-        <button className="btn btn-sm" onClick={() => setDiceOpen(true)} title="Rolar dados" aria-label="Rolar dados">🎲</button>
+        <button className="btn btn-sm" onClick={onOpenDice} title="Rolar dados" aria-label="Rolar dados">🎲</button>
         {myTokens[0] && (
           <button
             className="btn btn-sm"
@@ -222,7 +232,6 @@ export function GuestBattleView() {
         </Stage>
         </div>
       </div>
-      {diceOpen && <DicePanel onClose={() => setDiceOpen(false)} />}
     </div>
   );
 }

@@ -853,7 +853,7 @@ Um revisor independente leu o branch inteiro e apontou 1 problema grave e 4 impo
 - Cada reconexão repete "X vinculada a um jogador." no log
 
 #### Testes
-- `npm test` — 43 testes (`node --test`, Node 26 roda `.ts` direto) das regras puras em `src/session/`
+- `npm test` — 108 testes (`node --test`, Node 26 roda `.ts` direto) das regras puras em `src/session/`
 - Verificação ponta a ponta com navegador automatizado (`playwright-core` + Chrome do sistema, fora do projeto): mestre em desktop + jogadores em iPhone/Pixel emulados — entrada, PIN/bloqueio, F5, reconexão, caderno offline, ficha, condição/dano ao vivo, troca de PIN, layout
 
 **Desvios do plano:** pulso de vida não estava previsto (necessário, ver acima); PIN num único campo em vez de 4 caixas; 🎯 na barra do mapa em vez de flutuante; rolador de dados livre saiu do painel direito para o fim da ficha; faixa de iniciativa no celular verificada só por leitura de código.
@@ -910,24 +910,33 @@ tela de campanhas do mestre. Em celular e tablet o app agora serve só para joga
 **Motivação:** o jogador só rolava dados digitando notação (rolador do fim da ficha). Agora escolhe dados e
 bônus por toque, direto do mapa, e todas as rolagens da mesa ficam numa aba própria em vez de misturadas ao Log.
 
-- [x] **Regra pura de dados** (`src/session/dice.ts`, 102 testes em `npm test` — `tests/session/dice.test.ts`): `parseDiceRoll` aceita várias parcelas (`2d6+1d8-1d4+3`) e maior/menor (`2d20kh1` vantagem, `2d20kl1` desvantagem); limites: ≤100 dados no total, ≤20 parcelas, 2 ≤ faces ≤ 10000, constantes ≤6 dígitos. Detalhe da rolagem no formato `2d6 [4, 5] + 1d8 [5] + 3 = 17`, dados descartados como `✗3`. Também: `buildNotation` (contagens + bônus + modo → notação), `formatNotation` (notação → `2d6 + 1d8 + 3`), `DIE_SIDES`, `D20Mode`. O `parseDiceRoll` **saiu do `sessionContext.tsx`** (que apenas o reexporta); o protocolo não mudou (`DICE_ROLL` igual)
-- [x] **`DicePanel`** (`SessionGuestShell/DicePanel.tsx` + `.module.css`): portal no `body`, `z-index: 700`, `role="dialog"`. Celular (≤767px): folha que sobe do rodapé; PC: janela central de ~380px. 7 dados (d4–d100) com − / + (0–20), bônus com − / campo / + (limitado a ±999999; texto inválido ou "-" vira 0), Normal/Vantagem/Desvantagem (só habilitados com exatamente 1d20), prévia da fórmula, Rolar/Limpar, resultado (total em destaque + detalhe) e o painel **continua aberto**. Mais de 100 dados → Rolar desabilitado + "Máximo de 100 dados por rolagem.". Fecha com Esc, toque/clique no fundo ou ✕; o foco volta ao botão que abriu
+- [x] **Regra pura de dados** (`src/session/dice.ts`, 37 testes em `tests/session/dice.test.ts`; a suíte inteira do `npm test` tem 108): `parseDiceRoll` aceita várias parcelas (`2d6+1d8-1d4+3`) e maior/menor (`2d20kh1` vantagem, `2d20kl1` desvantagem); limites: ≤100 dados no total, ≤20 parcelas, 2 ≤ faces ≤ 10000, constantes ≤6 dígitos. Detalhe da rolagem no formato `2d6 [4, 5] + 1d8 [5] + 3 = 17`, dados descartados como `✗3`. Também: `buildNotation` (contagens + bônus + modo → notação), `formatNotation` (notação → `2d6 + 1d8 + 3`), `DIE_SIDES`, `D20Mode`. O `parseDiceRoll` **saiu do `sessionContext.tsx`** (que apenas o reexporta); o protocolo não mudou (`DICE_ROLL` igual)
+- [x] **`DicePanel`** (`SessionGuestShell/DicePanel.tsx` + `.module.css`): portal no `body`, `z-index: 700`, `role="dialog"`. Celular (≤767px): folha que sobe do rodapé; PC: janela central de ~380px. 7 dados (d4–d100) com − / + (0–20), bônus com − / campo / + (limitado a ±999999; texto inválido ou "-" vira 0), Normal/Vantagem/Desvantagem (só habilitados com exatamente 1d20), prévia da fórmula, Rolar/Limpar, resultado (total em destaque + detalhe) e o painel **continua aberto**. Mais de 100 dados → Rolar desabilitado + "Máximo de 100 dados por rolagem.". Fecha com Esc, ✕ ou toque/clique no fundo (fecha no `click`, e só se o toque também começou no fundo — fechar no `pointerdown` deixava o click cair em Pronto?/🚪 no celular); o foco volta ao botão que abriu
 - [x] **Botão 🎲** (`aria-label="Rolar dados"`) na barra do mapa do jogador (`GuestBattleView`, antes do 🎯) e também no estado "O mestre ainda não ativou um grid de batalha."
 - [x] **Aba Rolagens:** no celular, a aba Chat virou **Chat | Rolagens | Log | Mesa**; no PC, seção "🎲 Rolagens" entre "Log de Interações" e "Chat" (componente `RollsFeed` em `tablePanels.tsx`, mais recente no topo, vazio: "Nenhuma rolagem ainda."). Lê `LogEntry.type === 'dice'`; entradas de sessões antigas sem `diceTotal` caem no texto simples. O **Log do jogador não mostra mais rolagens** (`LogFeed` exclui `dice`). O feed do mestre continua único, com tudo junto
 - [x] Rolagens da ficha (testes de atributo/perícia, ataque) e o rolador do fim da ficha passam a aparecer em Rolagens; o **anúncio** do ataque/perícia (`PLAYER_ACTION`) continua no Log como antes
 
-**Verificado (01/12/2026)** com `playwright-core` + Chrome do sistema (fora do projeto): mestre desktop, Brenna (PIN 4444) em iPhone 13 emulado (390×664) e Alaric (PIN 1111) em PC (3 colunas), mundo-demo Vháleth — 20/21 cenários passam; o 21º (clique no fundo no PC) passa em efeito, com a ressalva abaixo.:
+**Verificado (01/12/2026)** com `playwright-core` + Chrome do sistema (fora do projeto): mestre desktop, Brenna (PIN 4444) em iPhone 13 emulado (390×664) e Alaric (PIN 1111) em PC (3 colunas), mundo-demo Vháleth — 20/21 cenários passam; o 21º (clique no fundo no PC) passa em efeito.
 - 🎲 aparece sem mapa ativo e, com mapa, na barra de ferramentas (PC e celular); no celular o painel abre como folha de ponta a ponta (390 px, colada ao rodapé) e **cobre** as abas do rodapé (`elementFromPoint` no centro da barra pertence ao painel); campo de bônus fica visível (y 458–502, abas em y 607)
 - 2d6 + 1d8 + bônus 3 → `2d6 [3, 3] + 1d8 [4] + 3 = 13`, total no painel (que segue aberto), aparece em Chat › Rolagens do jogador, no log do mestre e na seção "🎲 Rolagens" do segundo jogador no PC (ordem Log → Rolagens → Chat); a rolagem **não** aparece no Log do jogador
 - Ataque da ficha: nova entrada em Rolagens (`1d20 + 6`) e "usou Espada longa — rolou +6…" no Log (uma só linha, sem entrada de dado)
 - Vantagem com 1d20 → `2d20kh1 [10, ✗3] = 10`; Vantagem/Desvantagem desabilitadas com 2d20; bônus "-" e bônus apagado rolam sem bônus (`1d20 [8] = 8`); >100 dados desabilita Rolar com o aviso
 - Esc fecha e devolve o foco ao 🎲; toque no fundo fecha (celular); no PC, clique no fundo fecha e nenhum `pointerdown`/`click` chega ao mapa (zero erros de página/console nas três páginas (mestre, celular, PC))
 
-**Desvios / ressalvas encontradas na verificação (não corrigidas aqui):**
-- O seletor Chat | Rolagens | Log | Mesa continua com `grid-template-columns: repeat(3, 1fr)` (`MobileShell.module.css`, `.segmented`): com 4 segmentos, "Mesa" cai numa segunda linha. Basta `repeat(4, 1fr)` (ou `auto-fit`)
-- A lista de rolagens (e as de Log/Chat) usa `.logList { max-height: 220px }` — rola, mas no celular deixa ~160 px vazios acima das abas. Pré-existente; só ficou mais evidente com a aba nova
-- Em tela baixa (390×664) o painel de dados ocupa 85% da altura e o resultado (total + detalhe) fica abaixo da dobra: é preciso rolar dentro do painel depois de Rolar. A coluna direita da grade de dados também passa ~14 px da margem direita da folha
-- No PC, ao clicar no fundo, o painel desmonta no `pointerdown` e o `mouseup`/`pointerup` seguinte cai no mapa; no `GuestBattleView` não há tratador de `mouseup` no Stage, então não faz nada (sem token movido, sem entrada no log)
+**Correções da revisão final (01/12/2026)** — todas verificadas no navegador (iPhone 13 390×664 e Android 360×640 emulados, mais PC):
+- **Toque no fundo atravessava (celular):** o painel fechava no `pointerdown` e o `click` do toque caía no que estava embaixo (alternava "Pronto?", abria a confirmação do 🚪). Agora fecha no `click`, só se o toque começou no fundo; arrastar de dentro do painel para fora não fecha. Resolve também a ressalva do PC (`pointerup`/`mouseup` caindo no mapa)
+- **Seletor do celular:** `.segmented` com 4 colunas (`repeat(4, minmax(0, 1fr))`) — "Mesa" não quebra mais de linha, também a 360px
+- **Grade de dados a 360px:** `minmax(0, 1fr)`, células menores e, abaixo de 390px, rótulo em cima do contador; sem rolagem lateral (scrollWidth = clientWidth) e botões de 44px
+- **Resultado abaixo da dobra:** `scrollIntoView({ block: 'nearest' })` ao rolar; `max-height: 85vh` como reserva antes de `85dvh`
+- **Rolagem forjada derrubava as telas:** `isValidDiceRoll` (`src/session/diceRoll.ts`, 6 testes em `tests/session/diceRoll.test.ts`) valida `notation`/`breakdown` (texto, ≤ 200 / ≤ 2000), `total` (número finito) e `rolls` (lista de números finitos); o host descarta a mensagem inválida (sem repasse nem log) e o guest também a ignora. Chat e ação ainda não validam o tipo de `text` (pré-existente)
+- **Lista no celular:** nas abas Chat/Rolagens/Log do celular a lista preenche a área e rola por dentro (o teto de 220px continua só nas seções do PC)
+- **Vantagem conta como 2 dados** no limite de 100; **`GuestBattleView` renderiza o `DicePanel` uma vez** (sobrevive se o mestre ativar um mapa com o painel aberto)
+
+**Ressalvas conhecidas:**
+- `inputMode="numeric"` no iPhone não tem tecla de menos; o − do campo de bônus cobre o negativo
+- `aria-modal` sem prisão de foco: no PC o Tab sai do painel para os controles de trás
+- Rolagem feita com a conexão caída aparece só para quem rolou (`SessionGuest.send` ignora com a conexão fechada)
+- A lista de Rolagens mostra a mais recente no topo; Log e Chat mostram a mais recente embaixo
 
 **Pendências:** testar o painel em aparelhos reais; fórmulas favoritas salvas e rolagem secreta só para o mestre ficaram fora do escopo (ver design).
 
@@ -1270,6 +1279,7 @@ src/
     guestCredentials.ts   — credenciais, código da sessão (saveSessionCode), deviceId, rascunho do caderno e decidePlayerStart; storage vem de guestStorage()
     playerDevice.ts       — (Fase 15.1) isPlayerDevice (regra de aparelho), isPlayerMode (decide uma vez), guestStorage (localStorage no jogador, sessionStorage no PC)
     dice.ts               — (Fase 15.2) parseDiceRoll da sessão (várias parcelas, kh/kl, limites), buildNotation, formatNotation, DIE_SIDES, D20Mode
+    diceRoll.ts           — (Fase 15.2) isValidDiceRoll: valida a mensagem DICE_ROLL na borda (host descarta, guest ignora)
     reconnect.ts          — nextReconnectAction (incl. 'refused' para mesa cheia), pulso de vida (isConnectionStale)
     notebook.ts           — acceptNotebookSave, resolveNotebookOnJoin; estado do caderno no store (NotebookLocal, notebookOnJoin/OnEdit/OnAck, isNotebookPending)
     sender.ts             — stampSender (host carimba o remetente real de chat/dados/ações)

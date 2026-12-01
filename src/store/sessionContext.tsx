@@ -26,6 +26,7 @@ import { buildRoster, decideJoin } from '../session/join';
 import { acceptNotebookSave, notebookOnJoin, notebookOnEdit, notebookOnAck, type NotebookLocal } from '../session/notebook';
 import { pickSnapshot } from '../session/snapshot';
 import { stampSender } from '../session/sender';
+import { isValidDiceRoll } from '../session/diceRoll';
 import { toPlayerSheet, type PlayerSheet } from '../session/playerSheet';
 import {
   loadCredentials, saveCredentials, clearCredentials, getDeviceId,
@@ -642,6 +643,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       (from, msg) => {
         if (msg.type === 'DICE_ROLL' || msg.type === 'CHAT_MESSAGE' || msg.type === 'PLAYER_ACTION') {
+          // Campos da rolagem vão direto para a tela de todos: descarta sem repassar nem logar
+          if (msg.type === 'DICE_ROLL' && !isValidDiceRoll(msg)) return;
           const stamped = stampSender(msg, hostRef.current?.getPeerInfo(from));
           if (!stamped) return;
           msg = stamped;
@@ -929,7 +932,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           _addLog('system', 'Sistema', 'system', `${msg.peer.playerName} entrou na sessão.`);
         } else if (msg.type === 'PEER_LEFT') {
           _addLog('system', 'Sistema', 'system', `Um jogador saiu da sessão.`);
-        } else if (msg.type === 'DICE_ROLL') {
+        } else if (msg.type === 'DICE_ROLL' && isValidDiceRoll(msg)) {
           _addLog(
             msg.peerId, msg.playerName, 'dice',
             `${msg.playerName} rolou ${msg.notation}: ${msg.total} (${msg.breakdown})`,
