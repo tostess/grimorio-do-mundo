@@ -96,14 +96,14 @@ export function LogFeed() {
   return <Feed entries={session.log.filter(e => e.type !== 'chat' && e.type !== 'dice')} empty="Nenhuma atividade ainda." typed />;
 }
 
-// Todas as rolagens da mesa, mais recente no topo
+// Todas as rolagens da mesa, mais recente no topo (session.log já vem do mais novo para o mais antigo)
 export function RollsFeed() {
   const { session } = useSessionStore();
   const rolls = session.log.filter(e => e.type === 'dice');
   return (
     <div className={styles.logList}>
       {rolls.length === 0 ? <p className={styles.empty}>Nenhuma rolagem ainda.</p> : (
-        [...rolls].reverse().map(entry => (
+        rolls.map(entry => (
           // Entradas sem diceTotal (sessões antigas) caem no texto simples
           entry.diceTotal === undefined ? (
             <div key={entry.id} className={`${styles.logEntry} ${styles.log_dice}`}>
