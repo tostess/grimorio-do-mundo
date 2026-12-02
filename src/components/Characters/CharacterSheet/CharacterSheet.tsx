@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import {
   ABILITIES, ABILITY_LABELS, ABILITY_SHORT,
   SKILL_LIST, CONDITIONS, CONDITION_LABELS, CONDITION_DESCRIPTIONS,
-  SPELL_SCHOOLS, FEATURE_SOURCES, createBlankSpell,
+  FEATURE_SOURCES, createBlankSpell,
   abilityMod, skillMod, savingThrowMod, formatMod, profBonus,
   type Character, type Attack, type Spell, type ClassResource, type Feature, type FeatureSource,
   type Ability5e, type Condition5e, type SpellSlotLevel,
@@ -10,6 +10,7 @@ import {
 import { rollDice, rollModifier, type DiceResult } from '../../../utils/dice';
 import { loadAvatars, type AvatarEntry } from '../../../utils/avatarStorage';
 import { isValidPin, generatePin } from '../../../session/pin';
+import { SpellCardView, SpellEditor } from '../SpellCard/SpellCard';
 import styles from './CharacterSheet.module.css';
 
 type SheetTab = 'basico' | 'combate' | 'pericias' | 'magias' | 'recursos' | 'notas';
@@ -568,9 +569,21 @@ function TabMagias({ char, update }: { char: Character; update: (p: Partial<Char
     });
   }
 
+  // por id da magia: cartão de leitura aberto ou editor aberto no lugar dele
+  const [openSpells, setOpenSpells] = useState<Record<string, 'card' | 'edit'>>({});
+
+  function setSpellView(id: string, view: 'card' | 'edit' | null) {
+    setOpenSpells(prev => {
+      const next = { ...prev };
+      if (view) next[id] = view; else delete next[id];
+      return next;
+    });
+  }
+
   function addSpell() {
     const sp = createBlankSpell();
     update({ spells: [...char.spells, sp] });
+    setSpellView(sp.id, 'edit');
   }
 
   function updateSpell(id: string, patch: Partial<Spell>) {
@@ -579,13 +592,14 @@ function TabMagias({ char, update }: { char: Character; update: (p: Partial<Char
 
   function removeSpell(id: string) {
     update({ spells: char.spells.filter(s => s.id !== id) });
+    setSpellView(id, null);
   }
 
   const spellLevels = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
   const spellsByLevel = spellLevels.map(lv => ({
     lv,
     spells: char.spells.filter(s => s.level === lv),
-  })).filter(g => g.lv === 0 || g.spells.length > 0 || (lv => lv >= 1 && lv <= 9 && char.spellSlots[lv as SpellSlotLevel]?.max > 0)(g.lv));
+  })).filter(g => g.spells.length > 0);
 
   return (
     <div className={styles.tabBody}>
@@ -647,33 +661,37 @@ function TabMagias({ char, update }: { char: Character; update: (p: Partial<Char
           spells.length === 0 ? null : (
             <div key={lv} className={styles.spellGroup}>
               <h5 className={styles.spellGroupTitle}>{lv === 0 ? 'Truques' : `${lv}º Círculo`}</h5>
-              {spells.map(sp => (
-                <div key={sp.id} className={styles.spellRow}>
-                  <label className={styles.checkLabel} title="Preparada">
-                    <input type="checkbox" checked={sp.prepared}
-                      onChange={e => updateSpell(sp.id, { prepared: e.target.checked })} />
-                  </label>
-                  <input className={styles.spellName} value={sp.name}
-                    onChange={e => updateSpell(sp.id, { name: e.target.value })} />
-                  <select className={styles.spellSchool} value={sp.school}
-                    onChange={e => updateSpell(sp.id, { school: e.target.value })}>
-                    {SPELL_SCHOOLS.map(s => <option key={s} value={s}>{s}</option>)}
-                  </select>
-                  <input className={styles.spellCast} value={sp.castingTime} placeholder="Tempo"
-                    onChange={e => updateSpell(sp.id, { castingTime: e.target.value })} />
-                  <label className={styles.spellBadge} title="Concentração">
-                    <input type="checkbox" checked={sp.concentration}
-                      onChange={e => updateSpell(sp.id, { concentration: e.target.checked })} />
-                    C
-                  </label>
-                  <label className={styles.spellBadge} title="Ritual">
-                    <input type="checkbox" checked={sp.ritual}
-                      onChange={e => updateSpell(sp.id, { ritual: e.target.checked })} />
-                    R
-                  </label>
-                  <button className={styles.deleteBtn} onClick={() => removeSpell(sp.id)}>✕</button>
-                </div>
-              ))}
+              {spells.map(sp => {
+                const view = openSpells[sp.id];
+                return (
+                  <div key={sp.id} className={styles.spellItem}>
+                    <div className={styles.spellRow}>
+                      <label className={styles.checkLabel} title="Preparada">
+                        <input type="checkbox" checked={sp.prepared}
+                          onChange={e => updateSpell(sp.id, { prepared: e.target.checked })} />
+                      </label>
+                      <button type="button" className={styles.spellNameBtn}
+                        aria-expanded={view === 'card'}
+                        onClick={() => setSpellView(sp.id, view === 'card' ? null : 'card')}>
+                        {sp.name || 'Sem nome'}
+                      </button>
+                      {sp.concentration && <span className={styles.spellSeal} title="Concentração">C</span>}
+                      {sp.ritual && <span className={styles.spellSeal} title="Ritual">R</span>}
+                      <button type="button" className={styles.iconBtn} title="Editar magia"
+                        aria-label={`Editar ${sp.name}`}
+                        onClick={() => setSpellView(sp.id, view === 'edit' ? null : 'edit')}>✏️</button>
+                    </div>
+                    {view === 'card' && <SpellCardView spell={sp} />}
+                    {view === 'edit' && (
+                      <SpellEditor spell={sp}
+                        onChange={patch => updateSpell(sp.id, patch)}
+                        onDelete={() => {
+                          if (window.confirm(`Excluir a magia "${sp.name}"?`)) removeSpell(sp.id);
+                        }} />
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )
         ))}

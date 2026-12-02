@@ -1,0 +1,144 @@
+/* ── Cartão (leitura) ──────────────────────────────────────────────────────── */
+
+.card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-gold);
+  border-left: 3px solid var(--gold-dark);
+  border-radius: 6px;
+  padding: 0.7rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.header { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+
+.title {
+  margin: 0;
+  font-size: 1.05rem;
+  color: var(--gold-light);
+  font-weight: 600;
+}
+
+.seals { display: flex; gap: 0.3rem; }
+
+.seal {
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--gold);
+  border: 1px solid var(--border-gold);
+  border-radius: 10px;
+  padding: 1px 7px;
+}
+
+.subtitle {
+  margin: 0;
+  font-size: 0.8rem;
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+.rows { margin: 0.25rem 0; display: flex; flex-direction: column; gap: 0.15rem; }
+
+.row { display: flex; gap: 0.5rem; font-size: 0.85rem; flex-wrap: wrap; }
+
+.row dt { margin: 0; color: var(--gold); font-weight: 600; }
+.row dt::after { content: ':'; }
+.row dd { margin: 0; color: var(--text); }
+
+.text {
+  margin: 0.2rem 0 0;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.text strong { color: var(--gold-light); }
+
+/* ── Formulário ────────────────────────────────────────────────────────────── */
+
+.editor { display: flex; flex-direction: column; gap: 0.7rem; }
+
+.group {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem 0.75rem;
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.group legend {
+  padding: 0 0.4rem;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--gold-dark);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  align-items: end;
+}
+
+.wide { grid-column: 1 / -1; }
+
+.field { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+
+.field span, .inlineLabel {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.field input, .field select, .field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 4px;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.85rem;
+  font-family: inherit;
+}
+
+.field textarea { resize: vertical; line-height: 1.4; }
+
+.field input:focus, .field select:focus, .field textarea:focus {
+  outline: none;
+  border-color: var(--gold-dark);
+}
+
+.checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1rem;
+  font-size: 0.82rem;
+  color: var(--text);
+}
+
+.checks label { display: flex; align-items: center; gap: 0.3rem; cursor: pointer; }
+
+.deleteBtn {
+  align-self: flex-start;
+  background: transparent;
+  border: 1px solid var(--red);
+  color: var(--red-light);
+  border-radius: 4px;
+  padding: 0.35rem 0.8rem;
+  font-size: 0.8rem;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.deleteBtn:hover { background: var(--red); color: var(--text); }
+
+@media (max-width: 480px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+}
