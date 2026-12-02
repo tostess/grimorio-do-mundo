@@ -18,11 +18,19 @@ import { INITIAL_SESSION_STATE } from '../types/session';
 import { audioManager, type PlayOptions } from '../utils/audio';
 import { addAudioDB, type AudioMeta } from '../utils/audioStorage';
 import { addMapImageDB, getMapImageDB } from '../utils/mapStorage';
-import { upsertSessionDB, loadCharactersDB, loadNotebooksDB, upsertNotebookDB } from '../utils/storageDB';
-import { loadAvatars, makeAvatarThumb } from '../utils/avatarStorage';
+import {
+  upsertSessionDB, loadCharactersDB, loadNotebooksDB, upsertNotebookDB, loadCharacterDB, patchCharacterDB,
+} from '../utils/storageDB';
+import { emitCharacterSaved, onCharacterSaved } from '../utils/characterEvents';
+import { loadAvatars, makeAvatarThumb, type AvatarEntry } from '../utils/avatarStorage';
 import { toAssignedCharacter } from '../utils/assignedCharacter';
 import { createPinGuard } from '../session/pin';
-import { buildRoster, decideJoin } from '../session/join';
+import { buildRoster, decideJoin, createSerialQueue } from '../session/join';
+import { applyPlayerSheetUpdate, playerSheetDiffers } from '../session/sheetPolicy';
+import {
+  INITIAL_SHEET_SYNC, sheetOnRemote, sheetOnEdit, sheetTakeSend, sheetOnSaved, sheetOnReconnect,
+  sheetDisplayed, isSheetPending, type SheetSync,
+} from '../session/sheetSync';
 import { acceptNotebookSave, notebookOnJoin, notebookOnEdit, notebookOnAck, type NotebookLocal } from '../session/notebook';
 import { pickSnapshot } from '../session/snapshot';
 import { stampSender } from '../session/sender';
@@ -81,7 +89,9 @@ type SessionAction =
   | { type: 'SET_NOTEBOOKS'; entries: NotebookEntry[] }
   | { type: 'UPSERT_NOTEBOOK'; entry: NotebookEntry }
   | { type: 'SET_NOTEBOOK_LOCAL'; local: NotebookLocal | null }
-  | { type: 'SET_MY_SHEET'; sheet: PlayerSheet }
+  | { type: 'SET_SHEET_SYNC'; mySheet: PlayerSheet | null; notice: string | null }
+  | { type: 'SET_MY_SHEET_UNLOCKED'; unlocked: boolean }
+  | { type: 'SET_SHEET_UNLOCKED'; characterId: string; unlocked: boolean }
   | { type: 'SET_MY_PEER_ID'; peerId: string }
   | { type: 'SET_PEERS'; peers: PeerInfo[] }
   | { type: 'APPLY_SNAPSHOT'; snapshot: SessionSnapshot }
@@ -93,7 +103,7 @@ type SessionAction =
   | { type: 'ADVANCE_TURN'; currentTurnIndex: number; round: number }
   | { type: 'SET_AUDIO_TRACK'; trackId: string; state: { playing: boolean; volume: number; loop: boolean } }
   | { type: 'CLEAR_AUDIO_TRACK'; trackId: string }
-  | { type: 'RESTORE_SESSION'; battleMaps: BattleMapRecord[]; activeBattleMapId: string | null; log: LogEntry[]; npcs: SessionNpc[]; mapCategories: string[] }
+  | { type: 'RESTORE_SESSION'; battleMaps: BattleMapRecord[]; activeBattleMapId: string | null; log: LogEntry[]; npcs: SessionNpc[]; mapCategories: string[]; sheetUnlocked: Record<string, boolean> }
   | { type: 'ADD_BATTLE_MAP'; record: BattleMapRecord }
   | { type: 'DELETE_BATTLE_MAP'; mapId: string }
   | { type: 'SET_ACTIVE_BATTLE_MAP'; mapId: string | null }
@@ -256,8 +266,12 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
       return { ...state, notebooks: { ...state.notebooks, [action.entry.characterId]: action.entry } };
     case 'SET_NOTEBOOK_LOCAL':
       return { ...state, notebook: action.local };
-    case 'SET_MY_SHEET':
-      return { ...state, mySheet: action.sheet };
+    case 'SET_SHEET_SYNC':
+      return { ...state, mySheet: action.mySheet, sheetNotice: action.notice };
+    case 'SET_MY_SHEET_UNLOCKED':
+      return { ...state, mySheetUnlocked: action.unlocked };
+    case 'SET_SHEET_UNLOCKED':
+      return { ...state, sheetUnlocked: { ...state.sheetUnlocked, [action.characterId]: action.unlocked } };
     case 'SET_CONNECTION_STATUS':
       return state.role === 'guest' ? { ...state, connectionStatus: action.status } : state;
     case 'CONNECT_TIMEOUT':
@@ -334,6 +348,7 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
         log: [...action.log].slice(0, 200),
         npcs: action.npcs,
         mapCategories: action.mapCategories,
+        sheetUnlocked: action.sheetUnlocked,
       };
     case 'ADD_BATTLE_MAP':
       return {
@@ -442,6 +457,14 @@ interface SessionContextType {
   sendPlayerAction: (text: string) => void;
   // Caderno do jogador (guest → host); rev volta no NOTEBOOK_SAVED
   editNotebook: (text: string) => void;
+  // Ficha do jogador (guest → host): envio ~800 ms após a última edição, um envio em voo por vez.
+  // session.mySheet já mostra a edição local; session.mySheetUnlocked/sheetNotice vêm do host
+  editMySheet: (sheet: PlayerSheet) => void;
+  dismissSheetNotice: () => void;
+  // Edição da ficha ainda não confirmada pelo host
+  sheetSaving: boolean;
+  // Cadeado da ficha (host): liberada = o jogador edita tudo menos o que o mestre controla
+  setSheetUnlocked: (characterId: string, unlocked: boolean) => void;
   // Combat (host only)
   startCombat: (entries: InitiativeEntry[]) => void;
   endCombat: () => void;
@@ -524,6 +547,29 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     notebookRef.current = local;
     dispatch({ type: 'SET_NOTEBOOK_LOCAL', local });
   }, []);
+  // Ficha do guest: mesma ideia do caderno — a ref é a fonte da verdade entre renders
+  const sheetSyncRef = useRef<SheetSync>(INITIAL_SHEET_SYNC);
+  const sheetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [sheetSaving, setSheetSaving] = useState(false);
+  const setSheetSync = useCallback((next: SheetSync) => {
+    sheetSyncRef.current = next;
+    dispatch({ type: 'SET_SHEET_SYNC', mySheet: sheetDisplayed(next), notice: next.notice });
+    setSheetSaving(isSheetPending(next));
+  }, []);
+  const resetSheetSync = useCallback(() => {
+    if (sheetTimerRef.current) { clearTimeout(sheetTimerRef.current); sheetTimerRef.current = null; }
+    setSheetSync(INITIAL_SHEET_SYNC);
+  }, [setSheetSync]);
+  // Envia a edição pendente se nada estiver em voo; a imagem do avatar não volta ao host
+  const sendPendingSheet = useCallback(() => {
+    const guest = guestRef.current;
+    if (!guest?.isOpen()) return;
+    const { state, msg } = sheetTakeSend(sheetSyncRef.current);
+    if (!msg) return;
+    setSheetSync(state);
+    const { avatarDataUrl: _avatar, ...sheet } = msg.sheet;
+    guest.send({ type: 'SHEET_UPDATE', sheet, baseVersion: msg.baseVersion, rev: msg.rev });
+  }, [setSheetSync]);
 
   // ── Sessão retomável (Fase 9.5) — só existe quando o host abriu com worldId ──
   const sessionMetaRef = useRef<{ id: string; worldId: string; name: string; code: string; createdAt: string } | null>(null);
@@ -532,6 +578,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const thumbCacheRef = useRef<Map<string, string>>(new Map());
   // Ficha aceita no JOIN_REQUEST, consumida pelo onJoined logo depois (evita reler o SQLite)
   const acceptedCharsRef = useRef<Map<string, Character>>(new Map());
+  // Ficha do jogador (host): versão por characterId (sobe a cada gravação do mestre ou do jogador),
+  // cadeado espelhado em ref (o SHEET_UPDATE não pode ler um estado um render atrás) e fila própria
+  const sheetVersionsRef = useRef<Map<string, number>>(new Map());
+  const sheetUnlockedRef = useRef<Record<string, boolean>>({});
+  const sheetQueueRef = useRef(createSerialQueue());
+  const masterSheetTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const hostWorldIdRef = useRef<string | null>(null);
   // assignCharacter é definido depois de openSession — ref para uso no onJoined
   const assignCharacterRef = useRef<((peerId: string, characterId: string | null, character: AssignedCharacter | null) => void) | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -554,6 +607,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         mapCategories: cur.mapCategories,
         log: cur.log.slice(0, 100),
         npcs: cur.npcs,
+        sheetUnlocked: cur.sheetUnlocked,
       },
     };
     upsertSessionDB(record).catch(console.warn);
@@ -579,6 +633,73 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
     });
   }, []);
+
+  // Host → dono: ficha completa (sem notas do mestre/PIN) na versão atual
+  const _sendMySheet = useCallback(async (peerId: string, char: Character, avatars?: AvatarEntry[]): Promise<void> => {
+    const list = avatars ?? await loadAvatars().catch((): AvatarEntry[] => []);
+    const avatar = char.avatarId ? list.find(a => a.id === char.avatarId) : undefined;
+    const version = sheetVersionsRef.current.get(char.id) ?? 1;
+    sheetVersionsRef.current.set(char.id, version);
+    hostRef.current?.sendTo(peerId, { type: 'MY_SHEET', sheet: toPlayerSheet(char, avatar?.dataUrl), version });
+  }, []);
+
+  // Resumo público da ficha (assignedCharacters) atualizado sem a linha "vinculada" no log
+  const _refreshAssigned = useCallback((peerId: string, char: Character, avatars: AvatarEntry[]) => {
+    const character = toAssignedCharacter(char, avatars);
+    dispatch({ type: 'ASSIGN_CHARACTER', peerId, characterId: char.id, character });
+    const cur = sessionRef.current;
+    const battle = cur.activeBattleMapId ? cur.battleMaps.find(b => b.map.id === cur.activeBattleMapId) ?? null : null;
+    hostRef.current?.updateSnapshot({
+      peers: cur.peers,
+      assignedCharacters: { ...cur.assignedCharacters, [peerId]: character },
+      combat: cur.combat,
+      audioState: cur.audioState,
+      battle,
+      breadcrumb: computeBreadcrumb(cur.battleMaps, cur.activeBattleMapId),
+    });
+    hostRef.current?.broadcast({ type: 'ASSIGN_CHARACTER', peerId, characterId: char.id, character });
+  }, []);
+
+  // SHEET_UPDATE (host): o personagem é sempre o do remetente; a política decide o que entra
+  const _handleSheetUpdate = useCallback((
+    from: string,
+    msg: Extract<SessionMessage, { type: 'SHEET_UPDATE' }>,
+    worldId: string,
+  ): Promise<void> => sheetQueueRef.current(async () => {
+    const peer = hostRef.current?.getPeerInfo(from);
+    const characterId = peer?.connected ? peer.characterId : null;
+    if (!characterId || typeof msg.rev !== 'number' || !Number.isFinite(msg.rev)) return;
+    const versions = sheetVersionsRef.current;
+    const current = versions.get(characterId) ?? 1;
+    const resendStored = async () => {
+      const stored = await loadCharacterDB(characterId);
+      if (stored) await _sendMySheet(from, stored);
+    };
+    // Edição feita sobre uma versão velha: o mestre prevalece, o celular volta à guardada
+    if (msg.baseVersion !== current) { await resendStored(); return; }
+    const unlocked = sheetUnlockedRef.current[characterId] ?? false;
+    let stale = false;
+    const saved = await patchCharacterDB(characterId, stored => {
+      if (stored.worldId !== worldId) return null;
+      // O mestre gravou enquanto este pedido esperava a fila
+      if ((versions.get(characterId) ?? 1) !== current) { stale = true; return null; }
+      return applyPlayerSheetUpdate(stored, msg.sheet, unlocked);
+    });
+    if (!saved) {
+      // Recusa: a versão sobe para o celular descartar a edição (na mesma versão ele a reenviaria)
+      if (!stale) versions.set(characterId, (versions.get(characterId) ?? 1) + 1);
+      await resendStored();
+      return;
+    }
+    const version = (versions.get(characterId) ?? 1) + 1;
+    versions.set(characterId, version);
+    hostRef.current?.sendTo(from, { type: 'SHEET_SAVED', rev: msg.rev, version });
+    const avatars = await loadAvatars().catch((): AvatarEntry[] => []);
+    // A política cortou, limitou ou ignorou algo (ou PV/condições mudaram): o celular recebe a gravada
+    if (playerSheetDiffers(saved, msg.sheet)) await _sendMySheet(from, saved, avatars);
+    _refreshAssigned(from, saved, avatars);
+    emitCharacterSaved(saved, 'player');
+  }), [_sendMySheet, _refreshAssigned]);
 
   const openSession = useCallback((options: OpenSessionOptions = {}): string => {
     hostRef.current?.destroy();
@@ -610,6 +731,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     pinGuardRef.current = createPinGuard();
     thumbCacheRef.current = new Map();
     acceptedCharsRef.current = new Map();
+    sheetVersionsRef.current = new Map();
+    sheetUnlockedRef.current = { ...(resume?.data.sheetUnlocked ?? {}) };
+    sheetQueueRef.current = createSerialQueue();
+    for (const t of masterSheetTimersRef.current.values()) clearTimeout(t);
+    masterSheetTimersRef.current = new Map();
+    hostWorldIdRef.current = worldId;
 
     const normalizedBattleMaps = resume ? normalizeBattleMaps(resume.data.battleMaps) : [];
     const resumedBattle = resume?.data.activeBattleMapId
@@ -685,6 +812,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
               })
               .catch(console.warn);
           }
+        }
+        if (msg.type === 'SHEET_UPDATE' && worldId) {
+          void _handleSheetUpdate(from, msg, worldId).catch(console.warn);
         }
         if (msg.type === 'TOKEN_MOVE') {
           const cur = sessionRef.current;
@@ -775,9 +905,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             .catch(() => [])
             .then(avatars => {
               assignCharacterRef.current?.(peerId, character.id, toAssignedCharacter(character, avatars));
-              const avatar = character.avatarId ? avatars.find(a => a.id === character.avatarId) : undefined;
-              hostRef.current?.sendTo(peerId, { type: 'MY_SHEET', sheet: toPlayerSheet(character, avatar?.dataUrl) });
-            });
+              return _sendMySheet(peerId, character, avatars);
+            })
+            .then(() => {
+              hostRef.current?.sendTo(peerId, { type: 'SHEET_LOCK', unlocked: sheetUnlockedRef.current[character.id] ?? false });
+            })
+            .catch(console.warn);
         },
       },
     );
@@ -794,13 +927,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         log: resume.data.log,
         npcs: resume.data.npcs ?? [],
         mapCategories: resume.data.mapCategories ?? [],
+        sheetUnlocked: { ...sheetUnlockedRef.current },
       });
       _addLog('host', 'Sistema', 'system', `Sessão "${resume.name}" retomada com código: ${code}`);
     } else {
       _addLog('host', 'Sistema', 'system', `Sessão aberta com código: ${code}`);
     }
     return code;
-  }, [_addLog]);
+  }, [_addLog, _sendMySheet, _handleSheetUpdate]);
 
   const joinSession = useCallback((hostId: string, auto?: { characterId: string; pin: string }) => {
     // Solta as refs ANTES de destruir: o 'close' da conexão antiga não pode ser tratado como queda da nova
@@ -815,6 +949,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     pendingChoiceRef.current = auto ? { ...auto, auto: true } : null;
     const reconnecting = reconnectAttemptsRef.current > 0;
     if (!reconnecting) notebookRef.current = null;
+    // Reconexão: a resposta do envio em voo não vem mais — a edição pendente fica e vai de novo
+    // (ou é descartada) conforme a versão do MY_SHEET que chegar. "Tentar novamente" depois de
+    // esgotar as tentativas também volta ao mesmo personagem — vale a mesma regra
+    const sameSheet = sessionRef.current.hostPeerId === hostId
+      && auto !== undefined && sheetSyncRef.current.base?.id === auto.characterId;
+    if (reconnecting || sameSheet) setSheetSync(sheetOnReconnect(sheetSyncRef.current));
+    else resetSheetSync();
 
     // Guarda de identidade: se este guest for substituído por uma tentativa mais nova
     // (nova chamada a joinSession) antes de seu próprio onDisconnect dispersar, o handler
@@ -916,11 +1057,27 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       onSync: snapshot => dispatch({ type: 'APPLY_SNAPSHOT', snapshot }),
       onMessage: msg => {
         if (msg.type === 'MY_SHEET') {
+          let sheet: PlayerSheet;
           try {
-            dispatch({ type: 'SET_MY_SHEET', sheet: normalizePlayerSheet(msg.sheet) });
+            sheet = normalizePlayerSheet(msg.sheet);
           } catch (err) {
             console.warn('Ficha recebida ilegível:', err);
+            return;
           }
+          const version = typeof msg.version === 'number' && Number.isFinite(msg.version) ? msg.version : 0;
+          // Outro personagem (não deveria acontecer): começa do zero, sem herdar edição pendente
+          const prev = sheetSyncRef.current.base && sheetSyncRef.current.base.id !== sheet.id
+            ? INITIAL_SHEET_SYNC
+            : sheetSyncRef.current;
+          const r = sheetOnRemote(prev, sheet, version);
+          setSheetSync(r.state);
+          if (r.resend) sendPendingSheet();
+        } else if (msg.type === 'SHEET_SAVED') {
+          setSheetSync(sheetOnSaved(sheetSyncRef.current, msg.rev, msg.version));
+          // Com o jogador ainda digitando, o timer do editMySheet manda o resto
+          if (!sheetTimerRef.current) sendPendingSheet();
+        } else if (msg.type === 'SHEET_LOCK') {
+          dispatch({ type: 'SET_MY_SHEET_UNLOCKED', unlocked: msg.unlocked === true });
         } else if (msg.type === 'NOTEBOOK') {
           const draft = loadNotebookDraft(guestStorage(), msg.characterId);
           const joined = notebookOnJoin(notebookRef.current, msg.text, draft, msg.characterId);
@@ -1116,7 +1273,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
     thisGuest = guest;
     guestRef.current = guest;
-  }, [_addLog]);
+  }, [_addLog, setSheetSync, resetSheetSync, sendPendingSheet]);
   joinSessionRef.current = joinSession;
 
   // Reconecta com as credenciais salvas (mesmo personagem, sem pedir PIN); sem elas, volta à lista
@@ -1142,6 +1299,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [reconnectNow]);
+
+  // Edição da ficha (guest): aparece na hora (session.mySheet) e vai ao host ~800 ms depois
+  const editMySheet = useCallback((sheet: PlayerSheet) => {
+    if (sessionRef.current.role !== 'guest' || !sheetSyncRef.current.base) return;
+    setSheetSync(sheetOnEdit(sheetSyncRef.current, sheet));
+    if (sheetTimerRef.current) clearTimeout(sheetTimerRef.current);
+    sheetTimerRef.current = setTimeout(() => {
+      sheetTimerRef.current = null;
+      sendPendingSheet();
+    }, 800);
+  }, [setSheetSync, sendPendingSheet]);
+
+  const dismissSheetNotice = useCallback(() => {
+    if (!sheetSyncRef.current.notice) return;
+    setSheetSync({ ...sheetSyncRef.current, notice: null });
+  }, [setSheetSync]);
 
   // Edição do caderno (guest): rascunho imediato no aparelho, envio ~1s após parar de digitar
   const editNotebook = useCallback((text: string) => {
@@ -1182,13 +1355,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     _persistSessionNow();
     sessionMetaRef.current = null;
     setActiveSessionName(null);
+    resetSheetSync();
+    for (const t of masterSheetTimersRef.current.values()) clearTimeout(t);
+    masterSheetTimersRef.current = new Map();
+    hostWorldIdRef.current = null;
     audioManager.stopAll();
     hostRef.current?.destroy();
     guestRef.current?.destroy();
     hostRef.current = null;
     guestRef.current = null;
     dispatch({ type: 'RESET' });
-  }, [_persistSessionNow]);
+  }, [_persistSessionNow, resetSheetSync]);
 
   const sendMessage = useCallback((msg: SessionMessage) => {
     guestRef.current?.send(msg);
@@ -1365,6 +1542,43 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const removePeer = useCallback((peerId: string): void => {
     hostRef.current?.forgetPeer(peerId);
   }, []);
+
+  const setSheetUnlocked = useCallback((characterId: string, unlocked: boolean): void => {
+    if (sessionRef.current.role !== 'host') return;
+    sheetUnlockedRef.current = { ...sheetUnlockedRef.current, [characterId]: unlocked };
+    dispatch({ type: 'SET_SHEET_UNLOCKED', characterId, unlocked });
+    const cur = sessionRef.current;
+    const peer = cur.peers.find(p => p.characterId === characterId && p.connected);
+    if (peer) hostRef.current?.sendTo(peer.peerId, { type: 'SHEET_LOCK', unlocked });
+    const name = Object.values(cur.assignedCharacters).find(c => c.id === characterId)?.name
+      ?? cur.peers.find(p => p.characterId === characterId)?.playerName
+      ?? 'personagem';
+    _addLog('system', 'Sistema', 'system', unlocked ? `Ficha de ${name} liberada para edição.` : `Ficha de ${name} travada.`);
+  }, [_addLog]);
+
+  // Ficha editada no PC do mestre: a versão sobe na hora (uma edição do jogador baseada na anterior
+  // passa a ser recusada) e o dono recebe a ficha nova ~800 ms depois da última alteração
+  useEffect(() => onCharacterSaved((char, source) => {
+    if (source !== 'master' || sessionRef.current.role !== 'host') return;
+    if (!hostWorldIdRef.current || char.worldId !== hostWorldIdRef.current) return;
+    const versions = sheetVersionsRef.current;
+    if (versions.has(char.id)) versions.set(char.id, (versions.get(char.id) ?? 1) + 1);
+    const timers = masterSheetTimersRef.current;
+    const pending = timers.get(char.id);
+    if (pending) clearTimeout(pending);
+    timers.set(char.id, setTimeout(() => {
+      timers.delete(char.id);
+      const peer = sessionRef.current.peers.find(p => p.characterId === char.id && p.connected);
+      if (!peer) return;
+      void (async () => {
+        const stored = await loadCharacterDB(char.id);
+        if (!stored) return;
+        const avatars = await loadAvatars().catch((): AvatarEntry[] => []);
+        await _sendMySheet(peer.peerId, stored, avatars);
+        _refreshAssigned(peer.peerId, stored, avatars);
+      })().catch(console.warn);
+    }, 800));
+  }), [_sendMySheet, _refreshAssigned]);
 
   // ── Battle map helpers (Fase 9) ─────────────────────────────────────────────
 
@@ -1631,7 +1845,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => {
       if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
     };
-  }, [session.role, session.battleMaps, session.activeBattleMapId, session.assignedCharacters, session.log, session.npcs, _persistSessionNow]);
+  }, [session.role, session.battleMaps, session.activeBattleMapId, session.assignedCharacters, session.log, session.npcs, session.sheetUnlocked, _persistSessionNow]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -1639,6 +1853,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => {
       intentionalDisconnectRef.current = true;
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+      if (sheetTimerRef.current) clearTimeout(sheetTimerRef.current);
+      for (const t of masterSheetTimersRef.current.values()) clearTimeout(t);
       audioManager.stopAll();
       hostRef.current?.destroy();
       guestRef.current?.destroy();
@@ -1662,6 +1878,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       sendChatMessage,
       sendPlayerAction,
       editNotebook,
+      editMySheet,
+      dismissSheetNotice,
+      sheetSaving,
+      setSheetUnlocked,
       startCombat,
       endCombat,
       advanceTurn,

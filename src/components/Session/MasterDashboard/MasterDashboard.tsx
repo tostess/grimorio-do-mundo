@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { useSessionStore } from '../../../store/sessionContext';
 import { useWorldStore } from '../../../store/worldContext';
-import { loadCharactersDB, upsertCharacterDB } from '../../../utils/storageDB';
+import { loadCharactersDB, patchCharacterDB } from '../../../utils/storageDB';
+import { emitCharacterSaved, onCharacterSaved } from '../../../utils/characterEvents';
 import { loadAvatars, type AvatarEntry } from '../../../utils/avatarStorage';
 import { buildSessionUrl, generateQRDataUrl } from '../../../net/qr';
 import type { InitiativeEntry, SessionNpc } from '../../../types/session';
@@ -154,7 +155,7 @@ function PeersPanel({
   avatars: AvatarEntry[];
   onPersistCharacterUpdate: (characterId: string, patch: Partial<Character>) => void;
 }) {
-  const { session, applyHp, applyConditions, removePeer } = useSessionStore();
+  const { session, applyHp, applyConditions, removePeer, setSheetUnlocked } = useSessionStore();
   const [dmgTarget, setDmgTarget] = useState<string | null>(null);
   const [dmgValue, setDmgValue] = useState('');
   const [condTarget, setCondTarget] = useState<string | null>(null);
@@ -218,6 +219,22 @@ function PeersPanel({
                   <span className={styles.peerDot} />
                   <span className={styles.peerCardName}>{peer.playerName}</span>
                   {curAc !== undefined && <span className={styles.acBadge}>CA {curAc}</span>}
+                  {peer.characterId && (() => {
+                    const characterId = peer.characterId;
+                    const unlocked = session.sheetUnlocked[characterId] ?? false;
+                    return (
+                      <button
+                        type="button"
+                        className={`${styles.lockBtn} ${unlocked ? styles.lockBtnOpen : ''}`}
+                        title={unlocked ? 'Ficha liberada para edição — clique para travar' : 'Ficha travada — clique para liberar edição'}
+                        aria-label={unlocked ? 'Ficha liberada para edição — clique para travar' : 'Ficha travada — clique para liberar edição'}
+                        aria-pressed={unlocked}
+                        onClick={() => setSheetUnlocked(characterId, !unlocked)}
+                      >
+                        {unlocked ? '🔓' : '🔒'}
+                      </button>
+                    );
+                  })()}
                   {char && !canEdit && (
                     <span className={styles.charHint}>{char.name} - lv{char.level}</span>
                   )}
@@ -928,23 +945,26 @@ export function MasterDashboard({ onClose }: { onClose: () => void }) {
     loadAvatars().then(setAvatars).catch(console.warn);
   }, [activeWorldId]);
 
-  function handleEndCombat() {
-    const updates = session.combat.entries
-      .filter(entry => entry.characterId)
-      .map(entry => {
-        const char = characters.find(c => c.id === entry.characterId);
-        if (!char) return null;
-        return {
-          ...char,
-          hpCurrent: Math.max(0, Math.min(entry.hpMax, entry.hp)),
-          conditions: entry.conditions as Condition5e[],
-          updatedAt: new Date().toISOString(),
-        };
-      })
-      .filter((char): char is Character => Boolean(char));
+  // Qualquer gravação de ficha (editor do PC, jogador, mesa) troca a cópia deste painel
+  useEffect(() => onCharacterSaved(char => {
+    setCharacters(prev => prev.map(c => c.id === char.id ? char : c));
+  }), []);
 
-    setCharacters(prev => prev.map(char => updates.find(u => u.id === char.id) ?? char));
-    Promise.all(updates.map(upsertCharacterDB)).catch(console.warn);
+  // Lê, mescla e grava na fila: a cópia deste painel pode estar atrás de uma edição do jogador
+  function savePatch(characterId: string, patch: Partial<Character>) {
+    patchCharacterDB(characterId, c => ({ ...c, ...patch, updatedAt: new Date().toISOString() }))
+      .then(saved => { if (saved) emitCharacterSaved(saved, 'live'); })
+      .catch(console.warn);
+  }
+
+  function handleEndCombat() {
+    for (const entry of session.combat.entries) {
+      if (!entry.characterId) continue;
+      savePatch(entry.characterId, {
+        hpCurrent: Math.max(0, Math.min(entry.hpMax, entry.hp)),
+        conditions: entry.conditions as Condition5e[],
+      });
+    }
 
     setReport({
       finalEntries: session.combat.entries,
@@ -957,15 +977,8 @@ export function MasterDashboard({ onClose }: { onClose: () => void }) {
 
   // Mantém a ficha no SQLite em dia a cada edição de HP/condição, não só ao fim do combate
   function persistCharacterPatch(characterId: string, patch: Partial<Character>) {
-    setCharacters(prev => {
-      const idx = prev.findIndex(c => c.id === characterId);
-      if (idx === -1) return prev;
-      const updated = { ...prev[idx], ...patch, updatedAt: new Date().toISOString() };
-      upsertCharacterDB(updated).catch(console.warn);
-      const next = [...prev];
-      next[idx] = updated;
-      return next;
-    });
+    setCharacters(prev => prev.map(c => c.id === characterId ? { ...c, ...patch } : c));
+    savePatch(characterId, patch);
   }
 
   return (

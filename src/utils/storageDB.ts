@@ -1,6 +1,7 @@
 import type { AppState, WorldMeta, Checkpoint } from '../types';
 import type { Character } from '../types/character';
 import { normalizeCharacter } from '../session/normalizeCharacter';
+import { createSerialQueue } from '../session/join';
 import type { SessionRecord, PersistedSessionData, NotebookEntry } from '../types/session';
 import { dbRun, dbQuery, dbExec, persistDB } from './db';
 import { migrateState, migrateLegacyIfNeeded, loadWorlds, loadActiveWorldId, loadWorldState, loadCheckpoints } from './storage';
@@ -220,6 +221,31 @@ export async function upsertCharacterDB(char: Character): Promise<void> {
     [char.id, char.worldId, char.playerName, JSON.stringify(char)],
   );
   persistDB().catch(console.warn);
+}
+
+export async function loadCharacterDB(id: string): Promise<Character | null> {
+  const rows = await dbQuery<{ data_json: string }>('SELECT data_json FROM characters WHERE id = ?', [id]);
+  if (!rows.length) return null;
+  try {
+    return normalizeCharacter(JSON.parse(rows[0].data_json as string));
+  } catch (err) {
+    console.warn('Ficha ilegível:', err);
+    return null;
+  }
+}
+
+// Ler, mesclar e gravar sem intercalar: dois patches da mesma ficha nunca leem a mesma versão
+const patchQueue = createSerialQueue();
+
+export function patchCharacterDB(id: string, fn: (c: Character) => Character | null): Promise<Character | null> {
+  return patchQueue(async () => {
+    const current = await loadCharacterDB(id);
+    if (!current) return null;
+    const next = fn(current);
+    if (!next) return null;
+    await upsertCharacterDB(next);
+    return next;
+  });
 }
 
 export async function deleteCharacterDB(id: string): Promise<void> {

@@ -139,8 +139,14 @@ export interface SessionState {
   // Caderno (Fase 15) — guest: o próprio, recebido do host; host: todos do mundo, por characterId
   notebook: NotebookLocal | null;
   notebooks: Record<string, NotebookEntry>;
-  // Guest: ficha completa recebida só por ele (o resumo público continua em assignedCharacters)
+  // Guest: ficha completa recebida só por ele (o resumo público continua em assignedCharacters).
+  // Com edição pendente, é a versão local (ver session/sheetSync)
   mySheet: PlayerSheet | null;
+  // Guest: cadeado da própria ficha e aviso de edição descartada
+  mySheetUnlocked: boolean;
+  sheetNotice: string | null;
+  // Host: cadeado por characterId (ausente = travada)
+  sheetUnlocked: Record<string, boolean>;
   peers: PeerInfo[];
   assignedCharacters: Record<string, AssignedCharacter>;
   combat: CombatState;
@@ -170,6 +176,9 @@ export const INITIAL_SESSION_STATE: SessionState = {
   notebook: null,
   notebooks: {},
   mySheet: null,
+  mySheetUnlocked: false,
+  sheetNotice: null,
+  sheetUnlocked: {},
   peers: [],
   assignedCharacters: {},
   combat: { active: false, round: 0, currentTurnIndex: 0, entries: [] },
@@ -197,6 +206,8 @@ export interface PersistedSessionData {
   assignmentsByPlayer?: Record<string, AssignedCharacter>;
   log: LogEntry[];
   npcs: SessionNpc[];
+  // Cadeado das fichas (characterId → liberada); vale até o mestre trocar
+  sheetUnlocked?: Record<string, boolean>;
 }
 
 // Caderno de um personagem, persistido no PC do mestre (tabela notebooks)

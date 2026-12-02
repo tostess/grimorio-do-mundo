@@ -12,8 +12,14 @@ export type SessionMessage =
   | { type: 'NOTEBOOK'; characterId: string; text: string; updatedAt: string | null }
   | { type: 'NOTEBOOK_SAVE'; text: string; rev: number }
   | { type: 'NOTEBOOK_SAVED'; rev: number; updatedAt: string }
-  // Ficha completa (sem notas do mestre) — só para o dono, ao entrar
-  | { type: 'MY_SHEET'; sheet: PlayerSheet }
+  // Ficha completa (sem notas do mestre) — só para o dono: ao entrar e sempre que mudar no PC.
+  // version: contador do host por ficha; o SHEET_UPDATE diz em qual versão a edição se baseou
+  | { type: 'MY_SHEET'; sheet: PlayerSheet; version: number }
+  // Edição da ficha pelo dono (jogador → host); o host aplica a política do cadeado
+  | { type: 'SHEET_UPDATE'; sheet: PlayerSheet; baseVersion: number; rev: number }
+  | { type: 'SHEET_SAVED'; rev: number; version: number }
+  // Cadeado da ficha (host → dono): liberada = o jogador edita tudo menos os campos do mestre
+  | { type: 'SHEET_LOCK'; unlocked: boolean }
   | { type: 'ROSTER'; characters: RosterEntry[] }
   | { type: 'JOIN_REQUEST'; peerId: string; characterId: string; pin: string; deviceId: string }
   | { type: 'JOIN_ACCEPTED'; peerId: string; snapshot: SessionSnapshot }
