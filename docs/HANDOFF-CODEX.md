@@ -8,10 +8,14 @@
 - **Branch:** `feat/jogador-mobile` (NÃO é a `main`). HEAD = `5144131 docs: registra ficha interativa` (ou o commit deste handoff, logo acima dele).
 - **16 commits à frente de `origin/feat/jogador-mobile` — ainda NÃO enviados (`git push` pendente).**
 - **Fase 16 (ficha interativa) — 7 de 7 tarefas implementadas, cada uma revisada e aprovada.** `npm test` = 345/345; `npm run build` OK.
+- **ATUALIZAÇÃO 02/12 ~20h:** a revisão final **foi concluída** (resultado na seção 8) e o branch **foi enviado** (`git push` de `c9c55e6`).
+  Há **edições não commitadas de outro agente** no working tree (13 arquivos: `engine.ts`, `migrate.ts`, `sheetDiff.ts`,
+  `sheetPolicy.ts`, `sessionContext.tsx`, `ChangesPanel.tsx`, `protocol.ts`, `inventory.ts`, `normalizeCharacter.ts`,
+  `character.ts` + 3 testes) — ver seção 8 sobre o que elas cobrem. Não foram revisadas nem testadas.
 - **O que faltava fazer (nesta ordem):**
-  1. **Revisão final do branch inteiro da Fase 16** (`git diff 8128139..HEAD`, ignorando os JSON grandes `src/data/srd/*.json` e `src/data/srdSpells.json`). Estava rodando quando o limite acabou; **o resultado se perdeu — refaça**. Foco: ver seção 4.
-  2. **Uma rodada de correções** do que a revisão achar (crítico/importante), com teste; depois `npm test` e build.
-  3. **`git push`** do branch → a Vercel gera o preview `https://grimorio-do-mundo-git-feat-jogador-mobile-tostess-projects.vercel.app` (preview tem login da Vercel; o usuário abre logado no celular).
+  1. ~~Revisão final do branch inteiro~~ — **feita** (seção 8); falta revisar as áreas listadas em "8.4 Não revisado".
+  2. **Uma rodada de correções**: o Importante 8.1 + terminar/commitar as edições pendentes com teste; depois `npm test` e build.
+  3. ~~`git push`~~ — feito para `c9c55e6`; fazer de novo após as correções → a Vercel gera o preview `https://grimorio-do-mundo-git-feat-jogador-mobile-tostess-projects.vercel.app` (preview tem login da Vercel; o usuário abre logado no celular).
   4. **Oferecer sessão de teste ao usuário** (ver seção 6) e entregar o relatório final em pt-BR, incluindo a lista "Decisões que tomei" (seção 5).
   5. **Perguntar ao usuário** como integrar o branch: merge local na `main`, PR, ou manter. **Não fazer merge nem push na `main` sem ele pedir.**
 - Depois disso, o próximo trabalho natural é a **criação guiada de personagem** (fora do escopo da Fase 16; o usuário disse que viria "na próxima atualização").
@@ -79,3 +83,41 @@
 - Plano (7 tarefas, restrições globais, foco de revisão): `docs/superpowers/plans/2026-12-02-ficha-interativa.md`
 - Registro detalhado do processo (fora do git, pode ser apagado depois): `.superpowers/sdd/2026-12-02-ficha-interativa/` (`progress.md`, briefs e relatórios por tarefa).
 - Outros pendentes de fases anteriores: ver "Próxima sessão" em `CLAUDE.md` (caderno editável pelo mestre aguardando aprovação; teste em aparelhos reais; Livro do Jogador em PDF adiado).
+
+## 8. Revisão final do branch — CONCLUÍDA (02/12/2026, ~20h)
+
+Revisor independente (modelo mais forte) sobre `8128139..5144131`, sem os JSON do SRD. **Veredito: pronto para merge com correções.** Nenhum problema crítico; nenhuma brecha de segurança ou perda de dados encontrada nas sondagens.
+
+**Confirmado como sólido:** host autoritativo no `SHEET_UPDATE` (personagem pela conexão, cadeado relido dentro da fila do `patchCharacterDB`, `applyBuild` no host com o conteúdo do mestre — números derivados enviados pelo jogador não sobrevivem; campos protegidos restaurados); `sheetPolicy` travada/liberada; `CONTENT_LIBRARY` tudo-ou-nada; `useContent` nulo até carregar tudo; modelo ✎/❗ (`autoAck`) sem ❗ falso em migração e subida de nível; desfazer dentro da fila com confirmação de conflito; spot-check dos ids do SRD; regras de 16 px / 44 px no CSS do celular.
+
+### 8.1 Importante (corrigir antes do merge)
+- **Registro de alterações não anota marcações manuais de perícia/Especialização/salvaguarda com a calculadora ligada.** Em `src/rules/sheetDiff.ts`, `diffSheets` só compara `abilities`/`skills`/`savingThrows` dentro de `if (!calc)`. O jogador (ficha liberada) marca Especialização em Furtividade → a política aceita, `applyBuild` mantém a marca manual, mas o mestre não vê linha nem pode desfazer. **Correção:** sempre comparar `skills` e `savingThrows`, ignorando diferenças que vêm só de `build.autoProfs` (antes/depois); teste: calc ligada + marcar Especialização → 1 linha e desfazer funciona.
+
+### 8.2 Menores (podem esperar; os 3 primeiros são baratos)
+1. `BuildPanel.tsx`: nível muda a cada tecla (digitar "12" passa pelo nível 1 e pode cortar espaços/recursos) → gravar no blur/Enter.
+2. Texto antigo de subclasse fica no cabeçalho após trocar de classe → limpar `subclass` quando `build.classId` muda.
+3. `deleteCharacterDB` não apaga as linhas de `sheet_changes` daquele personagem.
+4. Excluir conteúdo da biblioteca muda números das fichas que o usam sem ❗ (só o aviso de exclusão menciona).
+5. Registro guarda antes/depois inteiros (textos e inventário) → inchaço; considerar juntar linhas seguidas do mesmo campo.
+6. Itens mágicos +N fora da CA/ataque (já adiado); zarabatana com dano `"1"` e rede com dano `""`.
+7. Contadores de jogo só ocultos, não agrupados (o design diz "agrupados").
+8. Pré-existente: `CharacterList.handleChange` pode regravar cópia velha; corrida inofensiva de desfazer antes de subir `sheetVersion`.
+
+**Triagem das pendências adiadas do ledger:** nenhuma é obrigatória antes do merge. Ruling "registrar só causas" vale, com a emenda do 8.1.
+
+### 8.3 Edições não commitadas no working tree (de outro agente)
+O revisor só olhou o `git diff` (não fazem parte do veredito): cobrem o conflito do `build:activate` (T6), a migração que marcava proficiências que a ficha antiga não tinha (`build.legacyProfs`, validado na política), item equipado com quantidade 0 e parte da corrida do desfazer. **Não cobrem o 8.1.** Precisam de teste e commit.
+
+### 8.4 Não revisado (falta revisar)
+- `src/components/Characters/ContentLibrary/ContentForms.tsx`; `ContentLibrary.tsx` (exceto a confirmação de exclusão); `src/rules/libraryOps.ts`
+- `CharacterSheet/TabHabilidades.tsx`, `AttackList.tsx`, `pickerItems.ts`, `sheetShared.ts`, `Dialog.tsx`; `BuildPanel.tsx` abaixo da parte de cima
+- `src/rules/progression.ts`
+- `src/data/demoCharacters.ts` e seus testes (a revisão da Tarefa 7 cobriu, aprovada)
+- Mudança no `SpellCard`; diff do `protocol.ts` em detalhe
+- A maioria dos arquivos de teste (inclusive `srdContent.test`)
+- JSON do SRD além de verificações pontuais
+- Documentação da Fase 16 (CLAUDE.md e `docs/`)
+- As edições não commitadas da seção 8.3
+
+### 8.5 Sessão de teste em andamento (02/12 ~20h)
+Mestre rodando no PC do usuário a partir de um worktree limpo em `c9c55e6` (scratchpad `wt-test`, `vite preview` porta 4180) com o mundo-demo e sessão aberta; o script libera 🔓 automaticamente a ficha de quem entra. Jogador pelo preview da Vercel do mesmo commit.
