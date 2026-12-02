@@ -13,8 +13,11 @@ O trabalho passou do Claude Code para o Codex no meio da **finalização da Fase
 
 - Branch `feat/jogador-mobile`, **16+ commits ainda não enviados** (`git push` pendente). `main` intocada.
 - Fase 16: **7/7 tarefas prontas e revisadas**; `npm test` 345/345; build OK.
-- **Próximo passo imediato:** (1) revisão final do branch inteiro `8128139..HEAD` (sem os JSON do SRD) — o resultado
-  da revisão do Claude se perdeu; (2) uma rodada de correções com teste; (3) `git push` para gerar o preview na Vercel;
+- **Atualização ~20h:** revisão final **concluída** ("com correções": 1 importante — registro não anota marcação manual
+  de perícia/Especialização/salvaguarda com a calculadora ligada) e branch enviado (`c9c55e6`). O que foi e o que **não**
+  foi revisado está na seção 8 do handoff. Há edições não commitadas de outro agente no working tree (seção 8.3).
+- **Próximo passo imediato:** (1) ~~revisão final~~ feita — revisar só o que a seção 8.4 lista como não revisado;
+  (2) uma rodada de correções com teste (8.1 + edições pendentes); (3) `git push` de novo para o preview na Vercel;
   (4) oferecer sessão de teste ao usuário (mestre local, jogador no celular pelo preview, fichas liberadas 🔓) e
   reportar as decisões tomadas; (5) perguntar ao usuário: merge local, PR ou manter o branch.
 - Depois: **criação guiada de personagem** (próxima atualização pedida pelo usuário).
