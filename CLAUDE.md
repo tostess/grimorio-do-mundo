@@ -224,7 +224,7 @@ relações de eventos, gerador de NPC) ficam como sub-itens posteriores. A integ
 - [x] Build verificado: `npm run build` passou (01/07/2026)
 
 #### Próxima sessão
-- Fase 15 (Jogador no Celular) concluída em 30/11/2026, Fase 15.1 (Celular e tablet só como jogador) e Fase 15.2 (Painel de dados do jogador e aba Rolagens) concluídas em 01/12/2026, todas no branch `feat/jogador-mobile` — **ainda não integrado à `main`** (aguarda o usuário escolher: merge local, PR ou manter). Testes locais pelo usuário em andamento (`npx vite --host` → PC + celular na mesma rede).
+- Fase 15 (Jogador no Celular) concluída em 30/11/2026, Fase 15.1 (Celular e tablet só como jogador), Fase 15.2 (Painel de dados do jogador e aba Rolagens) e Fase 15.3 (Ficha editável, magias e rolagens com nome) concluídas em 01/12/2026, todas no branch `feat/jogador-mobile` — **ainda não integrado à `main`** (aguarda o usuário escolher: merge local, PR ou manter). Testes locais pelo usuário em andamento (`npx vite --host` → PC + celular na mesma rede).
 - **Próximas etapas em aberto:**
   1. **Mestre editar o caderno dos jogadores** — design proposto em 01/12/2026, **aguardando aprovação** (ver "Proposta pendente" no fim da Fase 15)
   2. Teste em aparelhos reais (celulares dos jogadores + PC do mestre na mesma rede) — o fluxo foi verificado em celular/tablet emulado no Chrome, não em hardware
@@ -940,6 +940,81 @@ bônus por toque, direto do mapa, e todas as rolagens da mesa ficam numa aba pr�
 
 **Pendências:** testar o painel em aparelhos reais; fórmulas favoritas salvas e rolagem secreta só para o mestre ficaram fora do escopo (ver design).
 
+### ✅ Fase 15.3 — Ficha editável, magias e rolagens com nome — CONCLUÍDA (01/12/2026)
+
+**Design:** `docs/superpowers/specs/2026-12-01-ficha-editavel-magias-design.md` · **Plano:** `docs/superpowers/plans/2026-12-01-ficha-editavel-magias.md`
+
+**Motivação:** a ficha do jogador no celular era pobre e travada — as rolagens não diziam o que foi rolado, as
+habilidades não tinham descrição, magia era só um nome e o jogador não corrigia nada. Agora toda rolagem da ficha
+tem rótulo, há habilidades com descrição, magias viram cartões no estilo Roll20 com um compêndio em português,
+e o jogador edita a própria ficha quando o mestre libera um cadeado (🔒/🔓 por ficha).
+
+#### 1. Rolagens com nome
+- [x] `DICE_ROLL.label?: string` (≤ 80 caracteres, `MAX_ROLL_LABEL_LEN`); `isValidDiceRoll` descarta a mensagem se o rótulo não é texto ou passa de 80; `LogEntry.diceLabel?`; `rollDice(notation, label?)` no `sessionContext`
+- [x] `RollsFeed` mostra o rótulo em destaque entre quem rolou e a fórmula; o feed do mestre diz "Brenna rolou Furtividade (1d20+5): 17". O painel de dados 🎲 e o rolador livre continuam sem rótulo
+- [x] Rótulos da ficha: "Teste de Força", perícia (ex. "Furtividade"), "Resistência de Destreza", "Iniciativa" (botão novo no bloco de stats), "Espada longa — ataque" + "Espada longa — dano" (um toque rola as duas; dano só rola se for notação válida), "Raio de Fogo — ataque mágico", "Bola de Fogo — dano de fogo (3º círculo)", "Curar Ferimentos — cura (1º círculo)"
+- [x] **Decisão:** tocar num teste (atributo/perícia/salvaguarda) não manda mais o anúncio "teste de X — …" ao Log — o rótulo da rolagem já diz tudo. Ataque, magia e recurso continuam anunciando no Log, sem números ("usou Espada longa", "conjurou Bola de Fogo (3º círculo) — CD 15 de Destreza, metade do dano se passar")
+
+#### 2. Habilidades com descrição
+- [x] `Feature { id, name, source, description }` (`source` ∈ Classe/Raça/Talento/Antecedente/Outro), `Character.features`, `ClassResource.description`; sub-aba "Recursos" do `CharacterSheet` virou **"Habilidades"** (Características e Talentos + Recursos de Classe, cada item recolhível com descrição)
+- [x] Jogador: seção "🧩 Habilidades e Talentos" (toque abre a descrição); recursos também mostram a descrição
+- [x] `normalizeCharacter` (`src/session/normalizeCharacter.ts`) preenche os campos novos em fichas antigas; aplicada ao ler do SQLite e ao receber `MY_SHEET`
+- [x] Mundo-demo: cada PC ganha 2 a 4 características; as magias vêm do compêndio, casadas pelo nome normalizado (sem acento, minúsculas)
+
+#### 3. Magia como cartão (Roll20) e conjuração
+- [x] `Spell` ganha alvo/área, material, ataque (`none|melee|ranged`), dano + tipo, dado por círculo acima (`higherLevelDice`), escala de truque (5/11/17), salvaguarda + efeito, cura, `addModifier`, "em níveis superiores", `classes`, `srdIndex`
+- [x] `SpellCardView` (`Characters/SpellCard`) — cartão de leitura; formulário em grupos Básico/Conjuração/Efeito/Texto; lista agrupada por círculo com selos ©/®
+- [x] Regra pura `spellCastRolls(spell, castLevel, ctx)` → `{ rolls: {label, notation}[], announce }` e `freeSlotLevels` (`src/session/spellCast.ts`, testadas). Ataque `1d20 + bônus mágico`; dano/cura = base + (círculo − nível) × dado por círculo, ou escala de truque pelo nível; modificador se marcado; sem rolagem derivável só anuncia
+- [x] **▶ Conjurar** na ficha do jogador (vale com a ficha travada): truque rola direto; magia de círculo escolhe entre os círculos com espaço livre (padrão = menor) e gasta o espaço; ritual tem "Como ritual (sem gastar espaço)"; sem espaço, "Sem espaços livres". O círculo é reavaliado no momento de conjurar (o espaço pode ter acabado depois de abrir o seletor)
+
+#### 4. Compêndio de magias (SRD 5.1, em português)
+- [x] `src/data/srdSpells.json` — **319 magias** do SRD 5.1 traduzidas para pt-BR, versionado; `src/data/srdSpells.ts` carrega com `import()` dinâmico (chunk separado, ~400 KB, o PWA pré-carrega); `srdToSpell` copia para a ficha com id novo e `prepared: true`
+- [x] `SpellCompendium` (`Characters/SpellCompendium`, modal em portal): busca sem acento, filtros de círculo/classe/escola, cartão ao tocar, "Adicionar" ou "✓ na ficha", "✨ Magia em branco" no topo, rodapé com a atribuição CC-BY. Usado no editor do mestre e no do jogador
+- [x] **Licença / atribuição (CC-BY 4.0)**, exata, no rodapé do compêndio (`SRD_ATTRIBUTION`) e em `src/data/SRD-CREDITS.md`: "Este trabalho inclui material do System Reference Document 5.1 ("SRD 5.1") da Wizards of the Coast LLC, disponível em https://dnd.wizards.com/resources/systems-reference-document. O SRD 5.1 é licenciado sob a Creative Commons Attribution 4.0 International License. Tradução para o português: Grimório do Mundo."
+- [x] **Fora do compêndio, por direito autoral:** as ~42 magias do Livro do Jogador que **não** estão no SRD (ex.: Bruxaria/Hex, Marca do Caçador). O texto é protegido e não pode ser reproduzido nem traduzido; o mestre ou o jogador cadastra à mão no formulário completo. A tradução é nossa, a partir do dataset aberto 5e-bits/5e-database; medidas em metros (5 pés = 1,5 m)
+- [x] **Overrides da montagem do JSON** (vivem **só fora do repositório**, num script de montagem em scratchpad — o JSON final é o que está versionado; registrado aqui para quem for regenerar): `sleep` com dano zerado (é reserva de PV, não dano; o texto explica); sobrescritas de escala por círculo acima — `flame-strike` 1d6, `phantasmal-killer` 1d10, `disintegrate` 3d6, `freezing-sphere` 1d6, `wall-of-fire` 1d8 (o dataset não traz progressão linear); `spiritual-weapon` (por 2 círculos) e `scorching-ray` (raios extras) ficam sem dado por círculo; `MOD` removido das notações de dano (`"... + MOD"`) e convertido em `addModifier: true`
+
+#### 5. Cadeado e edição pelo jogador
+- [x] Protocolo: `SHEET_LOCK { unlocked }` (host → dono, ao trocar o cadeado e logo após `MY_SHEET` na entrada), `SHEET_UPDATE { sheet, baseVersion, rev }` (dono → host), `SHEET_SAVED { rev, version }` (host → dono); `MY_SHEET { sheet, version }` agora é reenviado sempre que a ficha muda no PC e leva a versão
+- [x] `SessionState.sheetUnlocked: Record<characterId, boolean>` (padrão travado, salvo com a sessão em `PersistedSessionData`); guest: `mySheetUnlocked`, `mySheet`, `sheetNotice`
+- [x] Política pura `applyPlayerSheetUpdate(stored, incoming, unlocked)` (`src/session/sheetPolicy.ts`): valida tipos e limites (textos ≤ 200/10.000, listas ≤ 100, até 300 magias, faixas numéricas compartilhadas com o editor via `SHEET_RANGES`); **travada** aceita só `spellSlots[n].used`, `classResources[i].current` (até o máximo guardado) e `spells[i].prepared`, por id; **liberada** aceita tudo, menos os protegidos (`id, worldId, pin, notes, avatarId, createdAt, playerName, hpCurrent, hpTemp, conditions, exhaustionLevel, deathSaves`; `updatedAt` é do host). O modo liberado valida só o que mudou: um valor fora de faixa que o próprio mestre gravou nunca trava o jogo
+- [x] Host: personagem do remetente vem sempre de `getPeerInfo(from).characterId`; grava com `patchCharacterDB(id, fn)` (ler-mesclar-gravar numa fila — fim do "regravar a ficha inteira a partir de uma cópia velha"); responde **sempre** `SHEET_SAVED` (em recusa/erro sobe a versão e reenvia a ficha guardada, para o "Salvando…" não travar); atualiza o resumo (`assignCharacter`) só quando ele mudou
+- [x] `src/utils/characterEvents.ts` — `emitCharacterSaved`/`onCharacterSaved` (`master | player | live`): `CharacterList`, `MasterDashboard` e o contexto da sessão trocam a ficha na sua cópia
+- [x] Mestre: botão 🔒/🔓 em cada cartão de jogador do `PeersPanel` (título "Ficha travada"/"Ficha liberada para edição") + linha no Log "Ficha de X liberada para edição."
+- [x] Jogador: faixa 🔒 "Travada pelo mestre" / 🔓 "Edição liberada" + **"✏️ Editar ficha"**; `SheetEditor` reaproveita o `CharacterSheet` em `mode="player"` (sem PIN, sem Notas do mestre, sem avatar; PV/condições/exaustão/salvaguardas contra a morte só leitura; "✓ Concluir"); no celular ocupa a aba Ficha, no PC abre um overlay. Alterações enviadas ~800 ms depois de parar de digitar; "Salvando…"/"Salvo" na faixa da ficha
+- [x] Conflito — **o mestre prevalece**: `sheetVersion` por ficha (contador em memória no host); `SHEET_UPDATE.baseVersion` atrasada é recusada e o host reenvia; o celular troca a ficha e avisa "O mestre atualizou sua ficha; sua última alteração não foi salva." (também quando o `MY_SHEET` chega com edição pendente). Estado de sincronização do celular em `src/session/sheetSync.ts` (`base/version/local/inFlight`), no store — sobrevive a remontar o editor
+- [x] Mestre trava com o editor aberto: o editor fecha e o jogador vê "O mestre travou a ficha." (edição que mexe em mais que jogo é descartada)
+- [x] **Ruling — saves 'live' não sobem `sheetVersion`:** PV/condições e fim de combate (`source: 'live'`) não incrementam a versão. O design dizia "sobe a cada gravação de qualquer lado", mas os merges do jogador nunca tocam esses campos protegidos; subir a versão só rejeitaria edições do jogador à toa. "O mestre prevalece" continua valendo para edições do mestre na ficha. Custo se errado: uma edição do jogador em corrida com uma mudança de PV poderia ser aceita sem aviso (campos disjuntos, inofensivo)
+- [x] Revisões por tarefa corrigiram: avatar não é rebroadcast a cada tecla; bounds do editor compartilhados com o host; conjuração reavalia o círculo; Esc fecha o editor e o compêndio tem o Esc dele; `dvh` no overlay
+
+#### Testes
+- `npm test` — 183 testes (regras puras de `src/session/` e `tests/data/srdSpells.test.ts`: política do cadeado, sincronização/conflito, adaptador do editor, conjuração, normalização de fichas antigas, integridade do compêndio)
+
+#### Verificado (01/12/2026) — `playwright-core` + Chrome do sistema (fora do projeto), mestre 1400×900 com o mundo-demo Vháleth, Lyanea (2222) em iPhone 13 emulado e Alaric (1111) em PC — 10/10 cenários
+1. Perícia "Furtividade" no celular → "Furtividade" aparece em Rolagens do celular, do outro jogador (PC) e no feed do mestre; o Log do jogador **não** tem anúncio do teste
+2. Ataque → "Adaga — ataque" e "Adaga — dano" em Rolagens e "usou Adaga" no Log
+3. Compêndio do mestre: busca "bola" acha Bola de Fogo; filtro 3º círculo + Mago correto; cartão mostra "45 metros"; Adicionar põe na ficha e mostra "✓ na ficha"
+4. Característica com descrição criada pelo mestre aparece no celular em "Habilidades e Talentos" (via `MY_SHEET`)
+5. Ficha travada: sem "✏️ Editar ficha"; Mísseis Mágicos gasta o espaço de 1º círculo no celular (3 → 2 livres) e no PC do mestre (1/3 usado); rolagem "Mísseis Mágicos — dano de energia (1º círculo)"; Log "conjurou Mísseis Mágicos"
+6. Mestre libera 🔓 → "✏️ Editar ficha"; o jogador renomeia um ataque → o PC do mestre (Fichas) mostra o novo nome
+7. Conflito: jogador e mestre editam o mesmo ataque quase juntos → o celular mostra o aviso e fica com a versão do mestre
+8. Mestre trava com o editor aberto → o editor fecha com "O mestre travou a ficha."
+9. Celular 360×640: as 6 sub-abas do editor e o compêndio sem rolagem lateral (`scrollWidth === clientWidth`), ✕ e "✓ Concluir" visíveis
+10. Mundo-demo + sessão encerrada e retomada + fichas abertas (Magias/Habilidades) sem nenhum erro de console/página (a conversão de ficha em formato antigo é coberta por `tests/session/normalizeCharacter.test.ts`)
+
+**Defeito achado e corrigido na verificação (cenários 7 e 8):** o editor cobria a faixa de avisos da ficha, então o jogador digitando via a edição ser trocada pela do mestre **sem aviso**, e o editor fechava sem explicação quando o mestre travava sem edição pendente (o store só avisa ao descartar algo). Agora o `SheetEditor` mostra o aviso do store no topo (celular e overlay do PC) e o `PlayerSheetView` mostra "O mestre travou a ficha." sempre que o travamento fecha o editor.
+
+**Desvios do plano:** o botão ▶ Conjurar existe só na ficha do jogador (a lista de magias do mestre no `CharacterSheet` tem preparada, cartão e ✏️, sem conjurar); no editor do celular não há indicador "Salvando…/Salvo" (a faixa de status da ficha fica atrás do editor); a ordem dos cartões na lista de Fichas muda depois de editar (o `upsert` regrava a linha).
+
+**Pendências (menores, da revisão por tarefa, não corrigidas):**
+- Rolagens: o rótulo é cortado em 80 caracteres sem `trim` depois do corte; não há função pura `normalizeRollLabel`
+- `toggleComponent` do formulário de magia descarta texto livre em `components`; desmarcar M limpa `material`; cura ignora `higherLevelDice` quando há dano também; `spellLevelLabel` mora no componente
+- Compêndio: o Esc usa `stopPropagation` (não `stopImmediatePropagation`); `onAdd` do `TabMagias` com closure velha pode duplicar num duplo clique rápido; sem testes de contagem de casamento do demo (`applySrd`); ordem de classes em Toque Calafrio; Prismatic Spray com dano sem tipo
+- Sessão/host: falso aviso de "descartada" depois de reconectar se o `SAVED` se perdeu; `sheetVersionsRef` zera ao retomar a sessão; `_refreshAssigned` tardio pode ressuscitar um `peerId` antigo e duplica `_getSnapshot`; `num()` da política aceita não inteiros; `text()` corta em unidades UTF-16; ataques não são normalizados; `catch` depois de gravação bem-sucedida sobe a versão duas vezes; aviso de travamento aparece mesmo se a edição em voo foi salva; modo travado lança com itens de lista não objeto sem relação; `sessionContext.tsx` tem ~1900 linhas
+- Celular: `PlayerSheetView` cresceu (extrair `SpellRow`/`useSpellCast`); o editor reinicia seções recolhidas e esconde a faixa de status durante a edição; campos numéricos esvaziados voltam a 0 (pré-existente); conjuração é descartada em silêncio se já não há espaço livre
+- Demo: "Aura de Proteção" aparece como nível 6 numa paladina de nível 5 e há característica/recurso duplicados (a corrigir ao tocar `demoCharacters`)
+- Ainda sem teste em aparelhos reais; sem compêndio de talentos, raças ou itens; crítico automático, rolagem secreta e fórmulas favoritas fora do escopo
+
 ---
 
 ## Regras de Negócio
@@ -1008,6 +1083,7 @@ veem a mesma coisa, rotulada simplesmente "🗺️ Mapa" nas duas UIs.
 #### Protocolo de Mensagens
 - Todas as mensagens são tipadas via discriminated union `SessionMessage` em `src/net/protocol.ts`.
 - Fluxo de rolagem: jogador digita `1d20+5` ou monta a rolagem no `DicePanel` (Fase 15.2) → `parseDiceRoll()` (sessão) ou `rollDice()` (ficha) no cliente → exibe localmente → envia `DICE_ROLL` via canal P2P → host faz broadcast → aparece no log do painel do mestre.
+- **Mensagens da ficha (Fase 15.3):** `MY_SHEET { sheet, version }` (host → dono: ao entrar e a cada mudança no PC), `SHEET_LOCK { unlocked }` (host → dono: ao trocar o cadeado e após `MY_SHEET` na entrada), `SHEET_UPDATE { sheet, baseVersion, rev }` (dono → host) e `SHEET_SAVED { rev, version }` (host → dono). Todas só entre o host e o dono — nunca em broadcast nem no snapshot. `DICE_ROLL.label?` carrega o rótulo da rolagem.
 - Fluxo de dano: mestre digita valor no painel → `applyHp()` → `UPDATE_ENTRY` local + `HP_UPDATE` broadcast → guests aplicam via `onMessage` handler em `sessionContext.tsx`.
 - **Dois parsers de dado**: `parseDiceRoll` em `src/session/dice.ts` (sessão/log; reexportado por `sessionContext.tsx`; desde a Fase 15.2 aceita várias parcelas `2d6+1d8-1d4+3` e maior/menor `2d20kh1`/`2d20kl1`, até 100 dados e 20 parcelas; devolve `null` se a notação é recusada) e `rollDice` em `src/utils/dice.ts` (fichas, suporta `4d6kh3` keep-highest e lança exceção em notação inválida). Continuam separados; unificar é refactor futuro.
 
@@ -1022,6 +1098,7 @@ veem a mesma coisa, rotulada simplesmente "🗺️ Mapa" nas duas UIs.
   Interações", "🎲 Rolagens" e "💬 Chat" do painel direito. O mestre continua vendo tudo num único feed no
   `MasterDashboard` (não precisou da mesma separação, já que o painel do mestre tem outros contextos
   visuais para as ações de jogo).
+- **Rolagens com nome (Fase 15.3):** `LogEntry.diceLabel` (de `DICE_ROLL.label`, ≤ 80) vira a linha de destaque do `RollsFeed` e entra no feed do mestre ("Brenna rolou Furtividade (1d20+5): 17"). Testes de atributo/perícia/salvaguarda **não anunciam mais no Log** — só rolam com rótulo; ataque, magia e recurso continuam anunciando no Log, sem números. Ataque rola acerto e dano (duas entradas em Rolagens); magia rola ataque/dano/cura com rótulo de círculo (`spellCastRolls`).
 - Envio de chat é centralizado em `sendChatMessage()` (`sessionContext.tsx`) — loga localmente
   **antes** de transmitir (mesmo padrão do `rollDice`), para que o próprio remetente veja a própria
   mensagem (o broadcast do host exclui o remetente da retransmissão).
@@ -1059,9 +1136,11 @@ Os três caminhos convergem para o mesmo `JOIN_REQUEST` no protocolo.
 - Sessão projetada para **4 a 6 jogadores simultâneos** + mestre. PeerJS degrada com mais de ~10 conexões; o `SessionHost` deve rejeitar `JOIN_REQUEST` além do limite com `JOIN_REJECTED { reason: 'full' }`.
 
 #### Fichas e Permissões de Guest
-- O guest pode criar e editar **apenas a própria ficha** (identificada pelo `peerId` ou `characterId`). Acesso à aba `chars` em modo restrito: não vê fichas de outros jogadores.
-- Edições do guest são **intenções** (`PLAYER_INTENT { type: 'UPDATE_CHARACTER', ... }`): o host valida (ex: HP não pode ultrapassar `hpMax`) e faz broadcast do estado aceito.
-- O mestre pode criar fichas e atribuí-las a qualquer guest; fichas não atribuídas ficam visíveis apenas para o mestre.
+- O guest enxerga e edita **apenas a própria ficha** (o personagem que escolheu na entrada). Recebe `MY_SHEET` (`PlayerSheet`: sem notas do mestre, PIN, mundo nem datas) ao entrar e sempre que a ficha muda no PC; nunca vê fichas de outros jogadores.
+- **Cadeado por ficha (Fase 15.3):** o mestre trava/libera a edição com o 🔒/🔓 do `PeersPanel` (padrão travado, salvo com a sessão). **Travada**, o jogador só mexe no que é jogo: espaços de magia gastos, contadores de recursos de classe (até o máximo guardado) e magias preparadas — e conjura (que gasta espaço). **Liberada**, edita a ficha toda pelo `SheetEditor`, **exceto** o que o mestre controla ao vivo e o que é privado: PV atuais/temporários, condições, exaustão, salvaguardas contra a morte, PIN, notas do mestre, avatar, id/mundo da ficha.
+- A edição é uma **intenção** (`SHEET_UPDATE`): o host decide pela conexão (`getPeerInfo(from).characterId`, nunca por campo da mensagem), aplica `applyPlayerSheetUpdate` (valida tipos/limites; inválida = recusa e reenvio da ficha guardada), grava com `patchCharacterDB` e responde `SHEET_SAVED`. Em conflito, **o mestre prevalece** (`sheetVersion`): a edição atrasada é descartada e o jogador é avisado.
+- PV e condições continuam só do mestre (`applyHp`/`applyConditions`). `PLAYER_INTENT` segue como design futuro (ver "Integração Mundo ↔ Fichas ↔ Sessão").
+- O mestre cria fichas livremente; só as com PIN aparecem para os jogadores escolherem.
 
 #### Modos de UI — Mestre vs Jogador
 - O app tem **dois modos** ramificados cedo em `App.tsx` (ou no `SessionProvider`): **modo mestre** (UI completa: grimório, fichas, mixer, mapa, bestário) e **modo jogador** (UI enxuta: ficha própria + mapa + iniciativa + log de dados).
@@ -1273,6 +1352,9 @@ src/
     demoWorld.ts          — (Fase 12) createDemoWorldState(): AppState do mundo-demo "Vháleth"
     demoCharacters.ts     — (Fase 12) createDemoCharacters(): as 8 fichas do mundo-demo
     bestiary.ts           — (Fase 10 — implementado) 35 monstros SRD 5e com stat blocks
+    srdSpells.json        — (Fase 15.3) as 319 magias do SRD 5.1 em pt-BR (CC-BY; ver SRD-CREDITS.md)
+    srdSpells.ts          — (Fase 15.3) loadSrdSpells (import() dinâmico, chunk à parte), srdToSpell, normalizeSpellName, SRD_ATTRIBUTION
+    SRD-CREDITS.md        — (Fase 15.3) atribuição CC-BY do SRD 5.1
   session/                — (Fase 15) Regras puras da sessão, sem React/PeerJS/DOM, testadas com node --test:
     pin.ts                — isValidPin, generatePin, createPinGuard (5 erros → 30 s)
     join.ts               — buildRoster, decideJoin, createSerialQueue
@@ -1285,6 +1367,12 @@ src/
     sender.ts             — stampSender (host carimba o remetente real de chat/dados/ações)
     playerSheet.ts        — toPlayerSheet (ficha sem notas do mestre/PIN)
     snapshot.ts           — pickSnapshot (só campos públicos vão no broadcast)
+    normalizeCharacter.ts — (Fase 15.3) normalizeCharacter/normalizePlayerSheet: completam fichas antigas (features, campos novos de magia, descrição de recurso)
+    sheetPolicy.ts        — (Fase 15.3) applyPlayerSheetUpdate (cadeado travado/liberado, validação e limites; SHEET_RANGES), playerSheetDiffers
+    sheetSync.ts          — (Fase 15.3) estado da edição no celular (base/version/local/inFlight), avisos de conflito e de travamento
+    sheetAdapter.ts       — (Fase 15.3) toEditableCharacter/applyEditorChange: ponte PlayerSheet ↔ Character do editor (campos do mestre voltam da base)
+    spellCast.ts          — (Fase 15.3) spellCastRolls (ataque/dano/cura com escala por círculo e de truque, anúncio), freeSlotLevels, scaleNotation
+    sameJson.ts           — (Fase 15.3) comparação estrutural por JSON
   net/                    — Camada de transporte P2P — separada de src/store/
     protocol.ts           — SessionMessage discriminated union (todas as mensagens); PLAYER_ACTION (Fase 14) — anúncio de ataque/magia/recurso, vai para o log de interações
     SessionHost.ts        — Classe host: aceita peers (≤6), valida intenções, broadcast
@@ -1299,7 +1387,8 @@ src/
     dateUtils.ts          — dateToAbsoluteDays, formatDuration, etc.
     storage.ts            — localStorage multi-mundo (legado, apenas leitura)
     db.ts                 — wa-sqlite singleton + _enqueue() FIFO
-    storageDB.ts          — CRUD async por entidade (worlds, states, checkpoints, characters, sessions, notebooks)
+    storageDB.ts          — CRUD async por entidade (worlds, states, checkpoints, characters, sessions, notebooks); `patchCharacterDB(id, fn)` (ler-mesclar-gravar numa fila — Fase 15.3)
+    characterEvents.ts    — (Fase 15.3) emitCharacterSaved/onCharacterSaved (master|player|live): telas do mestre e a sessão trocam a ficha gravada
     dice.ts               — Parser de notação de dados: rollDice(), rollModifier() (Fase 6)
     gridMath.ts           — Matemática de grade quadrada/hexagonal: cellCenter, pointToCell, cellDistance, gridDims (Fase 9)
     avatarStorage.ts      — CRUD de avatares em IndexedDB grimorio-avatars (Fase 6)
@@ -1321,11 +1410,13 @@ src/
     Characters/           — Fichas D&D 5e (Fase 6 — implementado)
       AvatarGallery/      — Upload/gestão de avatares (IDB grimorio-avatars)
       CharacterList/      — Grid de cards + navegação para CharacterSheet
-      CharacterSheet/     — Editor full-page: 6 sub-abas + rolador de dados
+      CharacterSheet/     — Editor full-page: 6 sub-abas (Básico/Combate/Perícias/Magias/Habilidades/Notas) + rolador de dados; `mode="player"` (Fase 15.3) esconde/trava campos do mestre e troca o rodapé por "✓ Concluir"
+      SpellCard/          — (Fase 15.3) SpellCardView (cartão de leitura) e formulário de magia em grupos
+      SpellCompendium/    — (Fase 15.3) modal do compêndio SRD: busca, filtros, adicionar, atribuição CC-BY
     Session/              — Todos os componentes de sessão ao vivo:
       SessionLobby/       — Host: delega a MasterDashboard. Offline: botão abrir sessão + form entrada (guest). Não renderiza mais nada para role==='guest' (Fase 14 — GuestConnectedView/DiceRoller removidos, código morto após o layout unificado do SessionGuestShell)
       PlayerApp/          — (Fase 15.1) App do jogador em celular/tablet (montado sem WorldProvider): tela do código ou entrada direta por ?join=/sessão salva → SessionGuestShell
-      SessionGuestShell/  — Tela do jogador. PC (Fase 14): grid 3 colunas — PlayerSheetView, GuestBattleView, GuestSidePanel. Celular ≤767px (Fase 15): MobileShell com abas Mapa/Chat/Ficha/Caderno. Fase 15 também: CharacterPicker (personagem + PIN), PlayerSheetView (ficha completa), NotebookPanel + useNotebookDraft (caderno), useWakeLock, useIsMobile, tablePanels (PeersList/InitiativeList/LogFeed/RollsFeed/ChatPanel) e parts (peças comuns). Fase 15.2: DicePanel (painel de dados em portal, aberto pelo 🎲 da barra do mapa do jogador)
+      SessionGuestShell/  — Tela do jogador. PC (Fase 14): grid 3 colunas — PlayerSheetView, GuestBattleView, GuestSidePanel. Celular ≤767px (Fase 15): MobileShell com abas Mapa/Chat/Ficha/Caderno. Fase 15 também: CharacterPicker (personagem + PIN), PlayerSheetView (ficha completa), NotebookPanel + useNotebookDraft (caderno), useWakeLock, useIsMobile, tablePanels (PeersList/InitiativeList/LogFeed/RollsFeed/ChatPanel) e parts (peças comuns). Fase 15.2: DicePanel (painel de dados em portal, aberto pelo 🎲 da barra do mapa do jogador). Fase 15.3: SheetEditor (edição da própria ficha, `CharacterSheet` em `mode="player"`: inline no celular, overlay no PC) e PlayerSheetView com habilidades, magias com ▶ Conjurar e cadeado
       MasterDashboard/    — (Fase 15: + PinsSection, NotebooksPanel) (Fase 7) Painel do mestre: Peers (+ edição de HP/condição a qualquer momento — Fase 11), NpcSection (roster de NPCs — Fase 11), Iniciativa, Log
       AudioMixer/         — Mixer: Ambiência (crossfade) + SFX + import IDB + distribuição P2P chunked (Fase 8)
       BattleMap/          — (Fase 9) Canvas Konva: grid quadrado/hex, tokens, fog of war, régua — único sistema de mapa do app desde a Fase 11 (Mapa do Mundo removido)
