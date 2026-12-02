@@ -10,6 +10,11 @@ import { onSheetChange } from '../../../utils/sheetChangeEvents';
 import styles from './ChangesPanel.module.css';
 
 const CONFLICT_QUESTION = 'Este campo mudou depois. Desfazer mesmo assim?';
+const CONTENT_UNAVAILABLE = 'Conteúdo do livro não carregou; tente de novo em instantes.';
+
+function needsContent(path: string): boolean {
+  return path === 'level' || path.startsWith('build') || path.startsWith('inventory');
+}
 
 function formatTime(iso: string): string {
   const d = new Date(iso);
@@ -57,8 +62,10 @@ export function ChangesPanel({ worldId }: { worldId: string }) {
     try {
       const current = await loadCharacterDB(entry.characterId);
       if (!current) { setError('Personagem não encontrado.'); return; }
-      if (revertChange(current, change).conflict && !window.confirm(CONFLICT_QUESTION)) return;
       const content = await loadMasterContent(worldId);
+      // Sem o livro a calculadora não roda: desfazer nível/escolhas/itens deixaria os números velhos
+      if (!content && current.build && needsContent(change.path)) { setError(CONTENT_UNAVAILABLE); return; }
+      if (revertChange(current, change).conflict && !window.confirm(CONFLICT_QUESTION)) return;
       // Lê de novo dentro da fila: o jogador pode ter gravado enquanto o aviso estava aberto
       const saved = await patchCharacterDB(entry.characterId, stored => {
         const { result } = revertChange(stored, change);

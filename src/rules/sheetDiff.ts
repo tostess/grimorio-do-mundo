@@ -8,7 +8,7 @@ import {
   type Feature, type InventoryItem, type Skill5e, type Spell, type SpellSlotLevel,
 } from '../types/character.ts';
 import {
-  getBackground, getClass, getFeat, getFeature, getRace, getSubclass, getSubrace, type Content,
+  getBackground, getClass, getFeat, getFeature, getItem, getRace, getSubclass, getSubrace, type Content,
 } from './content.ts';
 import { readOverrideField, writeOverrideField } from './engine.ts';
 import { overrideLabel } from './overrides.ts';
@@ -425,7 +425,9 @@ function skillName(id: Skill5e): string {
 
 export function diffSheets(before: Character, after: Character, content: Content | null): SheetChange[] {
   const out: SheetChange[] = [];
-  const calc = after.build !== null;
+  // Ao ligar as escolhas (build null → ficha) os números mudam de uma vez sem causa visível:
+  // aí eles também viram linha, cada uma com seu desfazer
+  const calc = before.build !== null && after.build !== null;
   const push = (path: string, label: string, b: unknown, a: unknown, kind: SheetChangeKind = 'edit') => {
     out.push({ id: path, path, label, before: snapshot(b), after: snapshot(a), kind });
   };
@@ -508,7 +510,9 @@ export function diffSheets(before: Character, after: Character, content: Content
     if (!prev) continue;
     if (prev.qty !== it.qty) push(`inventory:${it.id}:qty`, `${it.name}: quantidade ${prev.qty} → ${it.qty}`, prev.qty, it.qty, 'counter');
     if (prev.equipped !== it.equipped) {
-      push(`inventory:${it.id}:equipped`, `${it.equipped ? 'Equipado' : 'Desequipado'}: ${it.name}`, prev.equipped, it.equipped, 'counter');
+      // Armadura e escudo mudam a CA: ficam visíveis por padrão; arma e o resto são contador de jogo
+      const kind: SheetChangeKind = content && getItem(content, it.itemId)?.armor ? 'edit' : 'counter';
+      push(`inventory:${it.id}:equipped`, `${it.equipped ? 'Equipado' : 'Desequipado'}: ${it.name}`, prev.equipped, it.equipped, kind);
     }
   }
 

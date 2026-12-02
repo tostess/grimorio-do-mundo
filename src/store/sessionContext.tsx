@@ -781,7 +781,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         // Lido aqui dentro: o mestre pode ter mexido no cadeado enquanto este pedido esperava
         const next = applyPlayerSheetUpdate(stored, msg.sheet, sheetUnlockedRef.current[characterId] ?? false);
         if (!next) { invalid = true; return null; }
-        captured.before = stored;
+        captured.before = structuredClone(stored);
         return content && next.build ? applyBuild(next, content) : next;
       });
       if (!saved) {

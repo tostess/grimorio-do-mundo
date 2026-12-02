@@ -203,3 +203,31 @@ test('revert de caminho desconhecido não mexe na ficha', () => {
   const out = revertChange(c, { id: 'x', path: 'nada:aqui', label: '', before: 1, after: 2, kind: 'edit' });
   assert.deepEqual(out.result, c);
 });
+
+test('ligar as escolhas: os números calculados também viram linha', () => {
+  const before = free({ level: 3, hpMax: 10, armorClass: 10 });
+  const after = applyBuild(makeChar({ classId: 'fighter', baseAbilities: abilities({ con: 14 }) }, { level: 3 }), content);
+  const changes = diffSheets(before, after, content);
+  const paths = changes.map(c => c.path);
+  assert.ok(paths.includes('build'));
+  assert.ok(paths.includes('hpMax'), paths.join(', '));
+  const hp = changes.find(c => c.path === 'hpMax')!;
+  assert.equal(revertChange(after, hp).result.hpMax, 10);
+});
+
+test('equipar armadura ou escudo é edit; arma é contador', () => {
+  const chain = inv('i1', 'chain-mail', { name: 'Cota de Malha', equipped: false });
+  const shield = inv('i2', 'shield', { name: 'Escudo', equipped: false });
+  const sword = inv('i3', 'longsword', { name: 'Espada Longa', equipped: false });
+  const before = free({ inventory: [chain, shield, sword] });
+  const equip = (i: number) => {
+    const inventory = before.inventory.map((it, k) => (k === i ? { ...it, equipped: true } : it));
+    return diffSheets(before, { ...before, inventory }, content)[0];
+  };
+  assert.equal(equip(0).kind, 'edit');
+  assert.equal(equip(1).kind, 'edit');
+  assert.equal(equip(2).kind, 'counter');
+  // sem conteúdo não dá para saber: contador
+  const noContent = diffSheets(before, { ...before, inventory: [{ ...chain, equipped: true }, shield, sword] }, null)[0];
+  assert.equal(noContent.kind, 'counter');
+});
