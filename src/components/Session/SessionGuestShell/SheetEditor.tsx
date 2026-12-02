@@ -17,7 +17,7 @@ interface Props {
 
 // Edição da própria ficha. No celular ocupa a aba Ficha; no PC abre por cima da tela (a coluna da ficha é estreita).
 export function SheetEditor({ sheet, live, onClose }: Props) {
-  const { editMySheet } = useSessionStore();
+  const { session, editMySheet, dismissSheetNotice } = useSessionStore();
   const isMobile = useIsMobile();
 
   const { hpCurrent, hpTemp, conditions } = live;
@@ -44,9 +44,18 @@ export function SheetEditor({ sheet, live, onClose }: Props) {
     return () => document.removeEventListener('keydown', onKey);
   }, [isMobile, onClose]);
 
+  // O editor cobre a faixa de avisos da ficha: o aviso de conflito ("o mestre prevalece") tem de aparecer aqui
   const body = (
-    <CharacterSheet character={character} onChange={handleChange} onBack={onClose}
-      mode="player" backLabel="✓ Concluir" />
+    <>
+      {session.sheetNotice && (
+        <div className={styles.notice} role="status">
+          <span>{session.sheetNotice}</span>
+          <button type="button" className={styles.noticeClose} aria-label="Fechar aviso" onClick={dismissSheetNotice}>✕</button>
+        </div>
+      )}
+      <CharacterSheet character={character} onChange={handleChange} onBack={onClose}
+        mode="player" backLabel="✓ Concluir" />
+    </>
   );
 
   if (isMobile) return <div className={styles.inline}>{body}</div>;

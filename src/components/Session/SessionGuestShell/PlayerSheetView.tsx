@@ -7,6 +7,7 @@ import {
 import type { AssignedCharacter } from '../../../types/session';
 import type { PlayerSheet } from '../../../session/playerSheet';
 import { spellCastRolls, freeSlotLevels } from '../../../session/spellCast';
+import { SHEET_LOCKED_NOTICE } from '../../../session/sheetSync';
 import { SpellCardView } from '../../Characters/SpellCard/SpellCard';
 import { initials, CollapsibleSection, DiceRoller } from './parts';
 import { SheetEditor } from './SheetEditor';
@@ -49,8 +50,12 @@ export function PlayerSheetView() {
   const [castLevel, setCastLevel] = useState(1);
   const [castRitual, setCastRitual] = useState(false);
 
-  // O mestre travou a ficha com o editor aberto: fecha (a faixa "O mestre travou a ficha." vem do store)
-  useEffect(() => { if (!unlocked) setEditing(false); }, [unlocked]);
+  // O mestre travou a ficha com o editor aberto: fecha e avisa. O store só avisa quando descarta uma edição;
+  // sem nada perdido, o editor sumiria sem explicação
+  const [lockedWhileEditing, setLockedWhileEditing] = useState(false);
+  useEffect(() => {
+    if (!unlocked && editing) { setEditing(false); setLockedWhileEditing(true); }
+  }, [unlocked, editing]);
   useEffect(() => { if (sheetSaving) setEverSaved(true); }, [sheetSaving]);
 
   if (!summary) {
@@ -197,11 +202,17 @@ export function PlayerSheetView() {
             <span className={styles.lockState}>{unlocked ? '🔓 Edição liberada' : '🔒 Travada pelo mestre'}</span>
             {everSaved && <span className={styles.saveState} role="status">{sheetSaving ? 'Salvando…' : 'Salvo'}</span>}
             {unlocked && (
-              <button type="button" className={`btn btn-sm ${styles.editBtn}`} onClick={() => setEditing(true)}>
+              <button type="button" className={`btn btn-sm ${styles.editBtn}`} onClick={() => { setLockedWhileEditing(false); setEditing(true); }}>
                 ✏️ Editar ficha
               </button>
             )}
           </div>
+          {lockedWhileEditing && session.sheetNotice !== SHEET_LOCKED_NOTICE && (
+            <div className={styles.notice} role="status">
+              <span>{SHEET_LOCKED_NOTICE}</span>
+              <button type="button" className={styles.noticeClose} aria-label="Fechar aviso" onClick={() => setLockedWhileEditing(false)}>✕</button>
+            </div>
+          )}
           {session.sheetNotice && (
             <div className={styles.notice} role="status">
               <span>{session.sheetNotice}</span>
