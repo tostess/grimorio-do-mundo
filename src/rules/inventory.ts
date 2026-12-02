@@ -117,7 +117,7 @@ export function equipmentWarnings(char: Character, content: Content | null): str
     const armor = item?.armor;
     if (!item || !armor) continue;
     if (armor.strMin > 0 && char.abilities.str < armor.strMin) {
-      out.push(`${item.name} exige Força ${armor.strMin} (você tem ${char.abilities.str}): deslocamento −3 m.`);
+      out.push(`${item.name} exige Força ${armor.strMin} (você tem ${char.abilities.str}): deslocamento −10 pés.`);
     }
     if (armor.stealthDisadvantage) out.push(`${item.name}: desvantagem em Furtividade.`);
   }

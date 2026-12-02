@@ -20,12 +20,15 @@ import { addAudioDB, type AudioMeta } from '../utils/audioStorage';
 import { addMapImageDB, getMapImageDB } from '../utils/mapStorage';
 import {
   upsertSessionDB, loadCharactersDB, loadNotebooksDB, upsertNotebookDB, loadCharacterDB, patchCharacterDB,
+  addSheetChangeEntryDB,
 } from '../utils/storageDB';
+import { emitSheetChange } from '../utils/sheetChangeEvents';
+import { diffSheets, type SheetChangeEntry } from '../rules/sheetDiff';
 import { emitCharacterSaved, onCharacterSaved } from '../utils/characterEvents';
 import { onCustomContentChanged } from '../utils/customContentEvents';
 import { getCustomLibrary } from '../utils/customContentStore';
 import { parseContentLibrary } from '../session/contentLibrary';
-import { emptyContent, type ContentData } from '../rules/content';
+import { emptyContent, type Content, type ContentData } from '../rules/content';
 import { loadAvatars, makeAvatarThumb, type AvatarEntry } from '../utils/avatarStorage';
 import { toAssignedCharacter } from '../utils/assignedCharacter';
 import { createPinGuard } from '../session/pin';
@@ -700,6 +703,27 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     hostRef.current?.broadcast({ type: 'ASSIGN_CHARACTER', peerId, characterId: char.id, character });
   }, [_getSnapshot]);
 
+  // Registro de alterações (só o mestre vê): nunca vai ao snapshot nem a outro aparelho.
+  // Falha aqui não pode derrubar o salvamento da ficha, por isso não propaga.
+  const _recordSheetChanges = useCallback((worldId: string, before: Character, after: Character, content: Content | null) => {
+    try {
+      const changes = diffSheets(before, after, content);
+      if (changes.length === 0) return;
+      const entry: SheetChangeEntry = {
+        id: `chg_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`,
+        characterId: after.id,
+        characterName: after.name,
+        ts: new Date().toISOString(),
+        changes,
+        undone: [],
+      };
+      addSheetChangeEntryDB(worldId, entry).catch(console.warn);
+      emitSheetChange(worldId, entry);
+    } catch (err) {
+      console.warn('[Ficha] falha ao registrar a alteração:', err);
+    }
+  }, []);
+
   // SHEET_UPDATE (host): o personagem é sempre o do remetente; a política decide o que entra.
   // Toda mensagem tem resposta (SHEET_SAVED ou MY_SHEET), senão o "Salvando…" do celular não sai
   const _handleSheetUpdate = useCallback((
@@ -743,18 +767,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const current = versionNow();
       // Edição feita sobre uma versão velha: o mestre prevalece, o celular volta à guardada
       if (msg.baseVersion !== current) { await resendStored(); return; }
-      const unlocked = sheetUnlockedRef.current[characterId] ?? false;
       // Conteúdo do livro para recalcular (CA e ataques do que foi equipado). Sem ele, a calculadora
       // não roda: com conteúdo parcial ela apagaria os itens automáticos. O celular já recalculou antes de mandar.
       const content = await loadMasterContent(worldId);
       let stale = false;
       let invalid = false;
+      // A ficha guardada antes desta gravação: base do registro de alterações
+      const captured: { before: Character | null } = { before: null };
       const saved = await patchCharacterDB(characterId, stored => {
         if (stored.worldId !== worldId) return null;
         // O mestre gravou enquanto este pedido esperava a fila (a versão já mudou)
         if (versionNow() !== current) { stale = true; return null; }
-        const next = applyPlayerSheetUpdate(stored, msg.sheet, unlocked);
+        // Lido aqui dentro: o mestre pode ter mexido no cadeado enquanto este pedido esperava
+        const next = applyPlayerSheetUpdate(stored, msg.sheet, sheetUnlockedRef.current[characterId] ?? false);
         if (!next) { invalid = true; return null; }
+        captured.before = stored;
         return content && next.build ? applyBuild(next, content) : next;
       });
       if (!saved) {
@@ -770,11 +797,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (playerSheetDiffers(saved, msg.sheet)) await _sendMySheet(target(), saved, { avatars });
       _refreshAssigned(saved, avatars);
       emitCharacterSaved(saved, 'player');
+      if (captured.before) _recordSheetChanges(worldId, captured.before, saved, content);
     } catch (err) {
       console.warn('[Ficha] falha ao gravar a ficha do jogador:', err);
       await refuse();
     }
-  }), [_sendMySheet, _refreshAssigned]);
+  }), [_sendMySheet, _refreshAssigned, _recordSheetChanges]);
 
   const openSession = useCallback((options: OpenSessionOptions = {}): string => {
     hostRef.current?.destroy();

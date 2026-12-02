@@ -356,7 +356,8 @@ function applyLocked(stored: Character, src: Rec): Character {
       const inc = items.get(it.id);
       if (!inc) continue;
       if (inc.equipped !== undefined) it.equipped = bool(inc.equipped);
-      if (inc.qty !== undefined) {
+      // Quantidade inalterada não é validada: um valor guardado fora da faixa não trava a troca de equipado
+      if (inc.qty !== undefined && inc.qty !== it.qty) {
         const qty = num(inc.qty, 0, QTY_MAX);
         if (qty < it.qty) it.qty = qty;
       }

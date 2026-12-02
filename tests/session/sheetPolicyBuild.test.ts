@@ -63,6 +63,17 @@ test('travada: diminuir a quantidade vale; aumentar é ignorado (fica a guardada
   assert.equal(up.inventory[0].equipped, true);
 });
 
+test('travada: quantidade guardada fora da faixa e inalterada não recusa a troca de equipado', () => {
+  const s = stored();
+  s.inventory[0].qty = -3;
+  const out = applyPlayerSheetUpdate(s, incoming(s, {
+    inventory: [{ ...s.inventory[0], equipped: true }, s.inventory[1]],
+  }), false, NOW);
+  assert.ok(out);
+  assert.equal(out.inventory[0].equipped, true);
+  assert.equal(out.inventory[0].qty, -3);
+});
+
 test('travada: item novo, nome, notas e moedas são ignorados', () => {
   const s = stored();
   const out = applyPlayerSheetUpdate(s, incoming(s, {

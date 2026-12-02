@@ -84,7 +84,7 @@ test('equipmentWarnings: Força mínima, Furtividade e sintonia', () => {
     inventory: [inv('a', 'chain-mail'), inv('r', 'ring-of-protection', { attuned: true })],
   });
   assert.deepEqual(equipmentWarnings(char, content), [
-    'Cota de Malha exige Força 13 (você tem 12): deslocamento −3 m.',
+    'Cota de Malha exige Força 13 (você tem 12): deslocamento −10 pés.',
     'Cota de Malha: desvantagem em Furtividade.',
   ]);
   const strong = { ...char, abilities: abilities({ str: 13 }) };
