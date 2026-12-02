@@ -224,12 +224,13 @@ relações de eventos, gerador de NPC) ficam como sub-itens posteriores. A integ
 - [x] Build verificado: `npm run build` passou (01/07/2026)
 
 #### Próxima sessão
-- Fase 15 (Jogador no Celular) concluída em 30/11/2026, Fase 15.1 (Celular e tablet só como jogador), Fase 15.2 (Painel de dados do jogador e aba Rolagens) e Fase 15.3 (Ficha editável, magias e rolagens com nome) concluídas em 01/12/2026, todas no branch `feat/jogador-mobile` — **ainda não integrado à `main`** (aguarda o usuário escolher: merge local, PR ou manter). Testes locais pelo usuário em andamento (`npx vite --host` → PC + celular na mesma rede).
+- Fase 15 (Jogador no Celular) concluída em 30/11/2026, Fase 15.1 (Celular e tablet só como jogador), Fase 15.2 (Painel de dados do jogador e aba Rolagens) e Fase 15.3 (Ficha editável, magias e rolagens com nome) concluídas em 01/12/2026 e Fase 16 (Ficha interativa, conteúdo do livro e registro de alterações) concluída em 02/12/2026, todas no branch `feat/jogador-mobile` — **ainda não integrado à `main`** (aguarda o usuário escolher: merge local, PR ou manter). Testes locais pelo usuário em andamento (`npx vite --host` → PC + celular na mesma rede).
 - **Próximas etapas em aberto:**
   1. **Mestre editar o caderno dos jogadores** — design proposto em 01/12/2026, **aguardando aprovação** (ver "Proposta pendente" no fim da Fase 15)
   2. Teste em aparelhos reais (celulares dos jogadores + PC do mestre na mesma rede) — o fluxo foi verificado em celular/tablet emulado no Chrome, não em hardware
   3. Livro do Jogador em PDF, adiado — ver "Adiado" na Fase 15
-  4. Pendências menores da revisão final da Fase 15 (lista na própria fase)
+  4. Pendências menores da revisão final da Fase 15 e da Fase 16 (listas nas próprias fases)
+  5. **Próximo passo natural: criação guiada de personagem** (assistente passo a passo que monta o `build` — fora do escopo da Fase 16; a calculadora, o `Picker` e a biblioteca já existem)
   5. **Futuro — tela de seleção mestre/jogador** na abertura do app (substitui a decisão só pelo aparelho da Fase 15.1; o ponto de entrada já está isolado em `main.tsx`)
 
 #### Worldbuilding Avançado (posterior — manter como pendente)
@@ -1014,6 +1015,85 @@ e o jogador edita a própria ficha quando o mestre libera um cadeado (🔒/🔓 
 - Celular: `PlayerSheetView` cresceu (extrair `SpellRow`/`useSpellCast`); o editor reinicia seções recolhidas e esconde a faixa de status durante a edição; campos numéricos esvaziados voltam a 0 (pré-existente); conjuração é descartada em silêncio se já não há espaço livre
 - Ainda sem teste em aparelhos reais; sem compêndio de talentos, raças ou itens; crítico automático, rolagem secreta e fórmulas favoritas fora do escopo
 
+### ✅ Fase 16 — Ficha interativa, conteúdo do livro e registro de alterações — CONCLUÍDA (02/12/2026)
+
+**Design:** `docs/superpowers/specs/2026-12-02-ficha-interativa-design.md` · **Plano:** `docs/superpowers/plans/2026-12-02-ficha-interativa.md`
+
+**Motivação:** a ficha era um formulário: o jogador digitava PV, CA e bônus de ataque à mão, e nada acompanhava
+classe, raça, nível ou equipamento. Agora o jogador (e o mestre) escolhe classe/raça/antecedente/nível/equipamento e a
+ficha calcula sozinha, mas todo número continua editável (✎) e o app avisa quando o cálculo muda (❗). O mestre vê o
+que os jogadores mudaram e desfaz. Mesmo branch `feat/jogador-mobile`, ainda sem integrar à `main`.
+
+#### 1. Calculadora (`src/rules/`, regras puras, 100% testadas)
+- [x] `Character` ganha `build` (classe/subclasse/raça/sub-raça/antecedente, atributos-base, aumentos por nível, talentos, escolhas de habilidade, perícias da classe, `raceAbilityChoices` do meio-elfo, `autoProfs`), `inventory`, `coins` (pc/pp/pe/po/pl) e `overrides`; `Attack.source`/`versatileDamage`, `Feature.autoId`, `ClassResource.autoId` marcam o que é automático. `normalizeCharacter` completa fichas antigas
+- [x] `engine.ts`: `computeDerived`/`applyBuild` — PV, CA (leve/média/pesada/escudo, Defesa sem Armadura de Bárbaro e Monge, Estilo de Luta Defesa), iniciativa, deslocamento, proficiência, atributos finais (raça + sub-raça + aumentos, teto 20), espaços de magia, CD e ataque mágico, recursos de classe (11), ataques automáticos por arma equipada (Acuidade, versátil, arremesso, Arquearia, Duelismo), habilidades por nível/raça/antecedente/talento, proficiências, Especialização, peso e sintonia. `applyBuild` sem `build` devolve a mesma ficha
+- [x] `overrides.ts`: `setOverride`, `commitOverride`, `recalc`, `keep`, `sheetAlerts`, `overrideLabel`, `normalizeOverrideText`. Ajuste = valor no campo + `overrides[key].autoAck` (o cálculo que o usuário já viu); ❗ = o cálculo de agora difere do `autoAck` **e** do valor atual
+- [x] `migrate.ts` (`migrateToBuild`): ficha antiga vira escolhas + ajustes sem mudar nenhum número; `names.ts` casa nomes com forma feminina ("Ladina", "Meio-elfa")
+- [x] `progression.ts`: `subclassLevel`, `asiLevels`, `levelUpSummary`
+
+#### 2. Conteúdo do SRD 5.1 em pt-BR (`src/data/srd/`)
+- [x] `srdCore.json`: **12 classes, 12 subclasses, 322 habilidades, 9 raças, 4 sub-raças, 38 traços, 1 antecedente (Acólito), 1 talento (Agarrador)**; `srdItems.json`: **599 itens** (37 armas, 13 armaduras/escudo, equipamento, ferramentas, montarias e **362 itens mágicos**); mais as 319 magias da Fase 15.3. Peso em kg, distâncias em metros nos textos. Dois chunks à parte (~300 KB e ~440 KB) via `loadSrdContent()`, baixados só quando a ficha precisa
+- [x] `ContentData`/`Content` (`content.ts`): `buildContent(srd, custom)` mescla SRD + biblioteca própria (id próprio igual ao do SRD é descartado); a chave do `byId` é `tipo:id` porque "shield" é magia e item. `useContent()` devolve `null` até TUDO carregar (um conteúdo parcial faria `applyBuild` apagar itens da ficha)
+
+#### 3. Biblioteca própria do mestre
+- [x] Tabela SQLite `custom_content`; tela "📚 Biblioteca" em Fichas (Subclasses, Raças, Sub-raças, Antecedentes, Talentos, Itens, Magias). Validação pura em `src/session/contentLibrary.ts` (`parseContentLibrary`: qualquer defeito rejeita tudo; ≤ 500 por tipo, ≤ 3 MB)
+- [x] Protocolo `CONTENT_LIBRARY { data }`: o host manda a biblioteca ao jogador **antes** de `MY_SHEET` e a cada mudança; o jogador só monta conteúdo depois que ela chega (`contentStatus`: `ready`/`loading`/`unavailable`)
+- [x] Não existem classes próprias (só subclasses); excluir conteúdo próprio não mexe nas fichas que o usam (ids órfãos ficam como estão)
+
+#### 4. Ficha interativa (mestre e jogador, mesmo `CharacterSheet`)
+- [x] Básico (`BuildPanel`): seletores de classe, subclasse (a partir do nível em que o conteúdo concede), raça, sub-raça, antecedente, nível + "⬆ Subir de nível" (resumo: PV, proficiência, habilidades novas, espaços, recursos, aumento de atributo), +1 em dois atributos do meio-elfo, perícias da classe, tabela de atributos (base/raça/aumento/total) e aumentos por nível (+2, +1/+1 ou talento). `Picker` com busca sem acento e descrição antes de escolher; selo "Próprio" para conteúdo do mestre
+- [x] ✎ ao ajustar um valor calculado à mão (PV, CA, iniciativa, deslocamento, proficiência, atributos, CD, ataque mágico, espaços, máximo de recurso, bônus e dano de ataque); janela "Calculado agora: X · Seu valor: Y" com [Recalcular (X)] e [Manter Y]. ❗ + faixa "N valores ajustados à mão ficaram diferentes do cálculo" com "Revisar todos"
+- [x] Habilidades automáticas com selo de origem e descrição; opções (Estilo de Luta, Especialização, Metamagia) com seletor; recursos com −/+ e máximo ajustável
+- [x] Ficha antiga (`build === null`) abre sem alerta, com a faixa "Esta ficha ainda não usa o cálculo automático." e o botão "Ativar cálculo automático" (nada converte sozinho). Ficha nova nasce com `build`
+- [x] `applyBuild` roda ao abrir a ficha quando o conteúdo chega (só grava se mudou)
+
+#### 5. Equipamento
+- [x] Aba 🎒 (`TabEquipamento`): catálogo com filtro de categoria, "Item livre", quantidade, Equipar, Sintonizar (máx. 3), notas, peso total (kg), moedas e avisos ("exige Força N: deslocamento −3 m", "desvantagem em Furtividade", sintonia). Equipar armadura/escudo tira a outra; arma equipada vira ataque automático (rola "Espada Longa — ataque"/"— dano"); armadura muda a CA
+- [x] Jogador: seção "🎒 Equipamento" na ficha — **vale com a ficha travada** (equipar/desequipar e diminuir quantidade). Moedas e o resto só liberado
+- [x] Política (`sheetPolicy.ts`): travada aceita também `inventory[].equipped` e queda de `qty`; liberada aceita `build`, `inventory`, `coins`, `overrides` (validados: faixas, ids, limites; `Attack.source`/`autoId` preservados para não duplicar automáticos)
+
+#### 6. Registro de alterações com desfazer
+- [x] Tabela SQLite `sheet_changes` (últimas 200 por personagem); botão 📋 na `ConnectionBar` abre o `ChangesPanel` (só o mestre vê). `diffSheets`/`revertChange` em `src/rules/sheetDiff.ts` (puros): linhas como "Nível: 5 → 6", "Classe: Guerreiro → Clérigo", "Item adicionado: Adaga", "PV máximo: ajustado 77 (auto 51)"; contadores de jogo (espaços gastos, recursos, equipado) agrupados e ocultos por padrão
+- [x] ↩ Desfazer devolve o campo ao valor de antes, roda `applyBuild` e o celular recebe a versão do mestre; conflito (campo mudou depois) pede confirmação; linha vira "desfeito" (persistido). "Escolhas da ficha ativadas" desfaz tudo o que a calculadora escreveu (`build:activate`). Sem o conteúdo do livro carregado o desfazer de nível/build/item é recusado
+- [x] Edições do próprio mestre não entram; decisões Recalcular/Manter entram
+
+#### 7. Mundo-demo (Vháleth)
+- [x] Os 5 PCs ganham `build` do SRD (Guerreiro/humano, Ladina/meio-elfa, Bardo/humano, Paladina/humana + Acólito, Feiticeira/humana), aumento de atributo no nível 4, perícias da classe, estilo de luta/Especialização/Metamagia, inventário do catálogo (armas e armadura **equipadas**) e moedas. Ataques manuais que repetiam arma equipada saíram (Ataque Furtivo, Punição Divina e Raio de Gelo continuam manuais). Recursos manuais que repetiam automáticos saíram
+- [x] `WorldSelector.handleLoadDemoWorld` carrega `loadSrdContent()` e passa o conteúdo a `createDemoCharacters(srdSpells, content)`, que grava as fichas **já calculadas**. Números que a calculadora não alcança viram ajuste explícito (`computeDemoSheet`): só a Ladina (conjura pela Trapaceira Arcana, fora do SRD → CD, ataque mágico e espaços de 1º círculo com ✎); PV da Feiticeira 33 → 32 e CAR da Paladina 15 → 16 para bater com o cálculo. `DEMO_WORLD_ID` foi para `demoIds.ts` (testável sem carregar o mundo)
+- [x] `tests/data/demoCharacters.test.ts`: 5 PCs de nível 5 com classe; sem alertas com o SRD real; recalcular não muda nada; sem ataque duplicado; só a Ladina tem ajustes
+
+**Nota legal (SRD apenas):** todo o conteúdo oficial vem do **SRD 5.1 (CC-BY 4.0)**, traduzido para pt-BR (atribuição em `src/data/SRD-CREDITS.md` e no rodapé do compêndio). **Não está no app** (por direito autoral): as 11 classes e subclasses do Livro do Jogador fora do SRD (cada classe só tem uma subclasse: Campeão, Mão Aberta, Devoção…), raças como Tiefling variante/Genasi/etc., antecedentes e talentos do Livro do Jogador além de Acólito e Agarrador, e as ~42 magias do Livro do Jogador fora do SRD. O mestre cadastra o que falta na Biblioteca; as subclasses do demo (Mestre de Batalha, Trapaceira Arcana…) são texto livre, sem automação.
+
+#### Testes
+- `npm test` — 345 testes (regras puras de `src/session/`, `src/rules/` e `src/data/`)
+
+#### Verificado (02/12/2026) — `playwright-core` + Chrome do sistema (fora do projeto), mestre 1400×900 com o mundo-demo Vháleth, Alaric (1111) em iPhone 13 emulado — 43/43
+1. Demo: as 5 fichas abrem sem ❗ (✎ só nos 3 campos da Ladina); Espada Longa do Alaric aparece uma vez; ficha antiga (Rei Aldric) abre sem alerta e ativar não cria ❗
+2. Biblioteca: o mestre cadastra "Domínio da Aurora Pálida" (Clérigo) e ela aparece com selo "Próprio" no seletor de subclasse do celular
+3. Celular (ficha liberada): trocar classe para Clérigo e raça para Anão muda PV (44 → 43), deslocamento (30 → 25) e os espaços de 1º círculo (0 → 4); ajuste de PV à mão mostra ✎
+4. Subir de nível 5 → 6: janela de resumo, ❗ em PV máximo e espaços de 3º círculo; "Revisar todos" com [Recalcular (X)]/[Manter Y]; Manter deixa o ✎, Recalcular volta ao automático; botões ≥ 44 px
+5. Adicionar Espada Curta do catálogo e equipar → ataque automático no Combate; na ficha, o toque rola "Espada Curta — ataque" e "— dano" em Rolagens
+6. Ficha travada: tirar a Cota de Malha baixa a CA 18 → 12 e equipar devolve 18
+7. Registro: "Nível: 5 → 6", "Classe: Guerreiro → Clérigo", "Item adicionado: Espada Curta", "PV máximo: ajustado 66 (auto 51)"; Desfazer marca "desfeito" e o celular volta ao PV de antes
+8. 360 px: ficha do jogador, as 6 abas do editor (Básico, Combate, Perícias, Magias, Habilidades, Equipamento), seletor (tela cheia), janela de nível e janela do ✎ sem rolagem lateral; campos com 16 px; zero erros de console/página
+
+**Rulings (decisões do executor, sem aprovação prévia — custo se erradas listado no ledger):**
+- Executado no branch `feat/jogador-mobile` já existente e sem perguntas (pedido explícito do usuário); design e plano escritos a partir das decisões do executor, sem portão de aprovação
+- Com a calculadora ligada, o registro anota só as **causas** (nível, classe, item, aumento, ajuste), não cada número derivado; desfazer a causa recalcula os derivados
+- T4 absorveu pendências do motor: ❗ suprimido quando o cálculo novo já igual ao valor atual; escolha de +1 em dois atributos do meio-elfo; desmarcar proficiência que a própria calculadora marcou (`autoProfs`); Defesa +1 CA; notas do usuário em ataque automático preservadas
+- T5: leitura de trava dentro do callback de `patchCharacterDB`, checagem de `qty` só quando muda, aviso de Força "−10 pés" em metros
+- Conteúdo do host para recalcular vem de `loadMasterContent(worldId)` (módulo, não ref de componente)
+- Demo: preferiu-se ajustar o dado (PV da Feiticeira, CAR da Paladina) a deixar ✎ sem motivo; só a Ladina mantém ajustes, por um motivo real
+
+**Desvios:** o registro mostra "PV máximo: ajustado …" (ajuste) e "Nível: 5 → 6" (causa), não "PV máximo: 43 → 51" como linha própria (ruling acima); mudar a classe no celular não limpa o texto antigo de subclasse ("Mestre de Batalha" continua no cabeçalho, marcado como texto antigo)
+
+**Pendências (menores, da revisão por tarefa, não corrigidas):**
+- Motor: `applyBuild` descarta automáticos quando classe/item não resolve (nunca chamar sem conteúdo carregado); migração marca perícias/salvaguardas de classe, raça e antecedente (muda bônus); `autoProfs` da ficha migrada começa vazio (nunca desmarca as antigas); +1×2 do meio-elfo antigo migra como ajuste de atributo; Duelismo não confere a outra mão; Especialização detectada por substring do id; bônus +N de itens mágicos, Pau pra Toda Obra/Atleta Notável na iniciativa e Primal Champion fora do cálculo; classe sem espaços zera `spellSlots` (o ajuste cobre, como na Ladina)
+- Conteúdo: armas de Alto Elfo, +1×2 do meio-elfo e seletor de ancestralidade dracônica sem dado estruturado; invocações do Bruxo com `choose: 8`; dano líquido ''; listas sem `maxLength`; nome vazio na biblioteca dá erro genérico; `SpellCard` com limites fixos; biblioteca inválida na primeira carga deixa o conteúdo do jogador `null` (a ficha mostra "Conteúdo do mestre não carregou"); "Carregando biblioteca…" sem fim em falha repetida; ids órfãos ao excluir; biblioteca inteira reenviada a cada gravação
+- UI: `CharacterSheet.tsx` com ~830 linhas; campos de nível/base restauram o valor ao esvaziar; faixa ❗ usa singular para N = 1; rótulos "Manter" por heurística
+- Registro: conflito de `build:activate` só olha o `build` (edições posteriores de campos calculados são sobrescritas, intenção explícita do mestre); desfazer marca "desfeito" mesmo se a reversão não mudou nada; flag `undone` não atômica; evento emitido mesmo se a gravação falhar; item re-adicionado entra no fim da lista
+- Ainda sem teste em aparelhos reais; sem criação guiada de personagem, multiclasse na interface, regras de 2024, compêndio de talentos/itens além do SRD ou carga com penalidade
+
 ---
 
 ## Regras de Negócio
@@ -1083,6 +1163,7 @@ veem a mesma coisa, rotulada simplesmente "🗺️ Mapa" nas duas UIs.
 - Todas as mensagens são tipadas via discriminated union `SessionMessage` em `src/net/protocol.ts`.
 - Fluxo de rolagem: jogador digita `1d20+5` ou monta a rolagem no `DicePanel` (Fase 15.2) → `parseDiceRoll()` (sessão) ou `rollDice()` (ficha) no cliente → exibe localmente → envia `DICE_ROLL` via canal P2P → host faz broadcast → aparece no log do painel do mestre.
 - **Mensagens da ficha (Fase 15.3):** `MY_SHEET { sheet, version, avatarOmitted?, reason? }` (host → dono: ao entrar e reenviado após edição do mestre, recusa ou correção — PV e condições não reenviam, chegam por `HP_UPDATE`/`CONDITION_CHANGE`; a imagem do avatar só vai na entrada ou quando o avatar muda), `SHEET_LOCK { unlocked }` (host → dono: ao trocar o cadeado e após `MY_SHEET` na entrada), `SHEET_UPDATE { sheet, baseVersion, rev }` (dono → host) e `SHEET_SAVED { rev, version }` (host → dono). Todas só entre o host e o dono — nunca em broadcast nem no snapshot. `DICE_ROLL.label?` carrega o rótulo da rolagem.
+- **Biblioteca de conteúdo (Fase 16):** `CONTENT_LIBRARY { data: ContentData }` (host → dono: ao entrar, **antes** de `MY_SHEET`, e a cada mudança da biblioteca do mundo; o guest valida com `parseContentLibrary` e mantém a anterior se vier inválida). Fora do snapshot e do broadcast; `SessionState.customContent` fica `null` até chegar e o jogador só monta o conteúdo da calculadora depois disso.
 - Fluxo de dano: mestre digita valor no painel → `applyHp()` → `UPDATE_ENTRY` local + `HP_UPDATE` broadcast → guests aplicam via `onMessage` handler em `sessionContext.tsx`.
 - **Dois parsers de dado**: `parseDiceRoll` em `src/session/dice.ts` (sessão/log; reexportado por `sessionContext.tsx`; desde a Fase 15.2 aceita várias parcelas `2d6+1d8-1d4+3` e maior/menor `2d20kh1`/`2d20kl1`, até 100 dados e 20 parcelas; devolve `null` se a notação é recusada) e `rollDice` em `src/utils/dice.ts` (fichas, suporta `4d6kh3` keep-highest e lança exceção em notação inválida). Continuam separados; unificar é refactor futuro.
 
@@ -1137,6 +1218,7 @@ Os três caminhos convergem para o mesmo `JOIN_REQUEST` no protocolo.
 #### Fichas e Permissões de Guest
 - O guest enxerga e edita **apenas a própria ficha** (o personagem que escolheu na entrada). Recebe `MY_SHEET` (`PlayerSheet`: sem notas do mestre, PIN, mundo nem datas) ao entrar e reenviado após edição do mestre, recusa ou correção (PV e condições chegam por `HP_UPDATE`/`CONDITION_CHANGE`); nunca vê fichas de outros jogadores.
 - **Cadeado por ficha (Fase 15.3):** o mestre trava/libera a edição com o 🔒/🔓 do `PeersPanel` (padrão travado, salvo com a sessão). **Travada**, o jogador só mexe no que é jogo: espaços de magia gastos, contadores de recursos de classe (até o máximo guardado) e magias preparadas — e conjura (que gasta espaço). **Liberada**, edita a ficha toda pelo `SheetEditor`, **exceto** o que o mestre controla ao vivo e o que é privado: PV atuais/temporários, condições, exaustão, salvaguardas contra a morte, PIN, notas do mestre, avatar, id/mundo da ficha.
+- **Ficha interativa (Fase 16):** **travada** também permite equipar/desequipar item (`inventory[].equipped`) e **diminuir** quantidade (gastar poção, flecha) — vale com a ficha inteira travada, porque são jogo. **Liberada** também aceita `build`, `inventory`, `coins` e `overrides` (✎), validados pela política; os campos automáticos (`Attack.source`, `Feature.autoId`, `ClassResource.autoId`) são preservados. Cada gravação gera linhas no registro de alterações do mestre (📋, com desfazer).
 - A edição é uma **intenção** (`SHEET_UPDATE`): o host decide pela conexão (`getPeerInfo(from).characterId`, nunca por campo da mensagem), aplica `applyPlayerSheetUpdate` (valida tipos/limites; inválida = recusa e reenvio da ficha guardada), grava com `patchCharacterDB` e responde `SHEET_SAVED`. Em conflito, **o mestre prevalece** (`sheetVersion`): a edição atrasada é descartada e o jogador é avisado.
 - PV e condições continuam só do mestre (`applyHp`/`applyConditions`). `PLAYER_INTENT` segue como design futuro (ver "Integração Mundo ↔ Fichas ↔ Sessão").
 - O mestre cria fichas livremente; só as com PIN aparecem para os jogadores escolherem.
@@ -1349,11 +1431,23 @@ src/
     defaultState.ts       — Estado inicial da aplicação (createDefaultState)
     audioManifest.ts      — Manifesto de faixas bundled (CC0/CC-BY) com licença obrigatória (Fase 8)
     demoWorld.ts          — (Fase 12) createDemoWorldState(): AppState do mundo-demo "Vháleth"
-    demoCharacters.ts     — (Fase 12) createDemoCharacters(): as 8 fichas do mundo-demo
+    demoCharacters.ts     — (Fase 12) createDemoCharacters(srdSpells, content?): as 8 fichas do mundo-demo; com `content` os 5 PCs saem calculados (Fase 16)
     bestiary.ts           — (Fase 10 — implementado) 35 monstros SRD 5e com stat blocks
     srdSpells.json        — (Fase 15.3) as 319 magias do SRD 5.1 em pt-BR (CC-BY; ver SRD-CREDITS.md)
     srdSpells.ts          — (Fase 15.3) loadSrdSpells (import() dinâmico, chunk à parte), srdToSpell, normalizeSpellName, SRD_ATTRIBUTION
     SRD-CREDITS.md        — (Fase 15.3) atribuição CC-BY do SRD 5.1
+  data/srd/               — (Fase 16) Conteúdo do SRD 5.1 em pt-BR: srdCore.json (12 classes, 12 subclasses, 322 habilidades, 9 raças, 4 sub-raças, 38 traços, 1 antecedente, 1 talento), srdItems.json (599 itens, 362 mágicos) e index.ts (loadSrdContent: dois chunks sob demanda + magias)
+  data/demoIds.ts         — (Fase 16) DEMO_WORLD_ID/NAME (separado de demoWorld.ts para as fichas do demo serem testáveis)
+  rules/                  — (Fase 16) Calculadora de ficha, regras puras (importam com .ts; sem React/DOM, exceto useContent):
+    content.ts            — tipos do conteúdo (ContentClass/Subclass/Race/Item/…, ContentData, Content), buildContent, getClass/getItem/…
+    engine.ts             — computeDerived, applyBuild, readOverrideField/writeOverrideField
+    overrides.ts          — sheetAlerts, setOverride, commitOverride, recalc, keep, overrideLabel, normalizeOverrideText
+    migrate.ts / names.ts — migrateToBuild (ficha antiga → escolhas + ajustes), normalizeName/nameMatches (formas femininas)
+    progression.ts        — subclassLevel, asiLevels, levelUpSummary
+    inventory.ts          — newInventoryItem, setEquipped, decreaseQty, itemSummary, equipmentWarnings, peso, sintonia
+    sheetDiff.ts          — diffSheets/revertChange do registro de alterações
+    libraryOps.ts         — salvar/excluir subclasse, raça, sub-raça e simples na biblioteca própria
+    contentSource.ts / contentCache.ts / masterContent.ts / useContent.ts — qual biblioteca entra (mestre x jogador), identidade estável do Content, loadMasterContent (host) e o hook useContent/useContentStatus
   session/                — (Fase 15) Regras puras da sessão, sem React/PeerJS/DOM, testadas com node --test:
     pin.ts                — isValidPin, generatePin, createPinGuard (5 erros → 30 s)
     join.ts               — buildRoster, decideJoin, createSerialQueue
@@ -1387,7 +1481,9 @@ src/
     dateUtils.ts          — dateToAbsoluteDays, formatDuration, etc.
     storage.ts            — localStorage multi-mundo (legado, apenas leitura)
     db.ts                 — wa-sqlite singleton + _enqueue() FIFO
-    storageDB.ts          — CRUD async por entidade (worlds, states, checkpoints, characters, sessions, notebooks); `patchCharacterDB(id, fn)` (ler-mesclar-gravar numa fila — Fase 15.3)
+    storageDB.ts          — CRUD async por entidade (worlds, states, checkpoints, characters, sessions, notebooks, sheet_changes); `patchCharacterDB(id, fn)` (ler-mesclar-gravar numa fila — Fase 15.3)
+    customContentDB.ts / customContentStore.ts / customContentEvents.ts — (Fase 16) tabela custom_content, cache por mundo + fila serial (getCustomLibrary/updateCustomLibrary) e evento de mudança
+    sheetChangeEvents.ts  — (Fase 16) emitSheetChange: o painel 📋 mostra as linhas ao vivo
     characterEvents.ts    — (Fase 15.3) emitCharacterSaved/onCharacterSaved (master|player|live): telas do mestre e a sessão trocam a ficha gravada
     dice.ts               — Parser de notação de dados: rollDice(), rollModifier() (Fase 6)
     gridMath.ts           — Matemática de grade quadrada/hexagonal: cellCenter, pointToCell, cellDistance, gridDims (Fase 9)
@@ -1411,13 +1507,15 @@ src/
       AvatarGallery/      — Upload/gestão de avatares (IDB grimorio-avatars)
       CharacterList/      — Grid de cards + navegação para CharacterSheet
       CharacterSheet/     — Editor full-page: 6 sub-abas (Básico/Combate/Perícias/Magias/Habilidades/Notas) + rolador de dados; `mode="player"` (Fase 15.3) esconde/trava campos do mestre e troca o rodapé por "✓ Concluir"
+      CharacterSheet/ (Fase 16) — Dialog (modal em portal), Picker (busca sem acento + descrição), OverrideField (✎/❗), AlertsBanner (faixa + "Revisar todos"), BuildPanel (escolhas, nível, atributos), TabHabilidades (substitui TabRecursos), TabEquipamento (🎒), AttackList (ataques automáticos), pickerItems.ts, sheetShared.ts
+      ContentLibrary/     — (Fase 16) "📚 Biblioteca" do mestre: sub-abas Subclasses/Raças/Sub-raças/Antecedentes/Talentos/Itens/Magias (ContentLibrary.tsx + ContentForms.tsx)
       SpellCard/          — (Fase 15.3) SpellCardView (cartão de leitura) e formulário de magia em grupos
       SpellCompendium/    — (Fase 15.3) modal do compêndio SRD: busca, filtros, adicionar, atribuição CC-BY
     Session/              — Todos os componentes de sessão ao vivo:
       SessionLobby/       — Host: delega a MasterDashboard. Offline: botão abrir sessão + form entrada (guest). Não renderiza mais nada para role==='guest' (Fase 14 — GuestConnectedView/DiceRoller removidos, código morto após o layout unificado do SessionGuestShell)
       PlayerApp/          — (Fase 15.1) App do jogador em celular/tablet (montado sem WorldProvider): tela do código ou entrada direta por ?join=/sessão salva → SessionGuestShell
       SessionGuestShell/  — Tela do jogador. PC (Fase 14): grid 3 colunas — PlayerSheetView, GuestBattleView, GuestSidePanel. Celular ≤767px (Fase 15): MobileShell com abas Mapa/Chat/Ficha/Caderno. Fase 15 também: CharacterPicker (personagem + PIN), PlayerSheetView (ficha completa), NotebookPanel + useNotebookDraft (caderno), useWakeLock, useIsMobile, tablePanels (PeersList/InitiativeList/LogFeed/RollsFeed/ChatPanel) e parts (peças comuns). Fase 15.2: DicePanel (painel de dados em portal, aberto pelo 🎲 da barra do mapa do jogador). Fase 15.3: SheetEditor (edição da própria ficha, `CharacterSheet` em `mode="player"`: inline no celular, overlay no PC) e PlayerSheetView com habilidades, magias com ▶ Conjurar e cadeado
-      MasterDashboard/    — (Fase 15: + PinsSection, NotebooksPanel) (Fase 7) Painel do mestre: Peers (+ edição de HP/condição a qualquer momento — Fase 11), NpcSection (roster de NPCs — Fase 11), Iniciativa, Log
+      MasterDashboard/    — (Fase 16: + ChangesPanel, registro de alterações com desfazer) (Fase 15: + PinsSection, NotebooksPanel) (Fase 7) Painel do mestre: Peers (+ edição de HP/condição a qualquer momento — Fase 11), NpcSection (roster de NPCs — Fase 11), Iniciativa, Log
       AudioMixer/         — Mixer: Ambiência (crossfade) + SFX + import IDB + distribuição P2P chunked (Fase 8)
       BattleMap/          — (Fase 9) Canvas Konva: grid quadrado/hex, tokens, fog of war, régua — único sistema de mapa do app desde a Fase 11 (Mapa do Mundo removido)
         BattleCanvas.tsx    — Shared host/guest: useBattleStage (pan/zoom/pinch), GridShape, FogShapes, BattleTokenNode (retrato do personagem + badge de trava — Fase 11), MarkerNode + FrozenBattlePreview (marcadores clicáveis + cross-fade — Fase 13)
@@ -1467,6 +1565,8 @@ src/
 | `characters` | `id, world_id, player_name, data_json` — fichas D&D 5e (Fase 6) |
 | `sessions` | `id, world_id, name, code, created_at, updated_at, data_json` — sessões retomáveis (Fase 9.5) |
 | `notebooks` | `world_id, character_id, text, updated_at` — caderno de cada personagem (Fase 15) |
+| `custom_content` | `id, world_id, kind, data_json` — uma linha por entrada da biblioteca própria do mundo (Fase 16) |
+| `sheet_changes` | `id, world_id, character_id, ts, data_json` — registro de alterações dos jogadores (últimas 200 por personagem; Fase 16) |
 
 **localStorage (legado, apenas leitura)** — migrado automaticamente para SQLite na primeira abertura:
 
