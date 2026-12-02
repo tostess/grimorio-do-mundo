@@ -1,9 +1,12 @@
 import type {
   Character, Ability5e, Skill5e, CharacterSkills, Attack, Spell, ClassResource, Feature, SpellSlots, SpellSlotLevel,
+  CharacterBuild, Coins, InventoryItem, Override, OverrideKey,
 } from '../types/character';
-import { defaultCoins, defaultSkills, defaultSavingThrows, defaultSpellSlots } from '../types/character';
-import { DEMO_WORLD_ID } from './demoWorld';
-import { normalizeSpellName, type SrdSpell } from './srdSpells';
+import { defaultBuild, defaultCoins, defaultSkills, defaultSavingThrows, defaultSpellSlots } from '../types/character.ts';
+import type { Content } from '../rules/content';
+import { applyBuild, computeDerived, readOverrideField } from '../rules/engine.ts';
+import { DEMO_WORLD_ID } from './demoIds.ts';
+import { normalizeSpellName, type SrdSpell } from './srdSpells.ts';
 
 function skillsFrom(entries: Array<[Skill5e, boolean?]>): CharacterSkills {
   const skills = defaultSkills();
@@ -58,6 +61,21 @@ function applySrd(spells: Spell[], srd: Map<string, SrdSpell>): Spell[] {
   });
 }
 
+// Item do catálogo do SRD. O id do inventário é fixo: o mundo-demo é sempre o mesmo.
+function gear(owner: string, itemId: string, name: string, opts: { qty?: number; equipped?: boolean } = {}): InventoryItem {
+  return { id: `inv-${owner}-${itemId}`, itemId, name, qty: opts.qty ?? 1, equipped: opts.equipped ?? false, attuned: false, notes: '' };
+}
+
+function buildFrom(
+  partial: Partial<CharacterBuild> & Pick<CharacterBuild, 'classId' | 'raceId' | 'baseAbilities'>,
+): CharacterBuild {
+  return { ...defaultBuild(), ...partial };
+}
+
+function coinsOf(po: number, pp = 0, pe = 0): Coins {
+  return { ...defaultCoins(), po, pp, pe };
+}
+
 const now = () => new Date().toISOString();
 
 function baseChar(overrides: Partial<Character> & Pick<Character, 'id' | 'playerName' | 'name'>): Character {
@@ -82,7 +100,7 @@ function baseChar(overrides: Partial<Character> & Pick<Character, 'id' | 'player
 }
 
 /** As 8 fichas do mundo-demo Vháleth: 5 PCs + 3 NPCs-chave (Fase 12 — onboarding). */
-export function createDemoCharacters(srdSpells: SrdSpell[] = []): Character[] {
+export function createDemoCharacters(srdSpells: SrdSpell[] = [], content?: Content): Character[] {
   const srd = new Map(srdSpells.map(s => [normalizeSpellName(s.name), s]));
   const chars: Character[] = [
     baseChar({
@@ -92,14 +110,25 @@ export function createDemoCharacters(srdSpells: SrdSpell[] = []): Character[] {
       abilities: { str: 17, dex: 12, con: 15, int: 10, wis: 13, cha: 11 },
       savingThrows: savesFrom(['str', 'con']),
       skills: skillsFrom([['athletics'], ['intimidation'], ['perception'], ['survival']]),
-      attacks: [
-        atk('Espada longa', '+6', '1d8+3', 'cortante', 'corpo a corpo'),
-        atk('Besta leve', '+4', '1d8+1', 'perfurante', '24/96m'),
+      build: buildFrom({
+        classId: 'fighter', raceId: 'human',
+        baseAbilities: { str: 14, dex: 11, con: 14, int: 9, wis: 12, cha: 10 },
+        asi: { '4': { kind: 'asi', bonuses: { str: 2 } } },
+        classSkills: ['athletics', 'perception'],
+        featureChoices: { 'fighter-fighting-style': ['fighter-fighting-style-dueling'] },
+      }),
+      inventory: [
+        gear('alaric', 'chain-mail', 'Cota de Malha', { equipped: true }),
+        gear('alaric', 'shield', 'Escudo', { equipped: true }),
+        gear('alaric', 'longsword', 'Espada Longa', { equipped: true }),
+        gear('alaric', 'crossbow-light', 'Besta Leve', { equipped: true }),
+        gear('alaric', 'crossbow-bolt', 'Virote de besta', { qty: 20 }),
+        gear('alaric', 'backpack', 'Mochila'),
+        gear('alaric', 'rations-1-day', 'Rações (1 dia)', { qty: 5 }),
       ],
+      coins: coinsOf(87, 12),
       classResources: [
         resource('Dados de Superioridade (d8)', 4, 4, 'short', 'Gaste um dado em uma manobra e some o resultado ao dano ou ao efeito dela.'),
-        resource('Retomar Fôlego', 1, 1, 'short',
-          'Uma vez por descanso, como ação bônus, recupera pontos de vida com um dado somado ao nível.'),
       ],
       features: [
         feature('Surto de Ação', 'Classe',
@@ -121,9 +150,23 @@ export function createDemoCharacters(srdSpells: SrdSpell[] = []): Character[] {
       abilities: { str: 9, dex: 16, con: 12, int: 15, wis: 13, cha: 14 },
       savingThrows: savesFrom(['dex', 'int']),
       skills: skillsFrom([['stealth', true], ['deception'], ['investigation'], ['sleightOfHand'], ['insight'], ['arcana']]),
+      build: buildFrom({
+        classId: 'rogue', raceId: 'half-elf',
+        baseAbilities: { str: 9, dex: 13, con: 12, int: 14, wis: 13, cha: 12 },
+        asi: { '4': { kind: 'asi', bonuses: { dex: 2 } } },
+        raceAbilityChoices: ['dex', 'int'],
+        classSkills: ['stealth', 'deception', 'investigation', 'sleightOfHand'],
+        featureChoices: { 'rogue-expertise-1': ['stealth', 'sleightOfHand'] },
+      }),
+      inventory: [
+        gear('lyanea', 'studded-leather-armor', 'Armadura de Couro Batido', { equipped: true }),
+        gear('lyanea', 'rapier', 'Rapieira', { equipped: true }),
+        gear('lyanea', 'dagger', 'Adaga', { equipped: true, qty: 2 }),
+        gear('lyanea', 'thieves-tools', 'Ferramentas de Ladrão'),
+        gear('lyanea', 'backpack', 'Mochila'),
+      ],
+      coins: coinsOf(143, 6, 4),
       attacks: [
-        atk('Adaga', '+6', '1d4+3', 'perfurante', '6/18m'),
-        atk('Estoque', '+6', '1d6+3', 'perfurante', 'corpo a corpo'),
         atk('Ataque Furtivo', '+0', '3d6', 'extra', 'corpo a corpo'),
       ],
       spellcastingAbility: 'int', spellSaveDC: 13, spellAttackBonus: 5,
@@ -140,8 +183,6 @@ export function createDemoCharacters(srdSpells: SrdSpell[] = []): Character[] {
           'Uma vez por turno, causa dano extra se tiver vantagem ou um aliado ao lado do alvo.'),
         feature('Ação Ardilosa', 'Classe',
           'Pode correr, desengajar ou se esconder com uma ação bônus em cada turno.'),
-        feature('Sentidos Élficos', 'Raça',
-          'Enxerga no escuro a curta distância e resiste a ser enfeitiçada.'),
       ],
       personality: 'Calculista, cortês, nunca revela tudo.',
       ideals: 'Informação é poder.',
@@ -157,7 +198,21 @@ export function createDemoCharacters(srdSpells: SrdSpell[] = []): Character[] {
       abilities: { str: 8, dex: 14, con: 13, int: 12, wis: 10, cha: 17 },
       savingThrows: savesFrom(['dex', 'cha']),
       skills: skillsFrom([['persuasion', true], ['deception'], ['performance'], ['insight'], ['history'], ['intimidation']]),
-      attacks: [atk('Florete', '+5', '1d8+2', 'perfurante', 'corpo a corpo')],
+      build: buildFrom({
+        classId: 'bard', raceId: 'human',
+        baseAbilities: { str: 7, dex: 13, con: 12, int: 11, wis: 9, cha: 14 },
+        asi: { '4': { kind: 'asi', bonuses: { cha: 2 } } },
+        classSkills: ['persuasion', 'deception', 'performance'],
+        featureChoices: { 'bard-expertise-1': ['persuasion', 'deception'] },
+      }),
+      inventory: [
+        gear('doran', 'studded-leather-armor', 'Armadura de Couro Batido', { equipped: true }),
+        gear('doran', 'rapier', 'Rapieira', { equipped: true }),
+        gear('doran', 'lute', 'Alaúde'),
+        gear('doran', 'backpack', 'Mochila'),
+        gear('doran', 'rations-1-day', 'Rações (1 dia)', { qty: 3 }),
+      ],
+      coins: coinsOf(210, 8),
       spellcastingAbility: 'cha', spellSaveDC: 14, spellAttackBonus: 6,
       spellSlots: slotsFrom({ 1: 4, 2: 3, 3: 2 }),
       spells: [
@@ -170,7 +225,6 @@ export function createDemoCharacters(srdSpells: SrdSpell[] = []): Character[] {
         spell('Imobilizar Pessoa', 2, 'Encantamento', { concentration: true }),
         spell('Medo', 3, 'Ilusão', { concentration: true }),
       ],
-      classResources: [resource('Inspiração de Bardo (d8)', 3, 3, 'short', 'Entregue o dado a um aliado a até 18 m; ele soma o resultado a um teste, ataque ou salvaguarda.')],
       features: [
         feature('Canção de Descanso', 'Classe',
           'Durante um descanso curto, a música faz os aliados recuperarem mais pontos de vida.'),
@@ -190,11 +244,26 @@ export function createDemoCharacters(srdSpells: SrdSpell[] = []): Character[] {
       id: 'vhaleth-pc-brenna', pin: '4444', playerName: 'Jogador 4', name: 'Brenna Drûval',
       race: 'Humana', class: 'Paladina', subclass: 'Juramento da Coroa', level: 5, alignment: 'Leal e Neutra',
       hpMax: 44, hpCurrent: 44, armorClass: 18, initiative: 0,
-      abilities: { str: 16, dex: 10, con: 14, int: 9, wis: 12, cha: 15 },
+      abilities: { str: 16, dex: 10, con: 14, int: 9, wis: 12, cha: 16 },
       savingThrows: savesFrom(['wis', 'cha']),
-      skills: skillsFrom([['athletics'], ['persuasion'], ['intimidation'], ['insight']]),
+      skills: skillsFrom([['athletics'], ['persuasion'], ['intimidation'], ['insight'], ['religion']]),
+      background: 'Acólito',
+      build: buildFrom({
+        classId: 'paladin', raceId: 'human', backgroundId: 'acolyte',
+        baseAbilities: { str: 15, dex: 9, con: 13, int: 8, wis: 11, cha: 13 },
+        asi: { '4': { kind: 'asi', bonuses: { cha: 2 } } },
+        classSkills: ['athletics', 'persuasion'],
+        featureChoices: { 'paladin-fighting-style': ['fighting-style-protection'] },
+      }),
+      inventory: [
+        gear('brenna', 'chain-mail', 'Cota de Malha', { equipped: true }),
+        gear('brenna', 'shield', 'Escudo', { equipped: true }),
+        gear('brenna', 'longsword', 'Espada Longa', { equipped: true }),
+        gear('brenna', 'holy-water-flask', 'Água benta (frasco)', { qty: 2 }),
+        gear('brenna', 'backpack', 'Mochila'),
+      ],
+      coins: coinsOf(64, 9),
       attacks: [
-        atk('Espada longa', '+6', '1d8+3', 'cortante', 'corpo a corpo'),
         atk('Punição Divina', '+0', '+2d8', 'radiante', 'corpo a corpo'),
       ],
       spellcastingAbility: 'cha', spellSaveDC: 14, spellAttackBonus: 6,
@@ -205,10 +274,6 @@ export function createDemoCharacters(srdSpells: SrdSpell[] = []): Character[] {
         spell('Detectar o Bem e o Mal', 1, 'Adivinhação', { concentration: true }),
         spell('Auxílio', 2, 'Abjuração'),
         spell('Restauração Menor', 2, 'Abjuração'),
-      ],
-      classResources: [
-        resource('Impor as Mãos (PV)', 25, 25, 'long', 'Reserva de pontos de vida que a paladina pode distribuir tocando alguém.'),
-        resource('Canalizar Divindade', 1, 1, 'short', 'Invoca um efeito divino do juramento. Uma vez por descanso curto.'),
       ],
       features: [
         feature('Sentido Divino', 'Classe',
@@ -227,14 +292,26 @@ export function createDemoCharacters(srdSpells: SrdSpell[] = []): Character[] {
 
     baseChar({
       id: 'vhaleth-pc-kaelith', pin: '5555', playerName: 'Jogador 5', name: 'Kaelith, a Corva',
-      race: 'Humana (sangue Torvic)', class: 'Feiticeira', subclass: 'Origem: Sopro Gélido', level: 5, alignment: 'Neutra e Boa',
-      hpMax: 33, hpCurrent: 33, armorClass: 12, initiative: 2,
+      race: 'Humana', class: 'Feiticeira', subclass: 'Origem: Sopro Gélido', level: 5, alignment: 'Neutra e Boa',
+      hpMax: 32, hpCurrent: 32, armorClass: 12, initiative: 2,
       abilities: { str: 8, dex: 14, con: 14, int: 12, wis: 11, cha: 17 },
       savingThrows: savesFrom(['con', 'cha']),
       skills: skillsFrom([['arcana'], ['deception'], ['persuasion'], ['insight']]),
+      build: buildFrom({
+        classId: 'sorcerer', raceId: 'human',
+        baseAbilities: { str: 7, dex: 13, con: 13, int: 11, wis: 10, cha: 14 },
+        asi: { '4': { kind: 'asi', bonuses: { cha: 2 } } },
+        classSkills: ['arcana', 'persuasion'],
+        featureChoices: { 'metamagic-1': ['metamagic-distant-spell', 'metamagic-subtle-spell'] },
+      }),
+      inventory: [
+        gear('kaelith', 'dagger', 'Adaga', { equipped: true }),
+        gear('kaelith', 'component-pouch', 'Bolsa de componentes'),
+        gear('kaelith', 'backpack', 'Mochila'),
+      ],
+      coins: coinsOf(52, 3),
       attacks: [
         atk('Raio de Gelo', '+6', '1d8', 'frio', '18m'),
-        atk('Adaga', '+5', '1d4+2', 'perfurante', 'corpo a corpo'),
       ],
       spellcastingAbility: 'cha', spellSaveDC: 14, spellAttackBonus: 6,
       spellSlots: slotsFrom({ 1: 4, 2: 3, 3: 2 }),
@@ -250,7 +327,6 @@ export function createDemoCharacters(srdSpells: SrdSpell[] = []): Character[] {
         spell('Contramágica', 3, 'Abjuração'),
         spell('Lança de Gelo (reflavor)', 3, 'Evocação'),
       ],
-      classResources: [resource('Pontos de Feitiçaria', 5, 5, 'long', 'Combustível da metamagia; também converte em espaços de magia.')],
       features: [
         feature('Feitiçaria Inata', 'Classe',
           'O poder é de sangue: lança magias com Carisma e usa pontos de feitiçaria para moldá-las.'),
@@ -263,6 +339,7 @@ export function createDemoCharacters(srdSpells: SrdSpell[] = []): Character[] {
       ideals: 'Recuperar o nome Torvic.',
       bonds: 'O sangue Torvic carrega uma afinidade antiga com o frio.',
       flaws: 'Confia demais em profecias.',
+      backstory: 'Humana de sangue Torvic, de uma casa exilada.',
       notes: 'A afinidade dela com o gelo pode ser a chave — ou a porta — dos Alvírios.',
     }),
 
@@ -304,5 +381,19 @@ export function createDemoCharacters(srdSpells: SrdSpell[] = []): Character[] {
       notes: 'Assinatura autoral: rouba memória, não só congela. Boss ideal da sessão-demo. Resist.: frio, necrótico. Imune: enfeitiçado/exausto/amedrontado.',
     }),
   ];
-  return chars.map(c => ({ ...c, spells: applySrd(c.spells, srd) }));
+  const withSpells = chars.map(c => ({ ...c, spells: applySrd(c.spells, srd) }));
+  return content ? withSpells.map(c => computeDemoSheet(c, content)) : withSpells;
+}
+
+// Os números escritos na ficha são o alvo. Onde a calculadora chega ao mesmo valor, nada de ✎;
+// onde não chega (a Trapaceira Arcana conjura pela subclasse, que não é do SRD), vira ajuste explícito.
+function computeDemoSheet(char: Character, content: Content): Character {
+  if (!char.build) return char;
+  const derived = computeDerived(char, content);
+  const overrides: Record<OverrideKey, Override> = { ...char.overrides };
+  for (const [key, auto] of Object.entries(derived.values)) {
+    const current = readOverrideField(char, key);
+    if (current !== undefined && current !== auto) overrides[key] = { autoAck: auto };
+  }
+  return applyBuild({ ...char, overrides }, content);
 }

@@ -5,6 +5,8 @@ import { saveWorldStateDB, upsertCharacterDB } from '../../utils/storageDB';
 import { createDemoWorldState, DEMO_WORLD_ID, DEMO_WORLD_NAME } from '../../data/demoWorld';
 import { createDemoCharacters } from '../../data/demoCharacters';
 import { loadSrdSpells } from '../../data/srdSpells';
+import { loadSrdContent } from '../../data/srd';
+import { buildContent, emptyContent } from '../../rules/content';
 import type { WorldMeta } from '../../types';
 import styles from './WorldSelector.module.css';
 
@@ -112,7 +114,9 @@ export function WorldSelector({ onClose }: SelectorProps = {}) {
     setLoadingDemo(true);
     try {
       // Antes de registrar o mundo: se o chunk falhar offline, não sobra mundo sem fichas
-      const srdSpells = await loadSrdSpells();
+      const [srdSpells, srd] = await Promise.all([loadSrdSpells(), loadSrdContent()]);
+      // As fichas já saem calculadas: a calculadora precisa do conteúdo inteiro, e o demo não usa biblioteca própria
+      const content = buildContent(srd, emptyContent());
       const state = createDemoWorldState();
       const now = new Date().toISOString();
       const meta: WorldMeta = {
@@ -124,7 +128,7 @@ export function WorldSelector({ onClose }: SelectorProps = {}) {
       };
       registerWorld(meta);
       await saveWorldStateDB(DEMO_WORLD_ID, state);
-      for (const char of createDemoCharacters(srdSpells)) {
+      for (const char of createDemoCharacters(srdSpells, content)) {
         await upsertCharacterDB(char);
       }
       select(DEMO_WORLD_ID);

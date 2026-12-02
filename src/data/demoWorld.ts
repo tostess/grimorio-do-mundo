@@ -2,9 +2,9 @@ import type { AppState, GrimoireEvent } from '../types';
 import { DEFAULT_SIGNIFICANCE } from '../types';
 import { createDefaultState } from './defaultState';
 import { migrateState } from '../utils/storage';
+import { DEMO_WORLD_ID, DEMO_WORLD_NAME } from './demoIds';
 
-export const DEMO_WORLD_ID = 'world_demo_vhaleth';
-export const DEMO_WORLD_NAME = 'Vháleth — O Trono de Cinzas';
+export { DEMO_WORLD_ID, DEMO_WORLD_NAME };
 
 const DEMO_ERAS = [
   'Era da Unificação',
