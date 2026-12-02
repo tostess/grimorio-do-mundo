@@ -76,7 +76,12 @@ function normalizeBuild(raw: unknown): Rec | null {
   const build = withDefaults(raw, defaults);
   build.baseAbilities = mergeRecord(raw.baseAbilities, defaults.baseAbilities as Rec);
   for (const key of ['asi', 'featureChoices']) if (!isRecord(build[key])) build[key] = {};
-  for (const key of ['featIds', 'classSkills']) if (!Array.isArray(build[key])) build[key] = [];
+  for (const key of ['featIds', 'classSkills', 'raceAbilityChoices']) if (!Array.isArray(build[key])) build[key] = [];
+  const auto = isRecord(raw.autoProfs) ? raw.autoProfs : {};
+  build.autoProfs = {
+    saves: Array.isArray(auto.saves) ? auto.saves : [],
+    skills: Array.isArray(auto.skills) ? auto.skills : [],
+  };
   return build;
 }
 

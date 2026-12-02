@@ -263,7 +263,8 @@ export function abilities(a: Partial<CharacterAbilities> = {}): CharacterAbiliti
 export function emptyBuild(b: Partial<CharacterBuild> = {}): CharacterBuild {
   return {
     classId: null, subclassId: null, raceId: null, subraceId: null, backgroundId: null,
-    baseAbilities: abilities(), asi: {}, featIds: [], featureChoices: {}, classSkills: [], ...b,
+    baseAbilities: abilities(), asi: {}, featIds: [], featureChoices: {}, classSkills: [],
+    raceAbilityChoices: [], autoProfs: { saves: [], skills: [] }, ...b,
   };
 }
 

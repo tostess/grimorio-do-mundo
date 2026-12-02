@@ -4,11 +4,11 @@
 import {
   ABILITIES, abilityMod, formatMod, profBonus,
   type Ability5e, type Attack, type Character, type CharacterAbilities, type ClassResource,
-  type Feature, type FeatureSource, type OverrideKey, type Skill5e, type SpellSlotLevel,
+  type CharacterBuild, type Feature, type FeatureSource, type OverrideKey, type Skill5e, type SpellSlotLevel,
 } from '../types/character.ts';
 import {
   getBackground, getClass, getFeat, getFeature, getItem, getRace, getSubclass, getSubrace, getTrait,
-  type ClassLevel, type Content, type ContentClass, type ContentFeature, type ContentItem,
+  type ClassLevel, type Content, type ContentClass, type ContentFeature, type ContentItem, type ContentRace,
 } from './content.ts';
 import { normalizeName, nameMatches } from './names.ts';
 
@@ -280,6 +280,46 @@ function weaponAttack(ctx: Ctx, invId: string, item: ContentItem): Attack {
   return attack;
 }
 
+// Raças com bônus de atributo à escolha (SRD: só o Meio-elfo, +1 em dois atributos fora o Carisma)
+export interface RaceAbilityChoiceRule { count: number; amount: number; exclude: Ability5e[] }
+
+export function raceAbilityChoiceRule(race: ContentRace | undefined): RaceAbilityChoiceRule | null {
+  if (race?.id !== 'half-elf') return null;
+  const exclude = ABILITIES.filter(ab => (race.abilityBonuses[ab] ?? 0) > 0);
+  return { count: 2, amount: 1, exclude };
+}
+
+function raceChoiceBonuses(race: ContentRace | undefined, raw: unknown): Partial<Record<Ability5e, number>> | undefined {
+  const rule = raceAbilityChoiceRule(race);
+  if (!rule || !Array.isArray(raw)) return undefined;
+  const picked = [...new Set(raw)]
+    .filter((ab): ab is Ability5e => (ABILITIES as unknown[]).includes(ab) && !rule.exclude.includes(ab as Ability5e))
+    .slice(0, rule.count);
+  return Object.fromEntries(picked.map(ab => [ab, rule.amount]));
+}
+
+// Estilo de Luta Defesa (Guerreiro, Paladino, Patrulheiro, Estilo Adicional): +1 de CA com armadura
+function isDefenseStyle(optionId: string): boolean {
+  return optionId === 'fighting-style-defense' || optionId.endsWith('-fighting-style-defense');
+}
+
+function chosenOptions(build: CharacterBuild, featureId: string): string[] {
+  const raw = isRecordLike(build.featureChoices) ? build.featureChoices[featureId] : undefined;
+  return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [];
+}
+
+function isRecordLike(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+// Linha que a calculadora põe nas notas de um ataque automático de arma versátil
+const AUTO_NOTE = /^Versátil \(duas mãos\): [^\n]*(\n|$)/;
+
+// Parte das notas de um ataque automático escrita pelo usuário (sem a linha automática)
+export function attackUserNotes(notes: string): string {
+  return notes.replace(AUTO_NOTE, '');
+}
+
 function sumBonuses(...lists: (Partial<Record<Ability5e, number>> | undefined)[]): Record<Ability5e, number> {
   const out = { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 };
   for (const list of lists) {
@@ -309,7 +349,7 @@ export function computeDerived(char: Character, content: Content): Derived {
   const values: Record<OverrideKey, number | string> = {};
 
   // Atributos: base + raça + sub-raça; aumentos até o nível atual, sem passar de 20
-  const racial = sumBonuses(race?.abilityBonuses, subrace?.abilityBonuses);
+  const racial = sumBonuses(race?.abilityBonuses, subrace?.abilityBonuses, raceChoiceBonuses(race, build.raceAbilityChoices));
   // Entradas malformadas (vindas de import ou mensagem) são ignoradas, não quebram o cálculo
   const asiChoices = Object.entries(build.asi)
     .filter(([lvl, choice]) => Number(lvl) <= level && typeof choice === 'object' && choice !== null)
@@ -355,6 +395,7 @@ export function computeDerived(char: Character, content: Content): Derived {
     if (has(ctx, 'monk', 'monk-unarmored-defense') && !shield) ac = Math.max(ac, 10 + mod.dex + mod.wis);
     if (featureIds.has('draconic-resilience')) ac = Math.max(ac, 13 + mod.dex);
   }
+  if (armor && [...featureIds].some(id => chosenOptions(build, id).some(isDefenseStyle))) ac += 1;
   values.armorClass = ac + shieldBonus;
   values.initiative = mod.dex;
 
@@ -438,13 +479,19 @@ export function computeDerived(char: Character, content: Content): Derived {
   }
 
   const skillProfs = new Set<Skill5e>([...(race?.skillProfs ?? []), ...(background?.skillProfs ?? [])]);
-  if (cls) for (const s of build.classSkills) skillProfs.add(s);
+  if (cls) for (const s of classSkillsFor(build, cls)) skillProfs.add(s);
 
   return {
     values, abilities, savingThrows: cls ? [...cls.savingThrows] : [], skillProfs: [...skillProfs],
     attacks, resources, features, spellSlots,
     carriedKg: carried(char, content), attunedCount: char.inventory.filter(i => i.attuned).length,
   };
+}
+
+// Perícias escolhidas da lista da classe: as de fora da lista (de outra classe) e as a mais são ignoradas
+export function classSkillsFor(build: CharacterBuild, cls: ContentClass): Skill5e[] {
+  const raw = Array.isArray(build.classSkills) ? build.classSkills : [];
+  return [...new Set(raw)].filter(s => cls.skillChoices.from.includes(s)).slice(0, cls.skillChoices.choose);
 }
 
 // ── Gravação ───────────────────────────────────────────────────────────────────
@@ -504,7 +551,8 @@ export function applyBuild(char: Character, content: Content): Character {
     const invId = auto.source!.slice('item:'.length);
     const bonus = prev && overridden(`attack:${invId}:bonus`) ? prev.bonus : auto.bonus;
     const damage = prev && overridden(`attack:${invId}:damage`) ? prev.damage : auto.damage;
-    return { ...auto, id: prev?.id ?? auto.id, bonus, damage };
+    const notes = [auto.notes, prev ? attackUserNotes(prev.notes) : ''].filter(Boolean).join('\n');
+    return { ...auto, id: prev?.id ?? auto.id, bonus, damage, notes };
   });
   out.attacks = [...attacks, ...char.attacks.filter(a => !isAutoAttack(a))];
 
@@ -514,16 +562,31 @@ export function applyBuild(char: Character, content: Content): Character {
   const autos = d.features.filter(f => !manualNames.has(featureBaseName(f)));
   out.features = [...autos, ...manual];
 
-  // Proficiências: marca as ganhas, nunca desmarca
+  // Proficiências: marca as ganhas; desmarca só as que a própria calculadora marcou e deixaram de vir.
+  // Uma já marcada à mão antes de o cálculo concedê-la continua sendo manual (nunca é desmarcada).
+  const prevAuto = isRecordLike(build.autoProfs) ? build.autoProfs : { saves: [], skills: [] };
+  const prevSaves: unknown[] = Array.isArray(prevAuto.saves) ? prevAuto.saves : [];
+  const prevSkills: unknown[] = Array.isArray(prevAuto.skills) ? prevAuto.skills : [];
   const saves = { ...char.savingThrows };
+  for (const ab of ABILITIES) if (prevSaves.includes(ab) && !d.savingThrows.includes(ab)) saves[ab] = false;
+  const autoSaves = d.savingThrows.filter(ab => prevSaves.includes(ab) || !char.savingThrows[ab]);
   for (const ab of d.savingThrows) saves[ab] = true;
   out.savingThrows = saves;
   const skills = { ...char.skills };
+  for (const s of Object.keys(skills) as Skill5e[]) {
+    if (prevSkills.includes(s) && !d.skillProfs.includes(s)) skills[s] = { proficient: false, expertise: false };
+  }
+  const autoSkills = d.skillProfs.filter(s => prevSkills.includes(s) || !char.skills[s]?.proficient);
   for (const s of d.skillProfs) skills[s] = { ...skills[s], proficient: true };
   out.skills = skills;
 
   // Nomes exibidos no resto do app
   const cls = getClass(content, build.classId);
+  out.build = {
+    ...build,
+    classSkills: cls ? classSkillsFor(build, cls) : build.classSkills,
+    autoProfs: { saves: autoSaves, skills: autoSkills },
+  };
   if (cls) {
     out.class = displayName(char.class, cls.name);
     if (cls.spellcastingAbility) out.spellcastingAbility = cls.spellcastingAbility;

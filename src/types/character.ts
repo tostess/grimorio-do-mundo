@@ -234,6 +234,10 @@ export interface CharacterBuild {
   // featureId → ids das opções escolhidas (Estilo de Luta, Especialização…)
   featureChoices: Record<string, string[]>;
   classSkills: Skill5e[];
+  // Meio-elfo: os dois atributos que ganham +1 à escolha
+  raceAbilityChoices: Ability5e[];
+  // Proficiências que a calculadora marcou (as outras são manuais e nunca são desmarcadas por ela)
+  autoProfs: { saves: Ability5e[]; skills: Skill5e[] };
 }
 
 export interface InventoryItem {
@@ -266,6 +270,7 @@ export function defaultBuild(): CharacterBuild {
     classId: null, subclassId: null, raceId: null, subraceId: null, backgroundId: null,
     baseAbilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
     asi: {}, featIds: [], featureChoices: {}, classSkills: [],
+    raceAbilityChoices: [], autoProfs: { saves: [], skills: [] },
   };
 }
 
@@ -381,6 +386,12 @@ export function createDefaultCharacter(worldId: string): Character {
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
+}
+
+// Personagem criado agora: já nasce com escolhas vazias (calculadora ligada). createDefaultCharacter
+// continua com build null porque também serve de molde para fichas antigas (normalizeCharacter).
+export function createNewCharacter(worldId: string): Character {
+  return { ...createDefaultCharacter(worldId), build: defaultBuild() };
 }
 
 // ── Derived helpers ───────────────────────────────────────────────────────────

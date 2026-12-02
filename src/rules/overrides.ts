@@ -35,6 +35,10 @@ export function overrideLabel(key: OverrideKey, char: Character): string {
   return key;
 }
 
+export function sameValue(a: number | string, b: number | string): boolean {
+  return String(a).trim() === String(b).trim();
+}
+
 export function sheetAlerts(char: Character, content: Content): SheetAlert[] {
   if (!char.build) return [];
   const { values } = computeDerived(char, content);
@@ -43,7 +47,8 @@ export function sheetAlerts(char: Character, content: Content): SheetAlert[] {
     const auto = values[key];
     if (auto === undefined || auto === override.autoAck) continue;
     const current = readOverrideField(char, key);
-    if (current === undefined) continue;
+    // O cálculo novo chegou ao valor que o usuário escolheu: nada a decidir
+    if (current === undefined || sameValue(auto, current)) continue;
     alerts.push({ key, label: overrideLabel(key, char), auto, current });
   }
   return alerts;
@@ -72,4 +77,15 @@ export function keep(char: Character, key: OverrideKey, content: Content): Chara
   const auto = computeDerived(char, content).values[key];
   if (auto === undefined) return char;
   return { ...char, overrides: { ...char.overrides, [key]: { autoAck: auto } } };
+}
+
+// Edição de um campo calculado pela interface (✎). Sem escolhas (ficha antiga) ou sem o conteúdo
+// carregado, só grava o valor. Com escolhas: valor igual ao cálculo tira o ajuste; diferente ajusta.
+export function commitOverride(
+  char: Character, key: OverrideKey, value: number | string, content: Content | null,
+): Character {
+  if (!char.build || !content) return writeOverrideField(char, key, value);
+  const auto = computeDerived(char, content).values[key];
+  if (auto !== undefined && sameValue(auto, value)) return recalc(char, key, content);
+  return setOverride(char, key, value, content);
 }

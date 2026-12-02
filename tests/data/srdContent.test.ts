@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import type { ContentData, ContentItem } from '../../src/rules/content.ts';
 import { buildContent, emptyContent, getClass, getFeature, getItem, getRace, getSubrace, getTrait } from '../../src/rules/content.ts';
 import { computeDerived } from '../../src/rules/engine.ts';
+import { subclassLevel } from '../../src/rules/progression.ts';
 import { SKILL_LIST } from '../../src/types/character.ts';
 import { abilities, inv, makeChar } from '../rules/fixtures.ts';
 
@@ -247,6 +248,26 @@ test('a calculadora funciona com o SRD de verdade', () => {
   assert.equal(sword.damageType, 'cortante');
   const rogue = makeChar({ classId: 'rogue' }, { level: 5 });
   assert.ok(computeDerived(rogue, content).features.some(f => /3d6/.test(f.name)));
+});
+
+test('SRD: Estilo de Luta Defesa, Meio-elfo e nível da subclasse por classe', () => {
+  const armored = { inventory: [inv('a', 'chain-mail')] };
+  for (const [classId, featureId, optionId] of [
+    ['fighter', 'fighter-fighting-style', 'fighter-fighting-style-defense'],
+    ['paladin', 'paladin-fighting-style', 'fighting-style-defense'],
+    ['ranger', 'ranger-fighting-style', 'ranger-fighting-style-defense'],
+  ]) {
+    const char = makeChar({ classId, featureChoices: { [featureId]: [optionId] } }, { level: 2, ...armored });
+    assert.equal(computeDerived(char, content).values.armorClass, 17, classId);
+  }
+  const halfElf = makeChar({ raceId: 'half-elf', raceAbilityChoices: ['str', 'wis'] });
+  const d = computeDerived(halfElf, content);
+  assert.deepEqual([d.abilities.str, d.abilities.wis, d.abilities.cha], [11, 11, 12]);
+  const levels = Object.fromEntries(core.classes.map(c => [c.id, subclassLevel(content, c.id)]));
+  assert.deepEqual(levels, {
+    barbarian: 3, bard: 3, cleric: 1, druid: 2, fighter: 3, monk: 3,
+    paladin: 3, ranger: 3, rogue: 3, sorcerer: 1, warlock: 1, wizard: 2,
+  });
 });
 
 test('correções do SRD: idioma Dracônico, Círculo da Terra, Magia Gêmea e níveis vazios', () => {
