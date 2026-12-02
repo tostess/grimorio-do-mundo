@@ -203,6 +203,14 @@ export class SessionHost {
     return this.peerInfos.get(peerId);
   }
 
+  // Conexão atual do personagem — o peerId muda a cada reconexão
+  peerForCharacter(characterId: string): string | null {
+    for (const info of this.peerInfos.values()) {
+      if (info.connected && info.characterId === characterId) return info.peerId;
+    }
+    return null;
+  }
+
   forgetPeer(peerId: string) {
     this.connections.get(peerId)?.close();
     this.connections.delete(peerId);

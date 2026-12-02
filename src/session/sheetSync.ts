@@ -1,4 +1,5 @@
 import type { PlayerSheet } from './playerSheet.ts';
+import { sameJson } from './sameJson.ts';
 
 // Ficha do jogador no celular. base = última versão confirmada pelo host; local = edição ainda
 // não confirmada; inFlight = o envio em andamento (um por vez). Mesma ideia do caderno: vive no
@@ -14,6 +15,8 @@ export interface SheetSync {
 }
 
 export const SHEET_DISCARDED_NOTICE = 'O mestre atualizou sua ficha; sua última alteração não foi salva.';
+
+export const SHEET_LOCKED_NOTICE = 'O mestre travou a ficha.';
 
 export const INITIAL_SHEET_SYNC: SheetSync = {
   base: null, version: 0, local: null, inFlight: null, nextRev: 1, notice: null,
@@ -69,4 +72,30 @@ export function sheetOnSaved(s: SheetSync, rev: number, version: number): SheetS
 
 export function sheetDisplayed(s: SheetSync): PlayerSheet | null {
   return s.local ?? s.base;
+}
+
+// Cópia de `sheet` com os campos de jogo (espaço gasto, recurso atual, magia preparada) tirados de `from`
+function withGameFieldsOf(sheet: PlayerSheet, from: PlayerSheet): PlayerSheet {
+  const spellSlots = { ...sheet.spellSlots };
+  for (const key of Object.keys(spellSlots) as unknown as Array<keyof PlayerSheet['spellSlots']>) {
+    const fromSlot = from.spellSlots[key];
+    if (fromSlot) spellSlots[key] = { ...spellSlots[key], used: fromSlot.used };
+  }
+  const resources = new Map(from.classResources.map(r => [r.id, r.current]));
+  const prepared = new Map(from.spells.map(sp => [sp.id, sp.prepared]));
+  return {
+    ...sheet,
+    spellSlots,
+    classResources: sheet.classResources.map(r => resources.has(r.id) ? { ...r, current: resources.get(r.id) ?? r.current } : r),
+    spells: sheet.spells.map(sp => prepared.has(sp.id) ? { ...sp, prepared: prepared.get(sp.id) ?? sp.prepared } : sp),
+  };
+}
+
+// O mestre travou a ficha: a edição local que mexe em mais do que jogo é descartada. O envio em
+// voo fica só para casar com o SHEET_SAVED (a versão nova); se o host ignorou campos, ele manda
+// a ficha gravada logo depois.
+export function sheetOnLock(s: SheetSync, unlocked: boolean): SheetSync {
+  if (unlocked || !s.local || !s.base) return s;
+  if (sameJson(withGameFieldsOf(s.local, s.base), s.base)) return s;
+  return { ...s, local: null, notice: SHEET_LOCKED_NOTICE };
 }

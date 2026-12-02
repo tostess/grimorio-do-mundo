@@ -28,9 +28,10 @@ import { createPinGuard } from '../session/pin';
 import { buildRoster, decideJoin, createSerialQueue } from '../session/join';
 import { applyPlayerSheetUpdate, playerSheetDiffers } from '../session/sheetPolicy';
 import {
-  INITIAL_SHEET_SYNC, sheetOnRemote, sheetOnEdit, sheetTakeSend, sheetOnSaved, sheetOnReconnect,
+  INITIAL_SHEET_SYNC, sheetOnRemote, sheetOnEdit, sheetTakeSend, sheetOnSaved, sheetOnReconnect, sheetOnLock,
   sheetDisplayed, isSheetPending, type SheetSync,
 } from '../session/sheetSync';
+import { sameJson } from '../session/sameJson';
 import { acceptNotebookSave, notebookOnJoin, notebookOnEdit, notebookOnAck, type NotebookLocal } from '../session/notebook';
 import { pickSnapshot } from '../session/snapshot';
 import { stampSender } from '../session/sender';
@@ -634,6 +635,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  // Definido antes dos helpers de ficha, que montam o snapshot ao atualizar o resumo
+  const _getSnapshot = useCallback((): SessionSnapshot => {
+    const { peers, assignedCharacters, combat, audioState, battleMaps, activeBattleMapId } = sessionRef.current;
+    const battle = activeBattleMapId ? battleMaps.find(b => b.map.id === activeBattleMapId) ?? null : null;
+    const breadcrumb = computeBreadcrumb(battleMaps, activeBattleMapId);
+    return { peers, assignedCharacters, combat, audioState, battle, breadcrumb };
+  }, []);
+
   // Host → dono: ficha completa (sem notas do mestre/PIN) na versão atual
   const _sendMySheet = useCallback(async (peerId: string, char: Character, avatars?: AvatarEntry[]): Promise<void> => {
     const list = avatars ?? await loadAvatars().catch((): AvatarEntry[] => []);
@@ -643,62 +652,83 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     hostRef.current?.sendTo(peerId, { type: 'MY_SHEET', sheet: toPlayerSheet(char, avatar?.dataUrl), version });
   }, []);
 
-  // Resumo público da ficha (assignedCharacters) atualizado sem a linha "vinculada" no log
-  const _refreshAssigned = useCallback((peerId: string, char: Character, avatars: AvatarEntry[]) => {
+  // Resumo público da ficha (assignedCharacters) atualizado sem a linha "vinculada" no log.
+  // Só vai a todos quando o resumo mudou: texto de história, características ou descrição de magia
+  // não entram nele, e o resumo carrega o avatar inteiro
+  const _refreshAssigned = useCallback((char: Character, avatars: AvatarEntry[]) => {
+    const peerId = hostRef.current?.peerForCharacter(char.id);
+    if (!peerId) return;
     const character = toAssignedCharacter(char, avatars);
+    const current = sessionRef.current.assignedCharacters[peerId];
+    if (current && sameJson(current, character)) return;
     dispatch({ type: 'ASSIGN_CHARACTER', peerId, characterId: char.id, character });
-    const cur = sessionRef.current;
-    const battle = cur.activeBattleMapId ? cur.battleMaps.find(b => b.map.id === cur.activeBattleMapId) ?? null : null;
-    hostRef.current?.updateSnapshot({
-      peers: cur.peers,
-      assignedCharacters: { ...cur.assignedCharacters, [peerId]: character },
-      combat: cur.combat,
-      audioState: cur.audioState,
-      battle,
-      breadcrumb: computeBreadcrumb(cur.battleMaps, cur.activeBattleMapId),
-    });
+    const snapshot = _getSnapshot();
+    hostRef.current?.updateSnapshot({ ...snapshot, assignedCharacters: { ...snapshot.assignedCharacters, [peerId]: character } });
     hostRef.current?.broadcast({ type: 'ASSIGN_CHARACTER', peerId, characterId: char.id, character });
-  }, []);
+  }, [_getSnapshot]);
 
-  // SHEET_UPDATE (host): o personagem é sempre o do remetente; a política decide o que entra
+  // SHEET_UPDATE (host): o personagem é sempre o do remetente; a política decide o que entra.
+  // Toda mensagem tem resposta (SHEET_SAVED ou MY_SHEET), senão o "Salvando…" do celular não sai
   const _handleSheetUpdate = useCallback((
     from: string,
     msg: Extract<SessionMessage, { type: 'SHEET_UPDATE' }>,
-    worldId: string,
+    worldId: string | null,
   ): Promise<void> => sheetQueueRef.current(async () => {
     const peer = hostRef.current?.getPeerInfo(from);
-    const characterId = peer?.connected ? peer.characterId : null;
-    if (!characterId || typeof msg.rev !== 'number' || !Number.isFinite(msg.rev)) return;
-    const versions = sheetVersionsRef.current;
-    const current = versions.get(characterId) ?? 1;
-    const resendStored = async () => {
-      const stored = await loadCharacterDB(characterId);
-      if (stored) await _sendMySheet(from, stored);
-    };
-    // Edição feita sobre uma versão velha: o mestre prevalece, o celular volta à guardada
-    if (msg.baseVersion !== current) { await resendStored(); return; }
-    const unlocked = sheetUnlockedRef.current[characterId] ?? false;
-    let stale = false;
-    const saved = await patchCharacterDB(characterId, stored => {
-      if (stored.worldId !== worldId) return null;
-      // O mestre gravou enquanto este pedido esperava a fila
-      if ((versions.get(characterId) ?? 1) !== current) { stale = true; return null; }
-      return applyPlayerSheetUpdate(stored, msg.sheet, unlocked);
-    });
-    if (!saved) {
-      // Recusa: a versão sobe para o celular descartar a edição (na mesma versão ele a reenviaria)
-      if (!stale) versions.set(characterId, (versions.get(characterId) ?? 1) + 1);
-      await resendStored();
+    if (!peer || !peer.characterId) {
+      console.warn('[Ficha] SHEET_UPDATE de quem não tem personagem:', from);
       return;
     }
-    const version = (versions.get(characterId) ?? 1) + 1;
-    versions.set(characterId, version);
-    hostRef.current?.sendTo(from, { type: 'SHEET_SAVED', rev: msg.rev, version });
-    const avatars = await loadAvatars().catch((): AvatarEntry[] => []);
-    // A política cortou, limitou ou ignorou algo (ou PV/condições mudaram): o celular recebe a gravada
-    if (playerSheetDiffers(saved, msg.sheet)) await _sendMySheet(from, saved, avatars);
-    _refreshAssigned(from, saved, avatars);
-    emitCharacterSaved(saved, 'player');
+    const characterId = peer.characterId;
+    const versions = sheetVersionsRef.current;
+    // Depois de um await o jogador pode ter reconectado com outro peerId
+    const target = () => hostRef.current?.peerForCharacter(characterId) ?? from;
+    const resendStored = async () => {
+      const stored = await loadCharacterDB(characterId);
+      if (!stored) {
+        console.warn('[Ficha] personagem não encontrado para responder ao jogador:', characterId);
+        return;
+      }
+      await _sendMySheet(target(), stored);
+    };
+    // Recusa: a versão sobe para o celular descartar a edição (na mesma versão ele a reenviaria)
+    const refuse = async () => {
+      versions.set(characterId, (versions.get(characterId) ?? 1) + 1);
+      await resendStored();
+    };
+    try {
+      if (!peer.connected || !worldId || typeof msg.rev !== 'number' || !Number.isFinite(msg.rev)) {
+        await refuse();
+        return;
+      }
+      const current = versions.get(characterId) ?? 1;
+      // Edição feita sobre uma versão velha: o mestre prevalece, o celular volta à guardada
+      if (msg.baseVersion !== current) { await resendStored(); return; }
+      const unlocked = sheetUnlockedRef.current[characterId] ?? false;
+      let stale = false;
+      const saved = await patchCharacterDB(characterId, stored => {
+        if (stored.worldId !== worldId) return null;
+        // O mestre gravou enquanto este pedido esperava a fila (a versão já mudou)
+        if ((versions.get(characterId) ?? 1) !== current) { stale = true; return null; }
+        return applyPlayerSheetUpdate(stored, msg.sheet, unlocked);
+      });
+      if (!saved) {
+        if (stale) await resendStored();
+        else await refuse();
+        return;
+      }
+      const version = (versions.get(characterId) ?? 1) + 1;
+      versions.set(characterId, version);
+      hostRef.current?.sendTo(from, { type: 'SHEET_SAVED', rev: msg.rev, version });
+      const avatars = await loadAvatars().catch((): AvatarEntry[] => []);
+      // A política cortou, limitou ou ignorou algo (ou PV/condições mudaram): o celular recebe a gravada
+      if (playerSheetDiffers(saved, msg.sheet)) await _sendMySheet(target(), saved, avatars);
+      _refreshAssigned(saved, avatars);
+      emitCharacterSaved(saved, 'player');
+    } catch (err) {
+      console.warn('[Ficha] falha ao gravar a ficha do jogador:', err);
+      await refuse();
+    }
   }), [_sendMySheet, _refreshAssigned]);
 
   const openSession = useCallback((options: OpenSessionOptions = {}): string => {
@@ -813,7 +843,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
               .catch(console.warn);
           }
         }
-        if (msg.type === 'SHEET_UPDATE' && worldId) {
+        if (msg.type === 'SHEET_UPDATE') {
           void _handleSheetUpdate(from, msg, worldId).catch(console.warn);
         }
         if (msg.type === 'TOKEN_MOVE') {
@@ -1077,7 +1107,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           // Com o jogador ainda digitando, o timer do editMySheet manda o resto
           if (!sheetTimerRef.current) sendPendingSheet();
         } else if (msg.type === 'SHEET_LOCK') {
-          dispatch({ type: 'SET_MY_SHEET_UNLOCKED', unlocked: msg.unlocked === true });
+          const unlocked = msg.unlocked === true;
+          dispatch({ type: 'SET_MY_SHEET_UNLOCKED', unlocked });
+          setSheetSync(sheetOnLock(sheetSyncRef.current, unlocked));
         } else if (msg.type === 'NOTEBOOK') {
           const draft = loadNotebookDraft(guestStorage(), msg.characterId);
           const joined = notebookOnJoin(notebookRef.current, msg.text, draft, msg.characterId);
@@ -1438,12 +1470,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   // ── Combat helpers (host only) ──────────────────────────────────────────────
 
-  const _getSnapshot = useCallback((): SessionSnapshot => {
-    const { peers, assignedCharacters, combat, audioState, battleMaps, activeBattleMapId } = sessionRef.current;
-    const battle = activeBattleMapId ? battleMaps.find(b => b.map.id === activeBattleMapId) ?? null : null;
-    const breadcrumb = computeBreadcrumb(battleMaps, activeBattleMapId);
-    return { peers, assignedCharacters, combat, audioState, battle, breadcrumb };
-  }, []);
 
   const startCombat = useCallback((entries: InitiativeEntry[]) => {
     const sorted = [...entries].sort((a, b) => b.initiative - a.initiative);
@@ -1568,14 +1594,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (pending) clearTimeout(pending);
     timers.set(char.id, setTimeout(() => {
       timers.delete(char.id);
-      const peer = sessionRef.current.peers.find(p => p.characterId === char.id && p.connected);
-      if (!peer) return;
+      if (!hostRef.current?.peerForCharacter(char.id)) return;
       void (async () => {
         const stored = await loadCharacterDB(char.id);
         if (!stored) return;
         const avatars = await loadAvatars().catch((): AvatarEntry[] => []);
-        await _sendMySheet(peer.peerId, stored, avatars);
-        _refreshAssigned(peer.peerId, stored, avatars);
+        // Resolvido depois dos awaits: o jogador pode ter reconectado com outro peerId
+        const peerId = hostRef.current?.peerForCharacter(char.id);
+        if (!peerId) return;
+        await _sendMySheet(peerId, stored, avatars);
+        _refreshAssigned(stored, avatars);
       })().catch(console.warn);
     }, 800));
   }), [_sendMySheet, _refreshAssigned]);

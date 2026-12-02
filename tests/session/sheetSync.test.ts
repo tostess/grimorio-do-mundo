@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   INITIAL_SHEET_SYNC, SHEET_DISCARDED_NOTICE,
-  sheetOnRemote, sheetOnEdit, sheetTakeSend, sheetOnSaved, sheetDisplayed, isSheetPending, sheetOnReconnect,
+  sheetOnRemote, sheetOnEdit, sheetTakeSend, sheetOnSaved, sheetDisplayed, isSheetPending, sheetOnReconnect, sheetOnLock, SHEET_LOCKED_NOTICE,
   type SheetSync,
 } from '../../src/session/sheetSync.ts';
 import { toPlayerSheet, type PlayerSheet } from '../../src/session/playerSheet.ts';
@@ -131,4 +131,47 @@ test('correção do host na mesma versão com envio em voo não reenvia nem desc
 test('sheetOnReconnect sem nada pendente não muda nada', () => {
   const s = joined(1);
   assert.deepEqual(sheetOnReconnect(s), s);
+});
+
+test('cadeado fechado descarta a edição local e avisa', () => {
+  let s = sheetOnEdit(joined(1), sheet('Renomeada'));
+  s = sheetOnLock(s, false);
+  assert.equal(s.local, null);
+  assert.equal(s.notice, SHEET_LOCKED_NOTICE);
+  assert.equal(SHEET_LOCKED_NOTICE, 'O mestre travou a ficha.');
+  assert.equal(sheetDisplayed(s)?.name, 'Base');
+});
+
+test('cadeado fechado mantém edição que só gasta espaço, recurso ou prepara magia', () => {
+  const base = joined(1);
+  assert.ok(base.base);
+  const edited: PlayerSheet = {
+    ...base.base,
+    spellSlots: { ...base.base.spellSlots, 1: { max: base.base.spellSlots[1].max, used: 1 } },
+  };
+  const s = sheetOnLock(sheetOnEdit(base, edited), false);
+  assert.equal(s.local, edited);
+  assert.equal(s.notice, null);
+});
+
+test('cadeado fechado com envio em voo: o voo segue para casar com o SAVED, o local some', () => {
+  let s = sheetOnEdit(joined(1), sheet('A'));
+  const sent = sheetTakeSend(s);
+  assert.ok(sent.msg);
+  s = sheetOnEdit(sent.state, sheet('AB'));
+  s = sheetOnLock(s, false);
+  assert.equal(s.local, null);
+  assert.equal(s.notice, SHEET_LOCKED_NOTICE);
+  assert.equal(sheetDisplayed(s)?.name, 'Base');
+  assert.equal(sheetTakeSend(s).msg, null);
+  // A resposta do host ainda casa; se ele ignorou campos, a correção (MY_SHEET) vem em seguida
+  const saved = sheetOnSaved(s, sent.msg.rev, 2);
+  assert.equal(saved.version, 2);
+  assert.equal(isSheetPending(saved), false);
+});
+
+test('cadeado aberto ou nada pendente não muda nada', () => {
+  const s = sheetOnEdit(joined(1), sheet('A'));
+  assert.deepEqual(sheetOnLock(s, true), s);
+  assert.deepEqual(sheetOnLock(joined(1), false), joined(1));
 });

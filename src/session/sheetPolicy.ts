@@ -3,6 +3,7 @@ import {
 } from '../types/character.ts';
 import { normalizeCharacter, normalizePlayerSheet } from './normalizeCharacter.ts';
 import { toPlayerSheet, type PlayerSheet } from './playerSheet.ts';
+import { sameJson } from './sameJson.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -26,9 +27,15 @@ function text(v: unknown, max: number): string {
   return v.slice(0, max);
 }
 
-function num(v: unknown, min: number, max: number): number {
-  if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max) throw new Invalid();
+function finite(v: unknown): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) throw new Invalid();
   return v;
+}
+
+function num(v: unknown, min: number, max: number): number {
+  const n = finite(v);
+  if (n < min || n > max) throw new Invalid();
+  return n;
 }
 
 function bool(v: unknown): boolean {
@@ -41,47 +48,80 @@ function oneOf<T extends string>(v: unknown, options: readonly T[]): T {
   return v as T;
 }
 
-function list(v: unknown, max: number, item: (r: Rec) => Rec): Rec[] {
-  if (!Array.isArray(v) || v.length > max) throw new Invalid();
-  return v.map(x => item(rec(x)));
+function byId(items: unknown): Map<string, Rec> {
+  const out = new Map<string, Rec>();
+  if (!Array.isArray(items)) return out;
+  for (const r of items) if (isRecord(r) && typeof r.id === 'string') out.set(r.id, r);
+  return out;
 }
 
-// Copia só os campos presentes, validando cada um; o que faltar o normalizeCharacter completa
-type FieldRule = (v: unknown) => unknown;
+// Teto de itens, salvo se a lista não cresceu em relação à guardada (o mestre pode ter passado do teto)
+function checkLength(v: unknown[], max: number, prev: unknown): void {
+  if (v.length > max && !(Array.isArray(prev) && v.length <= prev.length)) throw new Invalid();
+}
 
-function pick(src: Rec, rules: Record<string, FieldRule>): Rec {
+// Regra de um campo: recebe o valor novo e o guardado (para comparar e para descer em objetos)
+type FieldRule = (v: unknown, prev: unknown) => unknown;
+
+// Copia só os campos presentes, validando cada um; o que faltar o normalizeCharacter completa.
+// Valor igual ao guardado passa sem checar faixa: um número fora da faixa gravado pelo mestre
+// não pode recusar toda edição do jogador.
+function pick(src: Rec, rules: Record<string, FieldRule>, prev: unknown): Rec {
+  const old = isRecord(prev) ? prev : {};
   const out: Rec = {};
   for (const [key, rule] of Object.entries(rules)) {
-    if (src[key] !== undefined) out[key] = rule(src[key]);
+    const v = src[key];
+    if (v === undefined) continue;
+    out[key] = old[key] !== undefined && v === old[key] ? v : rule(v, old[key]);
   }
   return out;
 }
 
-const short = (v: unknown) => text(v, SHORT_TEXT_MAX);
-const long = (v: unknown) => text(v, LONG_TEXT_MAX);
-
-function textList(v: unknown): string[] {
-  if (!Array.isArray(v) || v.length > 10) throw new Invalid();
-  return v.map(short);
+// Itens casados por id com os guardados
+function list(max: number, rules: Record<string, FieldRule>): FieldRule {
+  return (v, prev) => {
+    if (!Array.isArray(v)) throw new Invalid();
+    checkLength(v, max, prev);
+    const old = byId(prev);
+    return v.map(x => {
+      const r = rec(x);
+      return pick(r, rules, typeof r.id === 'string' ? old.get(r.id) : undefined);
+    });
+  };
 }
+
+function record(rules: Record<string, FieldRule>): FieldRule {
+  return (v, prev) => pick(rec(v), rules, prev);
+}
+
+const short: FieldRule = v => text(v, SHORT_TEXT_MAX);
+const long: FieldRule = v => text(v, LONG_TEXT_MAX);
+const range = (min: number, max: number): FieldRule => v => num(v, min, max);
+const boolRule: FieldRule = v => bool(v);
 const ABILITY_OR_NONE = [...ABILITIES, ''] as const;
+
+const textList: FieldRule = (v, prev) => {
+  if (!Array.isArray(v)) throw new Invalid();
+  checkLength(v, 10, prev);
+  return v.map(x => text(x, SHORT_TEXT_MAX));
+};
 
 const ATTACK_RULES: Record<string, FieldRule> = {
   id: short, name: short, bonus: short, damage: short, damageType: short, range: short, notes: long,
 };
 
 const SPELL_RULES: Record<string, FieldRule> = {
-  id: short, name: short, level: v => num(v, 0, 9), school: short, castingTime: short,
+  id: short, name: short, level: range(0, 9), school: short, castingTime: short,
   range: short, target: short, components: short, material: long, duration: short,
-  concentration: bool, ritual: bool, prepared: bool,
+  concentration: boolRule, ritual: boolRule, prepared: boolRule,
   attack: v => oneOf(v, ['none', 'melee', 'ranged'] as const),
-  damage: short, damageType: short, higherLevelDice: short, cantripScaling: bool,
-  save: v => oneOf(v, ABILITY_OR_NONE), saveEffect: short, healing: short, addModifier: bool,
+  damage: short, damageType: short, higherLevelDice: short, cantripScaling: boolRule,
+  save: v => oneOf(v, ABILITY_OR_NONE), saveEffect: short, healing: short, addModifier: boolRule,
   description: long, higherLevels: long, classes: textList, srdIndex: short,
 };
 
 const RESOURCE_RULES: Record<string, FieldRule> = {
-  id: short, name: short, current: v => num(v, 0, 999), max: v => num(v, 0, 999),
+  id: short, name: short, current: range(0, 999), max: range(0, 999),
   rechargeOn: v => oneOf(v, ['short', 'long', 'dawn', 'other'] as const), description: long,
 };
 
@@ -90,51 +130,38 @@ const FEATURE_RULES: Record<string, FieldRule> = {
   id: short, name: short, source: short, description: long,
 };
 
-function abilities(v: unknown): Rec {
-  const src = rec(v);
-  return pick(src, Object.fromEntries(ABILITIES.map(a => [a, (x: unknown) => num(x, 1, 30)])));
-}
-
-function savingThrows(v: unknown): Rec {
-  return pick(rec(v), Object.fromEntries(ABILITIES.map(a => [a, bool])));
-}
-
-function skills(v: unknown): Rec {
-  const src = rec(v);
-  const entry = (x: unknown) => pick(rec(x), { proficient: bool, expertise: bool });
-  return pick(src, Object.fromEntries(SKILL_LIST.map(s => [s.id, entry])));
-}
-
 const SLOT_LEVELS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
-function spellSlots(v: unknown): Rec {
-  const src = rec(v);
-  const slot = (x: unknown) => pick(rec(x), { max: n => num(n, 0, 20), used: n => num(n, 0, 20) });
-  return pick(src, Object.fromEntries(SLOT_LEVELS.map(l => [l, slot])));
-}
+const SLOT_RULES = Object.fromEntries(
+  SLOT_LEVELS.map(l => [l, record({ max: range(0, 20), used: range(0, 20) })]),
+);
 
 // Tudo que o jogador pode editar com a ficha liberada. Fora daqui (id, worldId, pin, notes,
 // avatarId, createdAt, playerName, PV, condições, exaustão, salvaguardas contra a morte) vem
 // sempre da ficha guardada.
 const SHEET_RULES: Record<string, FieldRule> = {
   name: short, race: short, class: short, subclass: short, background: short, alignment: short,
-  level: v => num(v, 1, 20),
-  experience: v => num(v, 0, 10_000_000),
-  hpMax: v => num(v, 1, 9999),
-  armorClass: v => num(v, 0, 50),
-  initiative: v => num(v, -20, 30),
-  speed: v => num(v, 0, 500),
-  proficiencyBonus: v => num(v, 0, 10),
-  inspiration: bool,
-  abilities, savingThrows, skills,
-  attacks: v => list(v, 100, r => pick(r, ATTACK_RULES)),
+  level: range(1, 20),
+  experience: range(0, 10_000_000),
+  hpMax: range(1, 9999),
+  armorClass: range(0, 50),
+  initiative: range(-20, 30),
+  speed: range(0, 500),
+  proficiencyBonus: range(0, 10),
+  inspiration: boolRule,
+  abilities: record(Object.fromEntries(ABILITIES.map(a => [a, range(1, 30)]))),
+  savingThrows: record(Object.fromEntries(ABILITIES.map(a => [a, boolRule]))),
+  skills: record(Object.fromEntries(
+    SKILL_LIST.map(s => [s.id, record({ proficient: boolRule, expertise: boolRule })]),
+  )),
+  attacks: list(100, ATTACK_RULES),
   spellcastingAbility: v => oneOf(v, ABILITY_OR_NONE),
-  spellSaveDC: v => num(v, 0, 50),
-  spellAttackBonus: v => num(v, -20, 30),
-  spellSlots,
-  spells: v => list(v, 300, r => pick(r, SPELL_RULES)),
-  classResources: v => list(v, 100, r => pick(r, RESOURCE_RULES)),
-  features: v => list(v, 100, r => pick(r, FEATURE_RULES)),
+  spellSaveDC: range(0, 50),
+  spellAttackBonus: range(-20, 30),
+  spellSlots: record(SLOT_RULES),
+  spells: list(300, SPELL_RULES),
+  classResources: list(100, RESOURCE_RULES),
+  features: list(100, FEATURE_RULES),
   personality: long, ideals: long, bonds: long, flaws: long, appearance: long, backstory: long,
 };
 
@@ -152,36 +179,43 @@ function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n));
 }
 
-// Ficha travada: só o que é jogo — gastar espaço, gastar recurso, preparar magia
-function applyLocked(stored: Character, valid: Rec): Character {
+// Ficha travada: só o que é jogo — gastar espaço, gastar recurso, preparar magia. Só esses três
+// caminhos são validados; o resto da mensagem é ignorado.
+function applyLocked(stored: Character, src: Rec): Character {
   const out: Character = structuredClone(stored);
-  if (isRecord(valid.spellSlots)) {
+  if (src.spellSlots !== undefined) {
+    const slots = rec(src.spellSlots);
     for (const level of SLOT_LEVELS) {
-      const inc = valid.spellSlots[level];
-      const key = Number(level) as keyof Character['spellSlots'];
-      if (isRecord(inc) && typeof inc.used === 'number') {
-        out.spellSlots[key].used = clamp(inc.used, 0, out.spellSlots[key].max);
-      }
+      if (slots[level] === undefined) continue;
+      const inc = rec(slots[level]);
+      if (inc.used === undefined) continue;
+      const slot = out.spellSlots[Number(level) as keyof Character['spellSlots']];
+      slot.used = clamp(finite(inc.used), 0, slot.max);
     }
   }
-  const byId = (items: unknown): Map<string, Rec> => new Map(
-    (Array.isArray(items) ? items : []).filter(isRecord)
-      .filter(r => typeof r.id === 'string').map(r => [r.id as string, r]),
-  );
-  const resources = byId(valid.classResources);
-  for (const r of out.classResources) {
-    const inc = resources.get(r.id);
-    if (inc && typeof inc.current === 'number') r.current = clamp(inc.current, 0, r.max);
+  if (src.classResources !== undefined) {
+    if (!Array.isArray(src.classResources)) throw new Invalid();
+    checkLength(src.classResources, 100, stored.classResources);
+    const resources = byId(src.classResources.map(rec));
+    for (const r of out.classResources) {
+      const inc = resources.get(r.id);
+      if (inc && inc.current !== undefined) r.current = clamp(finite(inc.current), 0, r.max);
+    }
   }
-  const spells = byId(valid.spells);
-  for (const sp of out.spells) {
-    const inc = spells.get(sp.id);
-    if (inc && typeof inc.prepared === 'boolean') sp.prepared = inc.prepared;
+  if (src.spells !== undefined) {
+    if (!Array.isArray(src.spells)) throw new Invalid();
+    checkLength(src.spells, 300, stored.spells);
+    const spells = byId(src.spells.map(rec));
+    for (const sp of out.spells) {
+      const inc = spells.get(sp.id);
+      if (inc && inc.prepared !== undefined) sp.prepared = bool(inc.prepared);
+    }
   }
   return out;
 }
 
-function applyUnlocked(stored: Character, valid: Rec): Character {
+function applyUnlocked(stored: Character, src: Rec): Character {
+  const valid = pick(src, SHEET_RULES, stored);
   const merged = mergeNested(stored as unknown as Rec, valid) as unknown as Character;
   // Espaço gasto nunca passa do total (o jogador pode baixar o total abaixo do gasto)
   for (const level of SLOT_LEVELS) {
@@ -203,14 +237,14 @@ export function applyPlayerSheetUpdate(
   unlocked: boolean,
   now: Date = new Date(),
 ): Character | null {
-  let valid: Rec;
+  let base: Character;
   try {
-    valid = pick(rec(incoming), SHEET_RULES);
+    const src = rec(incoming);
+    base = unlocked ? applyUnlocked(stored, src) : applyLocked(stored, src);
   } catch (err) {
     if (err instanceof Invalid) return null;
     throw err;
   }
-  const base = unlocked ? applyUnlocked(stored, valid) : applyLocked(stored, valid);
   const out = normalizeCharacter(base);
   // Protegidos: sempre da ficha guardada, mesmo que o merge tenha tocado neles
   out.id = stored.id;
@@ -231,19 +265,9 @@ export function applyPlayerSheetUpdate(
   return out;
 }
 
-function stable(v: unknown): unknown {
-  if (Array.isArray(v)) return v.map(stable);
-  if (isRecord(v)) {
-    const out: Rec = {};
-    for (const k of Object.keys(v).sort()) if (v[k] !== undefined) out[k] = stable(v[k]);
-    return out;
-  }
-  return v;
-}
-
-function comparable(sheet: PlayerSheet): string {
+function withoutAvatar(sheet: PlayerSheet): Omit<PlayerSheet, 'avatarDataUrl'> {
   const { avatarDataUrl: _avatar, ...rest } = sheet;
-  return JSON.stringify(stable(rest));
+  return rest;
 }
 
 // Host: a ficha gravada é diferente da que o jogador mandou (a política cortou, limitou ou
@@ -255,5 +279,5 @@ export function playerSheetDiffers(saved: Character, incoming: unknown): boolean
   } catch {
     return true;
   }
-  return comparable(toPlayerSheet(saved)) !== comparable(sent);
+  return !sameJson(withoutAvatar(toPlayerSheet(saved)), withoutAvatar(sent));
 }

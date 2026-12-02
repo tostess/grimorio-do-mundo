@@ -163,7 +163,9 @@ test('tipo errado é recusado', () => {
   const s = stored();
   assert.equal(applyPlayerSheetUpdate(s, incoming(s, { name: 42 }), true, NOW), null);
   assert.equal(applyPlayerSheetUpdate(s, incoming(s, { spells: 'x' }), true, NOW), null);
-  assert.equal(applyPlayerSheetUpdate(s, incoming(s, { spells: [{ ...createBlankSpell(), prepared: 'sim' }] }), false, NOW), null);
+  // travada: tipo errado num caminho aplicado (magia guardada, casada por id)
+  assert.equal(applyPlayerSheetUpdate(s, incoming(s, { spells: [{ ...s.spells[0], prepared: 'sim' }] }), false, NOW), null);
+  assert.equal(applyPlayerSheetUpdate(s, incoming(s, { spellSlots: { 1: { used: '2' } } }), false, NOW), null);
   assert.equal(applyPlayerSheetUpdate(s, incoming(s, { spells: [{ ...createBlankSpell(), attack: 'magic' }] }), true, NOW), null);
 });
 
@@ -228,4 +230,43 @@ test('liberada: espaço gasto não passa do total novo', () => {
   const out = applyPlayerSheetUpdate(s, inc, true, NOW);
   assert.ok(out);
   assert.deepEqual(out.spellSlots[2], { max: 1, used: 1 });
+});
+
+// Valor fora da faixa gravado pelo próprio mestre não pode travar o jogador para sempre
+test('travada: CA 51 guardada não impede gastar espaço', () => {
+  const s = { ...stored(), armorClass: 51 };
+  const out = applyPlayerSheetUpdate(s, incoming(s, { spellSlots: { ...s.spellSlots, 1: { max: 3, used: 1 } } }), false, NOW);
+  assert.ok(out);
+  assert.equal(out.spellSlots[1].used, 1);
+  assert.equal(out.armorClass, 51);
+});
+
+test('travada: só os caminhos aplicados são validados', () => {
+  const s = stored();
+  const out = applyPlayerSheetUpdate(s, incoming(s, { name: 42, level: 99, spells: [{ ...s.spells[0], prepared: true }] }), false, NOW);
+  assert.ok(out);
+  assert.equal(out.spells[0].prepared, true);
+  assert.equal(out.name, 'Brenna');
+});
+
+test('liberada: valor igual ao guardado passa sem checar faixa', () => {
+  const s = {
+    ...stored(),
+    armorClass: 51,
+    initiative: -25,
+    spellSlots: { ...stored().spellSlots, 3: { max: 25, used: 0 } },
+    classResources: [{ id: 'r1', name: 'Fúria', current: 1, max: 1500, rechargeOn: 'long' as const, description: '' }],
+  };
+  const out = applyPlayerSheetUpdate(s, incoming(s, { name: 'Brenna Vel' }), true, NOW);
+  assert.ok(out);
+  assert.equal(out.name, 'Brenna Vel');
+  assert.equal(out.armorClass, 51);
+  assert.equal(out.initiative, -25);
+  assert.equal(out.spellSlots[3].max, 25);
+  assert.equal(out.classResources[0].max, 1500);
+});
+
+test('liberada: mudar a CA para 51 é recusado', () => {
+  const s = stored();
+  assert.equal(applyPlayerSheetUpdate(s, incoming(s, { armorClass: 51 }), true, NOW), null);
 });
