@@ -97,3 +97,37 @@ test('createBlankSpell tem os padrões do brief', () => {
   assert.equal(s.attack, 'none');
   assert.equal(s.save, '');
 });
+
+test('ficha antiga ganha build null, inventário, moedas e ajustes vazios', () => {
+  const raw = oldFormatChar();
+  delete raw.build;
+  delete raw.inventory;
+  delete raw.coins;
+  delete raw.overrides;
+  const c = normalizeCharacter(raw);
+  assert.equal(c.build, null);
+  assert.deepEqual(c.inventory, []);
+  assert.deepEqual(c.coins, { pc: 0, pp: 0, pe: 0, po: 0, pl: 0 });
+  assert.deepEqual(c.overrides, {});
+});
+
+test('build, inventário, moedas e ajustes malformados são consertados', () => {
+  const raw = oldFormatChar();
+  raw.build = { classId: 'fighter', baseAbilities: { str: 15 } };
+  raw.inventory = [null, { id: 'i1', itemId: 'longsword' }, { name: 'Sem id' }];
+  raw.coins = { po: 12 };
+  raw.overrides = { hpMax: { autoAck: 44 }, ruim: { autoAck: {} }, lixo: 3 };
+  const c = normalizeCharacter(raw);
+  assert.equal(c.build?.classId, 'fighter');
+  assert.equal(c.build?.raceId, null);
+  assert.equal(c.build?.baseAbilities.str, 15);
+  assert.equal(c.build?.baseAbilities.dex, 10);
+  assert.deepEqual(c.build?.asi, {});
+  assert.deepEqual(c.build?.featIds, []);
+  assert.equal(c.inventory.length, 2);
+  assert.deepEqual(c.inventory[0], { id: 'i1', itemId: 'longsword', name: '', qty: 1, equipped: false, attuned: false, notes: '' });
+  assert.equal(typeof c.inventory[1].id, 'string');
+  assert.deepEqual(c.coins, { pc: 0, pp: 0, pe: 0, po: 12, pl: 0 });
+  assert.deepEqual(c.overrides, { hpMax: { autoAck: 44 } });
+  assert.equal(normalizeCharacter({ ...oldFormatChar(), build: 'x' }).build, null);
+});

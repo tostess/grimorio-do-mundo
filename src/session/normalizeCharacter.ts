@@ -1,5 +1,5 @@
 import {
-  createBlankSpell, createDefaultCharacter, FEATURE_SOURCES,
+  createBlankSpell, createDefaultCharacter, defaultBuild, defaultCoins, FEATURE_SOURCES,
   type Character, type FeatureSource,
 } from '../types/character.ts';
 import { toPlayerSheet, type PlayerSheet } from './playerSheet.ts';
@@ -69,6 +69,36 @@ function normalizeAttack(item: Rec): Rec {
   return attack;
 }
 
+// Só objeto vira build; campos que faltam ganham o padrão. Validação fina fica na política.
+function normalizeBuild(raw: unknown): Rec | null {
+  if (!isRecord(raw)) return null;
+  const defaults = defaultBuild() as unknown as Rec;
+  const build = withDefaults(raw, defaults);
+  build.baseAbilities = mergeRecord(raw.baseAbilities, defaults.baseAbilities as Rec);
+  for (const key of ['asi', 'featureChoices']) if (!isRecord(build[key])) build[key] = {};
+  for (const key of ['featIds', 'classSkills']) if (!Array.isArray(build[key])) build[key] = [];
+  return build;
+}
+
+function normalizeInventoryItem(item: Rec): Rec {
+  const entry = withDefaults(item, {
+    id: newId(), itemId: null, name: '', qty: 1, equipped: false, attuned: false, notes: '',
+  });
+  if (typeof entry.id !== 'string') entry.id = newId();
+  return entry;
+}
+
+function normalizeOverrides(raw: unknown): Rec {
+  const out: Rec = {};
+  if (!isRecord(raw)) return out;
+  for (const [key, value] of Object.entries(raw)) {
+    if (!isRecord(value)) continue;
+    const ack = value.autoAck;
+    if (typeof ack === 'string' || (typeof ack === 'number' && Number.isFinite(ack))) out[key] = { autoAck: ack };
+  }
+  return out;
+}
+
 function fill(raw: unknown, defaults: Rec): Rec {
   if (!isRecord(raw) || typeof raw.id !== 'string') throw new Error('Ficha inválida: sem id.');
   const out = withDefaults(raw, defaults);
@@ -82,6 +112,10 @@ function fill(raw: unknown, defaults: Rec): Rec {
   out.features = items(raw.features, normalizeFeature);
   out.attacks = items(raw.attacks, normalizeAttack);
   if (!Array.isArray(out.conditions)) out.conditions = [];
+  out.build = normalizeBuild(raw.build);
+  out.inventory = items(raw.inventory, normalizeInventoryItem);
+  out.coins = mergeRecord(raw.coins, defaultCoins() as unknown as Rec);
+  out.overrides = normalizeOverrides(raw.overrides);
   return out;
 }
 

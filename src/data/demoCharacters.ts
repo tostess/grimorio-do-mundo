@@ -1,7 +1,7 @@
 import type {
   Character, Ability5e, Skill5e, CharacterSkills, Attack, Spell, ClassResource, Feature, SpellSlots, SpellSlotLevel,
 } from '../types/character';
-import { defaultSkills, defaultSavingThrows, defaultSpellSlots } from '../types/character';
+import { defaultCoins, defaultSkills, defaultSavingThrows, defaultSpellSlots } from '../types/character';
 import { DEMO_WORLD_ID } from './demoWorld';
 import { normalizeSpellName, type SrdSpell } from './srdSpells';
 
@@ -74,6 +74,7 @@ function baseChar(overrides: Partial<Character> & Pick<Character, 'id' | 'player
     spellcastingAbility: '', spellSaveDC: 0, spellAttackBonus: 0,
     spellSlots: defaultSpellSlots(), spells: [],
     classResources: [], features: [],
+    build: null, inventory: [], coins: defaultCoins(), overrides: {},
     personality: '', ideals: '', bonds: '', flaws: '', appearance: '', backstory: '', notes: '',
     createdAt: now(), updatedAt: now(),
     ...overrides,
