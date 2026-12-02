@@ -1,6 +1,7 @@
 import type { SessionSnapshot, PeerInfo, InitiativeEntry, MapBreadcrumbItem, RosterEntry, JoinRejectReason } from '../types/session';
 import type { BattleMapRecord } from '../types/map';
 import type { PlayerSheet } from '../session/playerSheet';
+import type { ContentData } from '../rules/content';
 
 export type SessionMessage =
   // Entrada por personagem + PIN (Fase 15): guest pede a lista, escolhe e manda o PIN; o host valida
@@ -17,6 +18,9 @@ export type SessionMessage =
   // avatarOmitted: a imagem do avatar não veio (só vai na entrada ou quando muda) — o dono mantém a que tem.
   // reason 'refused': resposta a um SHEET_UPDATE recusado por dados inválidos
   | { type: 'MY_SHEET'; sheet: PlayerSheet; version: number; avatarOmitted?: boolean; reason?: 'refused' }
+  // Biblioteca de conteúdo próprio do mestre (host → todos os guests): ao entrar e a cada mudança.
+  // O guest valida (parseContentLibrary) e mantém a anterior se vier malformada
+  | { type: 'CONTENT_LIBRARY'; data: ContentData }
   // Edição da ficha pelo dono (jogador → host); o host aplica a política do cadeado
   | { type: 'SHEET_UPDATE'; sheet: PlayerSheet; baseVersion: number; rev: number }
   | { type: 'SHEET_SAVED'; rev: number; version: number }

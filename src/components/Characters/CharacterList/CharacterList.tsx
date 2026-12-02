@@ -9,11 +9,12 @@ import {
 import { createDefaultCharacter, abilityMod, type Character } from '../../../types/character';
 import { loadAvatars, type AvatarEntry } from '../../../utils/avatarStorage';
 import { emitCharacterSaved, onCharacterSaved } from '../../../utils/characterEvents';
+import { ContentLibrary } from '../ContentLibrary/ContentLibrary';
 import { AvatarGallery } from '../AvatarGallery/AvatarGallery';
 import { CharacterSheet } from '../CharacterSheet/CharacterSheet';
 import styles from './CharacterList.module.css';
 
-type SubView = 'chars' | 'avatars';
+type SubView = 'chars' | 'avatars' | 'library';
 
 export function CharacterList() {
   const { activeWorldId } = useWorldStore();
@@ -100,11 +101,19 @@ export function CharacterList() {
           >
             🖼️ Avatares
           </button>
+          <button
+            className={`${styles.subTab} ${subView === 'library' ? styles.active : ''}`}
+            onClick={() => setSubView('library')}
+          >
+            📚 Biblioteca
+          </button>
         </nav>
       </div>
 
       <div className={styles.body}>
         {subView === 'avatars' && <AvatarGallery />}
+
+        {subView === 'library' && <ContentLibrary />}
 
         {subView === 'chars' && (
           <div className={styles.charList}>

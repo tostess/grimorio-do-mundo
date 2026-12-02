@@ -179,7 +179,27 @@ export function buildContent(srd: ContentData, custom: ContentData): Content {
       byId,
     );
   }
+  linkChildren(merged, byId);
   return { ...merged, byId };
+}
+
+// Subclasse/sub-raça própria de uma classe/raça do SRD: o SRD não a conhece, então a lista de filhos
+// da classe/raça ganha o id numa cópia (o objeto do SRD fica intacto) e as telas listam sem filtro extra.
+function linkChildren(merged: ContentData, byId: Map<string, unknown>): void {
+  const link = <P extends { id: string }>(
+    parentKind: 'classes' | 'races', parents: P[], children: { id: string; parent: string }[], field: 'subclassIds' | 'subraceIds',
+  ): P[] => parents.map(parent => {
+    const ids = (parent as unknown as Record<string, string[]>)[field];
+    const missing = children.filter(c => c.parent === parent.id && !ids.includes(c.id)).map(c => c.id);
+    if (missing.length === 0) return parent;
+    const copy = { ...parent, [field]: [...ids, ...missing] } as P;
+    byId.set(`${parentKind}:${parent.id}`, copy);
+    return copy;
+  });
+  merged.classes = link('classes', merged.classes,
+    merged.subclasses.map(s => ({ id: s.id, parent: s.classId })), 'subclassIds');
+  merged.races = link('races', merged.races,
+    merged.subraces.map(s => ({ id: s.id, parent: s.raceId })), 'subraceIds');
 }
 
 function lookup<T>(content: Content, kind: Kind, id: string | null | undefined): T | undefined {

@@ -22,6 +22,10 @@ import {
   upsertSessionDB, loadCharactersDB, loadNotebooksDB, upsertNotebookDB, loadCharacterDB, patchCharacterDB,
 } from '../utils/storageDB';
 import { emitCharacterSaved, onCharacterSaved } from '../utils/characterEvents';
+import { onCustomContentChanged } from '../utils/customContentEvents';
+import { getCustomLibrary } from '../utils/customContentStore';
+import { parseContentLibrary } from '../session/contentLibrary';
+import { emptyContent, type ContentData } from '../rules/content';
 import { loadAvatars, makeAvatarThumb, type AvatarEntry } from '../utils/avatarStorage';
 import { toAssignedCharacter } from '../utils/assignedCharacter';
 import { createPinGuard } from '../session/pin';
@@ -93,6 +97,7 @@ type SessionAction =
   | { type: 'SET_NOTEBOOK_LOCAL'; local: NotebookLocal | null }
   | { type: 'SET_SHEET_SYNC'; mySheet: PlayerSheet | null; notice: string | null }
   | { type: 'SET_MY_SHEET_UNLOCKED'; unlocked: boolean }
+  | { type: 'SET_CUSTOM_CONTENT'; data: ContentData }
   | { type: 'SET_SHEET_UNLOCKED'; characterId: string; unlocked: boolean }
   | { type: 'SET_MY_PEER_ID'; peerId: string }
   | { type: 'SET_PEERS'; peers: PeerInfo[] }
@@ -270,6 +275,8 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
       return { ...state, notebook: action.local };
     case 'SET_SHEET_SYNC':
       return { ...state, mySheet: action.mySheet, sheetNotice: action.notice };
+    case 'SET_CUSTOM_CONTENT':
+      return { ...state, customContent: action.data };
     case 'SET_MY_SHEET_UNLOCKED':
       return { ...state, mySheetUnlocked: action.unlocked };
     case 'SET_SHEET_UNLOCKED':
@@ -974,6 +981,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             })
             .then(() => {
               hostRef.current?.sendTo(peerId, { type: 'SHEET_LOCK', unlocked: sheetUnlockedRef.current[character.id] ?? false });
+              return worldId ? getCustomLibrary(worldId) : emptyContent();
+            })
+            .then(data => {
+              hostRef.current?.sendTo(peerId, { type: 'CONTENT_LIBRARY', data });
             })
             .catch(console.warn);
         },
@@ -1144,6 +1155,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           setSheetSync(sheetOnSaved(sheetSyncRef.current, msg.rev, msg.version));
           // Com o jogador ainda digitando, o timer do editMySheet manda o resto
           if (!sheetTimerRef.current) sendPendingSheet();
+        } else if (msg.type === 'CONTENT_LIBRARY') {
+          // Malformada: fica a biblioteca anterior (nada de aplicar pela metade)
+          const data = parseContentLibrary(msg.data);
+          if (data) dispatch({ type: 'SET_CUSTOM_CONTENT', data });
+          else console.warn('Biblioteca de conteúdo recebida é inválida; mantendo a anterior.');
         } else if (msg.type === 'SHEET_LOCK') {
           const unlocked = msg.unlocked === true;
           dispatch({ type: 'SET_MY_SHEET_UNLOCKED', unlocked });
@@ -1619,6 +1635,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       ?? 'personagem';
     _addLog('system', 'Sistema', 'system', unlocked ? `Ficha de ${name} liberada para edição.` : `Ficha de ${name} travada.`);
   }, [_addLog]);
+
+  // Biblioteca de conteúdo editada no PC do mestre: todos os jogadores conectados recebem a nova
+  useEffect(() => onCustomContentChanged((worldId, data) => {
+    if (sessionRef.current.role !== 'host' || worldId !== hostWorldIdRef.current) return;
+    hostRef.current?.broadcast({ type: 'CONTENT_LIBRARY', data });
+  }), []);
 
   // Ficha editada no PC do mestre: a versão sobe na hora (uma edição do jogador baseada na anterior
   // passa a ser recusada) e o dono recebe a ficha nova ~800 ms depois da última alteração

@@ -38,6 +38,7 @@ export async function deleteWorldFromDB(id: string): Promise<void> {
   await dbRun('DELETE FROM checkpoints WHERE world_id = ?', [id]);
   await dbRun('DELETE FROM sessions WHERE world_id = ?', [id]);
   await dbRun('DELETE FROM notebooks WHERE world_id = ?', [id]);
+  await dbRun('DELETE FROM custom_content WHERE world_id = ?', [id]);
 }
 
 // ── Active world ──────────────────────────────────────────────────────────────

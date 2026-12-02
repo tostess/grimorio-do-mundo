@@ -108,6 +108,13 @@ async function _boot(): Promise<void> {
       updated_at TEXT NOT NULL,
       PRIMARY KEY (world_id, character_id)
     );
+    CREATE TABLE IF NOT EXISTS custom_content (
+      id TEXT PRIMARY KEY,
+      world_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      data_json TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_custom_content_world ON custom_content (world_id);
   `);
 }
 

@@ -1,6 +1,7 @@
 import type { BattleMapRecord } from './map';
 import type { PlayerSheet } from '../session/playerSheet';
 import type { NotebookLocal } from '../session/notebook';
+import type { ContentData } from '../rules/content';
 
 export type SessionRole = 'host' | 'guest' | 'offline';
 
@@ -144,6 +145,8 @@ export interface SessionState {
   mySheet: PlayerSheet | null;
   // Guest: cadeado da própria ficha e aviso de edição descartada
   mySheetUnlocked: boolean;
+  // Guest: biblioteca de conteúdo próprio do mestre (CONTENT_LIBRARY). Fora do snapshot — vai à parte, validada.
+  customContent: ContentData | null;
   sheetNotice: string | null;
   // Host: cadeado por characterId (ausente = travada)
   sheetUnlocked: Record<string, boolean>;
@@ -177,6 +180,7 @@ export const INITIAL_SESSION_STATE: SessionState = {
   notebooks: {},
   mySheet: null,
   mySheetUnlocked: false,
+  customContent: null,
   sheetNotice: null,
   sheetUnlocked: {},
   peers: [],
