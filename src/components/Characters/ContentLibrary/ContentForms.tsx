@@ -10,6 +10,7 @@ import {
   newCustomId, raceToDraft, saveRace, saveSimple, saveSubclass, saveSubrace, subclassToDraft, subraceToDraft,
   type AbilityDraft, type RaceDraft, type SubclassDraft, type SubraceDraft, type TraitDraft,
 } from '../../../rules/libraryOps';
+import { MAX_NAME_LEN, MAX_TEXT_LEN } from '../../../session/contentLibrary';
 import { SpellEditor } from '../SpellCard/SpellCard';
 import styles from './ContentLibrary.module.css';
 
@@ -39,7 +40,7 @@ function TextField({ label, value, onChange, wide, placeholder }: {
 }) {
   return (
     <Field label={label} wide={wide}>
-      <input value={value} placeholder={placeholder} onChange={e => onChange(e.target.value)} />
+      <input value={value} placeholder={placeholder} maxLength={MAX_NAME_LEN} onChange={e => onChange(e.target.value)} />
     </Field>
   );
 }
@@ -49,7 +50,7 @@ function AreaField({ label, value, onChange, rows = 4 }: {
 }) {
   return (
     <Field label={label} wide>
-      <textarea rows={rows} value={value} onChange={e => onChange(e.target.value)} />
+      <textarea rows={rows} value={value} maxLength={MAX_TEXT_LEN} onChange={e => onChange(e.target.value)} />
     </Field>
   );
 }
@@ -165,13 +166,14 @@ function EntryList<T extends { id: string; name: string; description: string }>(
             </Field>
           )}
           <Field label="Nome">
-            <input value={it.name} onChange={e => patch(i, { name: e.target.value } as Partial<T>)} />
+            <input value={it.name} maxLength={MAX_NAME_LEN} onChange={e => patch(i, { name: e.target.value } as Partial<T>)} />
           </Field>
           <button type="button" className={styles.danger} onClick={() => onChange(items.filter((_, k) => k !== i))}
             aria-label={`Remover ${it.name || 'item'}`}>✕</button>
           <textarea
             rows={3}
             placeholder="Descrição"
+            maxLength={MAX_TEXT_LEN}
             value={it.description}
             onChange={e => patch(i, { description: e.target.value } as Partial<T>)}
           />

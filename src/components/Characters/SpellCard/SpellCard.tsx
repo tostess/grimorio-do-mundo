@@ -88,7 +88,7 @@ export function SpellEditor({ spell, onChange, onDelete }: EditorProps) {
         <div className={styles.grid}>
           <label className={`${styles.field} ${styles.wide}`}>
             <span>Nome</span>
-            <input value={spell.name} onChange={e => onChange({ name: e.target.value })} />
+            <input value={spell.name} maxLength={200} onChange={e => onChange({ name: e.target.value })} />
           </label>
           <label className={styles.field}>
             <span>Círculo</span>
@@ -210,11 +210,11 @@ export function SpellEditor({ spell, onChange, onDelete }: EditorProps) {
         <legend>Texto</legend>
         <label className={styles.field}>
           <span>Descrição</span>
-          <textarea rows={5} value={spell.description} onChange={e => onChange({ description: e.target.value })} />
+          <textarea rows={5} value={spell.description} maxLength={10000} onChange={e => onChange({ description: e.target.value })} />
         </label>
         <label className={styles.field}>
           <span>Em níveis superiores</span>
-          <textarea rows={3} value={spell.higherLevels} onChange={e => onChange({ higherLevels: e.target.value })} />
+          <textarea rows={3} value={spell.higherLevels} maxLength={10000} onChange={e => onChange({ higherLevels: e.target.value })} />
         </label>
       </fieldset>
 

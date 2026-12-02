@@ -12,8 +12,8 @@ export type CustomKind = typeof CUSTOM_KINDS[number];
 
 const MAX_ENTRIES_PER_KIND = 500;
 const MAX_ID_LEN = 120;
-const MAX_NAME_LEN = 200;
-const MAX_TEXT_LEN = 20000;
+export const MAX_NAME_LEN = 200;
+export const MAX_TEXT_LEN = 20000;
 const MAX_LIST_LEN = 200;
 const MAX_TOTAL_JSON = 3_000_000;
 
@@ -197,4 +197,19 @@ export function diffLibrary(prev: ContentData, next: ContentData): LibraryDiff {
     if (!kept.has(`${row.kind}:${row.id}`)) deletes.push({ kind: row.kind, id: row.id });
   }
   return { upserts, deletes };
+}
+
+export class InvalidLibraryError extends Error {
+  constructor() {
+    super('Biblioteca inválida ou grande demais');
+    this.name = 'InvalidLibraryError';
+  }
+}
+
+// Resultado de uma edição: passa pela mesma validação do CONTENT_LIBRARY, senão o mestre gravaria
+// algo que os jogadores iriam recusar (e que o banco depois descartaria linha a linha).
+export function validateLibraryChange(prev: ContentData, change: (lib: ContentData) => ContentData): ContentData {
+  const next = parseContentLibrary(change(prev));
+  if (!next) throw new InvalidLibraryError();
+  return next;
 }

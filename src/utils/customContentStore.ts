@@ -1,5 +1,5 @@
 import type { ContentData } from '../rules/content';
-import { diffLibrary } from '../session/contentLibrary';
+import { diffLibrary, validateLibraryChange } from '../session/contentLibrary';
 import { createSerialQueue } from '../session/join';
 import { loadCustomContentDB, upsertCustomContentDB, deleteCustomContentDB, persistCustomContent } from './customContentDB';
 import { emitCustomContentChanged } from './customContentEvents';
@@ -23,11 +23,11 @@ export function getCustomLibrary(worldId: string): Promise<ContentData> {
   });
 }
 
-// Aplica a mudança sobre a biblioteca atual, grava só o que mudou e avisa os ouvintes
+// Aplica a mudança sobre a biblioteca atual (InvalidLibraryError se o resultado não passa na validação), grava só o que mudou e avisa os ouvintes
 export function updateCustomLibrary(worldId: string, change: (lib: ContentData) => ContentData): Promise<ContentData> {
   return queue(async () => {
     const prev = cache.get(worldId) ?? await loadCustomContentDB(worldId);
-    const next = change(prev);
+    const next = validateLibraryChange(prev, change);
     const { upserts, deletes } = diffLibrary(prev, next);
     for (const row of upserts) await upsertCustomContentDB(worldId, row.kind, row.entry);
     for (const row of deletes) await deleteCustomContentDB(worldId, row.id);

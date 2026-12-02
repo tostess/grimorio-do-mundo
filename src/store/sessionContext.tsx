@@ -973,18 +973,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
               })
               .catch(console.warn);
           }
-          void loadAvatars()
-            .catch(() => [])
+          // A biblioteca vai ANTES da ficha: o canal é ordenado, então o jogador nunca recebe a ficha
+          // sem ela (conteúdo parcial faria o applyBuild descartar itens/habilidades próprios).
+          // Se a leitura falhar, vai vazia — melhor que deixar o jogador sem conteúdo nenhum.
+          void (worldId ? getCustomLibrary(worldId) : Promise.resolve(emptyContent()))
+            .catch((err: unknown) => {
+              console.warn('Biblioteca de conteúdo não carregou; enviando vazia:', err);
+              return emptyContent();
+            })
+            .then(data => {
+              hostRef.current?.sendTo(peerId, { type: 'CONTENT_LIBRARY', data });
+              return loadAvatars().catch((): AvatarEntry[] => []);
+            })
             .then(avatars => {
               assignCharacterRef.current?.(peerId, character.id, toAssignedCharacter(character, avatars));
               return _sendMySheet(peerId, character, { avatars, join: true });
             })
             .then(() => {
               hostRef.current?.sendTo(peerId, { type: 'SHEET_LOCK', unlocked: sheetUnlockedRef.current[character.id] ?? false });
-              return worldId ? getCustomLibrary(worldId) : emptyContent();
-            })
-            .then(data => {
-              hostRef.current?.sendTo(peerId, { type: 'CONTENT_LIBRARY', data });
             })
             .catch(console.warn);
         },

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { emptyContent, type ContentData } from '../../src/rules/content.ts';
 import { createBlankSpell } from '../../src/types/character.ts';
 import {
-  parseContentLibrary, diffLibrary, libraryToRows, rowsToLibrary, isEmptyLibrary,
+  parseContentLibrary, validateLibraryChange, InvalidLibraryError, MAX_TEXT_LEN, diffLibrary, libraryToRows, rowsToLibrary, isEmptyLibrary,
 } from '../../src/session/contentLibrary.ts';
 
 const feature = { kind: 'custom', id: 'custom:f1', name: 'Olhar de Aço', description: 'x', level: 3, classId: 'fighter', subclassId: 'custom:s1', options: null };
@@ -127,4 +127,22 @@ test('diffLibrary sem mudança não faz nada', () => {
 test('isEmptyLibrary', () => {
   assert.equal(isEmptyLibrary(emptyContent()), true);
   assert.equal(isEmptyLibrary(sample()), false);
+});
+
+test('validateLibraryChange devolve a biblioteca normalizada', () => {
+  const next = validateLibraryChange(emptyContent(), l => ({
+    ...l, feats: [{ kind: 'custom', id: 'custom:a', name: 'A', prerequisite: '', description: '' }],
+  }));
+  assert.equal(next.feats.length, 1);
+});
+
+test('validateLibraryChange lança InvalidLibraryError quando o resultado não passa', () => {
+  const tooBig = (l: ContentData): ContentData => ({
+    ...l, feats: [{ kind: 'custom', id: 'custom:a', name: 'A', prerequisite: '', description: 'x'.repeat(MAX_TEXT_LEN + 1) }],
+  });
+  assert.throws(() => validateLibraryChange(emptyContent(), tooBig), InvalidLibraryError);
+  const noName = (l: ContentData): ContentData => ({
+    ...l, feats: [{ kind: 'custom', id: 'custom:a', name: '', prerequisite: '', description: '' }],
+  });
+  assert.throws(() => validateLibraryChange(emptyContent(), noName), InvalidLibraryError);
 });

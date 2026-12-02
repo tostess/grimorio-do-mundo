@@ -3,6 +3,7 @@ import { useWorldStore } from '../../../store/worldContext';
 import { useContent, useCustomLibrary } from '../../../rules/useContent';
 import { removeEntry, type RemovableKind } from '../../../rules/libraryOps';
 import { updateCustomLibrary } from '../../../utils/customContentStore';
+import { InvalidLibraryError } from '../../../session/contentLibrary';
 import { SKILL_LIST } from '../../../types/character';
 import type { Content, ContentData } from '../../../rules/content';
 import {
@@ -82,7 +83,9 @@ export function ContentLibrary() {
       return true;
     } catch (err) {
       console.error(err);
-      setError('Não foi possível gravar a biblioteca. Tente de novo.');
+      setError(err instanceof InvalidLibraryError
+        ? 'Não foi possível gravar: dados grandes demais ou inválidos.'
+        : 'Não foi possível gravar a biblioteca. Tente de novo.');
       return false;
     }
   }
@@ -99,16 +102,24 @@ export function ContentLibrary() {
   }
 
   if (editing && lib) {
-    const common = { lib, content, id: editing.id, onSave: handleSave, onCancel: () => setEditing(null) };
-    switch (editing.kind) {
-      case 'subclasses': return <div className={styles.root}><SubclassForm {...common} /></div>;
-      case 'races': return <div className={styles.root}><RaceForm {...common} /></div>;
-      case 'subraces': return <div className={styles.root}><SubraceForm {...common} /></div>;
-      case 'backgrounds': return <div className={styles.root}><BackgroundForm {...common} /></div>;
-      case 'feats': return <div className={styles.root}><FeatForm {...common} /></div>;
-      case 'items': return <div className={styles.root}><ItemForm {...common} /></div>;
-      case 'spells': return <div className={styles.root}><SpellForm {...common} onDelete={id => handleDelete('spells', id)} /></div>;
-    }
+    const common = { lib, content, id: editing.id, onSave: handleSave, onCancel: () => { setError(''); setEditing(null); } };
+    const form = (() => {
+      switch (editing.kind) {
+        case 'subclasses': return <SubclassForm {...common} />;
+        case 'races': return <RaceForm {...common} />;
+        case 'subraces': return <SubraceForm {...common} />;
+        case 'backgrounds': return <BackgroundForm {...common} />;
+        case 'feats': return <FeatForm {...common} />;
+        case 'items': return <ItemForm {...common} />;
+        case 'spells': return <SpellForm {...common} onDelete={id => handleDelete('spells', id)} />;
+      }
+    })();
+    return (
+      <div className={styles.root}>
+        {form}
+        {error && <p className={styles.error} role="alert">{error}</p>}
+      </div>
+    );
   }
 
   const rows = rowsFor(tab, lib, content);
@@ -135,7 +146,7 @@ export function ContentLibrary() {
 
       <div className={styles.toolbar}>
         <span className={styles.count}>{rows.length} {rows.length === 1 ? 'item próprio' : 'itens próprios'}</span>
-        <button className={styles.primary} onClick={() => setEditing({ kind: tab, id: null })}>+ Novo</button>
+        <button className={styles.primary} onClick={() => { setError(''); setEditing({ kind: tab, id: null }); }}>+ Novo</button>
       </div>
 
       {error && <p className={styles.error} role="alert">{error}</p>}
@@ -149,7 +160,7 @@ export function ContentLibrary() {
               {row.sub && <div className={styles.rowSub}>{row.sub}</div>}
             </div>
             <div className={styles.rowActions}>
-              <button className={styles.ghost} onClick={() => setEditing({ kind: tab, id: row.id })}>Editar</button>
+              <button className={styles.ghost} onClick={() => { setError(''); setEditing({ kind: tab, id: row.id }); }}>Editar</button>
               <button className={styles.danger} onClick={() => handleDelete(tab, row.id)}>Excluir</button>
             </div>
           </div>
