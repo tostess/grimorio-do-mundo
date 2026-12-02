@@ -204,15 +204,37 @@ test('revert de caminho desconhecido não mexe na ficha', () => {
   assert.deepEqual(out.result, c);
 });
 
-test('ligar as escolhas: os números calculados também viram linha', () => {
-  const before = free({ level: 3, hpMax: 10, armorClass: 10 });
-  const after = applyBuild(makeChar({ classId: 'fighter', baseAbilities: abilities({ con: 14 }) }, { level: 3 }), content);
+test('ligar as escolhas: uma linha só, e desfazer devolve tudo o que a calculadora escreveu', () => {
+  const manual = { id: 'm1', name: 'Soco', bonus: '+3', damage: '1', damageType: '', range: '', notes: '' };
+  const before = free({
+    level: 3, hpMax: 10, hpCurrent: 7, armorClass: 10, attacks: [manual],
+    inventory: [inv('i1', 'longsword', { name: 'Espada Longa' })],
+  });
+  const applied = applyBuild(
+    { ...before, build: makeChar({ classId: 'fighter', baseAbilities: abilities({ con: 14 }) }).build },
+    content,
+  );
+  assert.ok(applied.attacks.some(a => a.source === 'item:i1'), 'a calculadora criou o ataque automático');
+  assert.notEqual(applied.hpMax, 10);
+  const after = { ...applied, hpCurrent: 5 };
+
   const changes = diffSheets(before, after, content);
-  const paths = changes.map(c => c.path);
-  assert.ok(paths.includes('build'));
-  assert.ok(paths.includes('hpMax'), paths.join(', '));
-  const hp = changes.find(c => c.path === 'hpMax')!;
-  assert.equal(revertChange(after, hp).result.hpMax, 10);
+  assert.equal(changes[0].path, 'build:activate');
+  assert.equal(changes.filter(c => c.path === 'build:activate').length, 1);
+  assert.equal(changes.some(c => c.path === 'hpMax'), false, 'sem linha por número calculado');
+  const line = changes[0];
+  assert.equal(line.label, 'Escolhas da ficha ativadas (calculadora)');
+
+  const undone = revertChange(after, line);
+  assert.equal(undone.conflict, false);
+  assert.equal(undone.result.build, null);
+  assert.equal(undone.result.hpMax, 10);
+  assert.equal(undone.result.armorClass, 10);
+  assert.deepEqual(undone.result.attacks, [manual]);
+  assert.equal(undone.result.hpCurrent, 5, 'PV atuais não são tocados');
+
+  const changedLater = { ...after, build: { ...after.build!, classId: 'wizard' } };
+  assert.equal(revertChange(changedLater, line).conflict, true);
 });
 
 test('equipar armadura ou escudo é edit; arma é contador', () => {

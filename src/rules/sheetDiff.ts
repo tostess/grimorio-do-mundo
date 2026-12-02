@@ -92,6 +92,12 @@ const COIN_LABELS: Record<keyof Coins, string> = {
 };
 const COIN_KEYS = Object.keys(COIN_LABELS) as (keyof Coins)[];
 
+// Campos que a calculadora escreve (o que o desfazer de "escolhas ativadas" devolve de uma vez)
+const CALCULATED_FIELDS = [
+  'hpMax', 'armorClass', 'initiative', 'speed', 'proficiencyBonus', 'spellSaveDC', 'spellAttackBonus',
+  'spellSlots', 'abilities', 'savingThrows', 'skills', 'attacks', 'features', 'classResources', 'build', 'overrides',
+] as const;
+
 const SLOT_LEVELS: SpellSlotLevel[] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 function slotLevel(arg: string): SpellSlotLevel | null {
@@ -150,6 +156,18 @@ function accessorFor(path: string): Accessor | null {
       set: (c, v) => {
         const ok = def.type === 'num' ? isNum(v) : def.type === 'bool' ? typeof v === 'boolean' : isStr(v);
         return ok ? ({ ...c, [path]: v } as Character) : c;
+      },
+    };
+  }
+  if (path === 'build:activate') {
+    // before = tudo o que a calculadora escreve, da ficha de antes; PV atuais e condições não entram
+    return {
+      get: c => c.build,
+      set: (c, v) => {
+        if (!isRec(v)) return c;
+        const out: Rec = { ...c };
+        for (const key of CALCULATED_FIELDS) if (key in v) out[key] = v[key];
+        return out as unknown as Character;
       },
     };
   }
@@ -425,9 +443,7 @@ function skillName(id: Skill5e): string {
 
 export function diffSheets(before: Character, after: Character, content: Content | null): SheetChange[] {
   const out: SheetChange[] = [];
-  // Ao ligar as escolhas (build null → ficha) os números mudam de uma vez sem causa visível:
-  // aí eles também viram linha, cada uma com seu desfazer
-  const calc = before.build !== null && after.build !== null;
+  const calc = after.build !== null;
   const push = (path: string, label: string, b: unknown, a: unknown, kind: SheetChangeKind = 'edit') => {
     out.push({ id: path, path, label, before: snapshot(b), after: snapshot(a), kind });
   };
@@ -562,8 +578,16 @@ function diffBuild(before: Character, after: Character, content: Content | null,
   const bb = before.build;
   const ba = after.build;
   if (!bb && !ba) return;
-  if (!bb || !ba) {
-    push('build', ba ? 'Escolhas da ficha ativadas (calculadora)' : 'Escolhas da ficha desativadas', bb, ba);
+  if (!bb) {
+    if (ba) {
+      const snap: Rec = {};
+      for (const key of CALCULATED_FIELDS) snap[key] = (before as unknown as Rec)[key];
+      push('build:activate', 'Escolhas da ficha ativadas (calculadora)', snap, ba);
+    }
+    return;
+  }
+  if (!ba) {
+    push('build', 'Escolhas da ficha desativadas', bb, ba);
     return;
   }
   const ids: { key: 'classId' | 'subclassId' | 'raceId' | 'subraceId' | 'backgroundId'; label: string; kind: 'class' | 'subclass' | 'race' | 'subrace' | 'background' }[] = [

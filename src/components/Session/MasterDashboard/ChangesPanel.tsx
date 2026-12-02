@@ -13,6 +13,8 @@ const CONFLICT_QUESTION = 'Este campo mudou depois. Desfazer mesmo assim?';
 const CONTENT_UNAVAILABLE = 'Conteúdo do livro não carregou; tente de novo em instantes.';
 
 function needsContent(path: string): boolean {
+  // 'build:activate' restaura um retrato guardado: não precisa recalcular
+  if (path === 'build:activate') return false;
   return path === 'level' || path.startsWith('build') || path.startsWith('inventory');
 }
 
