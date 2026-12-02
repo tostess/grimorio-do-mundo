@@ -163,3 +163,7 @@
   line-height: 1.35;
   color: var(--text-dim);
 }
+
+@media (max-width: 767px) {
+  .panel input, .panel select, .panel textarea { font-size: 16px; }
+}

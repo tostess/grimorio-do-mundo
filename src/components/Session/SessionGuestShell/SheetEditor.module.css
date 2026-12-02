@@ -1,0 +1,33 @@
+.inline {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 600;
+  background: rgba(5, 5, 10, 0.75);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.window {
+  width: 920px;
+  max-width: 96vw;
+  height: 90vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border: 1px solid var(--border-gold);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 12px 40px var(--shadow);
+}
+
+.window > * { flex: 1; min-height: 0; }
+.inline > * { flex: 1; min-height: 0; }

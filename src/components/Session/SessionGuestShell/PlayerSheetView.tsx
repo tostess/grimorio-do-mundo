@@ -1,11 +1,16 @@
+import { useEffect, useState } from 'react';
 import { useSessionStore } from '../../../store/sessionContext';
 import {
   ABILITIES, ABILITY_LABELS, ABILITY_SHORT, SKILL_LIST, CONDITION_LABELS, CONDITION_DESCRIPTIONS,
-  abilityMod, formatMod, createBlankSpell, type Ability5e, type Skill5e, type SpellSlotLevel,
+  abilityMod, formatMod, createBlankSpell, type Ability5e, type Skill5e, type SpellSlotLevel, type Spell, type Condition5e,
 } from '../../../types/character';
 import type { AssignedCharacter } from '../../../types/session';
 import type { PlayerSheet } from '../../../session/playerSheet';
+import { spellCastRolls, freeSlotLevels } from '../../../session/spellCast';
+import { SpellCardView } from '../../Characters/SpellCard/SpellCard';
 import { initials, CollapsibleSection, DiceRoller } from './parts';
+import { SheetEditor } from './SheetEditor';
+import { useIsMobile } from './useIsMobile';
 import shell from './SessionGuestShell.module.css';
 import styles from './PlayerSheetView.module.css';
 
@@ -32,9 +37,21 @@ function saveBonus(sheet: PlayerSheet, ability: Ability5e): number {
 }
 
 export function PlayerSheetView() {
-  const { session, rollDice, sendPlayerAction } = useSessionStore();
+  const { session, rollDice, sendPlayerAction, editMySheet, dismissSheetNotice, sheetSaving } = useSessionStore();
   const summary = session.myCharacter;
   const sheet = session.mySheet && summary && session.mySheet.id === summary.id ? session.mySheet : null;
+  const unlocked = session.mySheetUnlocked;
+  const isMobile = useIsMobile();
+  const [editing, setEditing] = useState(false);
+  const [everSaved, setEverSaved] = useState(false);
+  const [openSpell, setOpenSpell] = useState<string | null>(null);
+  const [casting, setCasting] = useState<string | null>(null);
+  const [castLevel, setCastLevel] = useState(1);
+  const [castRitual, setCastRitual] = useState(false);
+
+  // O mestre travou a ficha com o editor aberto: fecha (a faixa "O mestre travou a ficha." vem do store)
+  useEffect(() => { if (!unlocked) setEditing(false); }, [unlocked]);
+  useEffect(() => { if (sheetSaving) setEverSaved(true); }, [sheetSaving]);
 
   if (!summary) {
     return (
@@ -55,6 +72,13 @@ export function PlayerSheetView() {
   const hpPercent = hpMax > 0 ? Math.max(0, Math.min(100, (hpCurrent / hpMax) * 100)) : 0;
   const avatar = sheet?.avatarDataUrl ?? summary.avatarDataUrl;
 
+  const editorOpen = editing && unlocked && !!sheet;
+  const editor = sheet && (
+    <SheetEditor sheet={sheet} onClose={() => setEditing(false)}
+      live={{ hpCurrent, hpTemp: summary.hpTemp, conditions: conditions as Condition5e[] }} />
+  );
+  if (editorOpen && isMobile) return <div className={`${shell.characterPanel} ${styles.editingPanel}`}>{editor}</div>;
+
   const rollCheck = (label: string, mod: number) => rollDice(`1d20${formatMod(mod)}`, label);
 
   // Bônus não numérico (ex: "FOR+prof") não vira dado; dano vazio ou inválido não rola.
@@ -71,9 +95,65 @@ export function PlayerSheetView() {
     ...createBlankSpell(), ...s, castingTime: '', components: '', duration: '', concentration: false, ritual: false,
   }));
   const features = sheet?.features ?? [];
-  const resources = summary.classResources.map(r => ({
-    ...r, description: sheet?.classResources.find(sr => sr.id === r.id)?.description ?? '',
-  }));
+  const resources = sheet
+    ? sheet.classResources
+    : summary.classResources.map(r => ({ ...r, rechargeOn: 'other' as const, description: '' }));
+  // Contadores e "preparada" valem com a ficha travada: o host aceita só esses campos
+  function toggleSlotPip(level: SpellSlotLevel, pip: number) {
+    if (!sheet) return;
+    const { max, used } = sheet.spellSlots[level];
+    const free = max - used;
+    const nextUsed = pip < free ? used + 1 : used - 1;
+    editMySheet({
+      ...sheet,
+      spellSlots: { ...sheet.spellSlots, [level]: { max, used: Math.max(0, Math.min(max, nextUsed)) } },
+    });
+  }
+
+  function stepResource(id: string, delta: number) {
+    if (!sheet) return;
+    editMySheet({
+      ...sheet,
+      classResources: sheet.classResources.map(r =>
+        r.id === id ? { ...r, current: Math.max(0, Math.min(r.max, r.current + delta)) } : r),
+    });
+  }
+
+  function togglePrepared(id: string, prepared: boolean) {
+    if (!sheet) return;
+    editMySheet({ ...sheet, spells: sheet.spells.map(s => (s.id === id ? { ...s, prepared } : s)) });
+  }
+
+  function performCast(spell: Spell, level: number, asRitual: boolean) {
+    if (!sheet) return;
+    const plan = spellCastRolls(spell, level, {
+      level: sheet.level,
+      spellAttackBonus: sheet.spellAttackBonus,
+      spellSaveDC: sheet.spellSaveDC,
+      spellMod: sheet.spellcastingAbility ? abilityMod(sheet.abilities[sheet.spellcastingAbility]) : 0,
+    }, { asRitual });
+    if (spell.level > 0 && !asRitual) {
+      const slot = sheet.spellSlots[level as SpellSlotLevel];
+      editMySheet({
+        ...sheet,
+        spellSlots: { ...sheet.spellSlots, [level]: { ...slot, used: slot.used + 1 } },
+      });
+    }
+    sendPlayerAction(plan.announce);
+    for (const r of plan.rolls) rollDice(r.notation, r.label);
+    setCasting(null);
+  }
+
+  function startCast(spell: Spell) {
+    if (!sheet) return;
+    if (spell.level === 0) { performCast(spell, 0, false); return; }
+    if (casting === spell.id) { setCasting(null); return; }
+    const free = freeSlotLevels(spell.level, sheet.spellSlots);
+    setCastLevel(free[0] ?? spell.level);
+    setCastRitual(false);
+    setCasting(spell.id);
+  }
+
   const spellLevels = [...new Set(spells.map(s => s.level))].sort((a, b) => a - b);
   const slots = sheet ? SLOT_LEVELS.filter(l => sheet.spellSlots[l]?.max > 0) : [];
   const traits = sheet
@@ -100,6 +180,27 @@ export function PlayerSheetView() {
           )}
         </div>
       </section>
+
+      {sheet && (
+        <>
+          <div className={`${styles.lockBar} ${unlocked ? styles.lockOpen : ''}`}>
+            <span className={styles.lockState}>{unlocked ? '🔓 Edição liberada' : '🔒 Travada pelo mestre'}</span>
+            {everSaved && <span className={styles.saveState} role="status">{sheetSaving ? 'Salvando…' : 'Salvo'}</span>}
+            {unlocked && (
+              <button type="button" className={`btn btn-sm ${styles.editBtn}`} onClick={() => setEditing(true)}>
+                ✏️ Editar ficha
+              </button>
+            )}
+          </div>
+          {session.sheetNotice && (
+            <div className={styles.notice} role="status">
+              <span>{session.sheetNotice}</span>
+              <button type="button" className={styles.noticeClose} aria-label="Fechar aviso" onClick={dismissSheetNotice}>✕</button>
+            </div>
+          )}
+          {editorOpen && !isMobile && editor}
+        </>
+      )}
 
       <div className={shell.hpBlock}>
         <div className={shell.hpText}>{hpCurrent}/{hpMax} PV{summary.hpTemp ? ` (+${summary.hpTemp} temp.)` : ''}</div>
@@ -199,14 +300,23 @@ export function PlayerSheetView() {
               {ABILITY_LABELS[sheet.spellcastingAbility]} · CD {sheet.spellSaveDC} · ataque {formatMod(sheet.spellAttackBonus)}
             </p>
           )}
-          {slots.length > 0 && (
+          {slots.length > 0 && sheet && (
             <div className={styles.slots}>
               {slots.map(l => {
-                const { max, used } = sheet!.spellSlots[l];
+                const { max, used } = sheet.spellSlots[l];
+                const free = Math.max(0, max - used);
                 return (
-                  <span key={l} className={styles.slot} title={`${max - used} de ${max} espaços de nível ${l} disponíveis`}>
-                    {l}º <span className={styles.pips}>{'●'.repeat(Math.max(0, max - used))}{'○'.repeat(Math.min(max, used))}</span>
-                  </span>
+                  <div key={l} className={styles.slot} role="group" aria-label={`Espaços de ${l}º círculo: ${free} de ${max} livres`}>
+                    <span className={styles.slotLevel}>{l}º</span>
+                    <span className={styles.pips}>
+                      {Array.from({ length: max }, (_, i) => (
+                        <button key={i} type="button" className={`${styles.pip} ${i < free ? styles.pipFree : styles.pipUsed}`}
+                          aria-pressed={i >= free}
+                          aria-label={i < free ? `Gastar espaço de ${l}º círculo` : `Recuperar espaço de ${l}º círculo`}
+                          onClick={() => toggleSlotPip(l, i)} />
+                      ))}
+                    </span>
+                  </div>
                 );
               })}
             </div>
@@ -215,17 +325,54 @@ export function PlayerSheetView() {
             <div key={level} className={styles.spellGroup}>
               <h4 className={styles.spellLevel}>{level === 0 ? 'Truques' : `Nível ${level}`}</h4>
               <div className={shell.rows}>
-                {spells.filter(s => s.level === level).map(spell => (
-                  <div key={spell.id} className={shell.row}>
-                    <div className={shell.rowInfo}>
-                      <strong>{spell.name}{spell.concentration ? ' ©' : ''}{spell.ritual ? ' ®' : ''}</strong>
-                      <span>{[spell.school, spell.prepared || level === 0 ? 'preparada' : 'não preparada'].filter(Boolean).join(' · ')}</span>
+                {spells.filter(s => s.level === level).map(spell => {
+                  const free = sheet ? freeSlotLevels(spell.level, sheet.spellSlots) : [];
+                  const choosing = casting === spell.id;
+                  return (
+                    <div key={spell.id} className={styles.spellItem}>
+                      <div className={shell.row}>
+                        {level > 0 && (
+                          <input type="checkbox" className={styles.preparedBox} checked={spell.prepared}
+                            disabled={!sheet} title="Preparada" aria-label={`${spell.name} preparada`}
+                            onChange={e => togglePrepared(spell.id, e.target.checked)} />
+                        )}
+                        <button type="button" className={styles.spellName} aria-expanded={openSpell === spell.id}
+                          onClick={() => setOpenSpell(openSpell === spell.id ? null : spell.id)}>
+                          <strong>{spell.name}{spell.concentration ? ' ©' : ''}{spell.ritual ? ' ®' : ''}</strong>
+                          <span>{spell.school}</span>
+                        </button>
+                        {sheet && (
+                          <button type="button" className={`btn btn-sm ${styles.castBtn}`} aria-expanded={choosing}
+                            onClick={() => startCast(spell)}>▶ Conjurar</button>
+                        )}
+                      </div>
+                      {choosing && (
+                        <div className={styles.castPanel}>
+                          <label className={styles.castField}>
+                            <span>Círculo</span>
+                            <select value={castLevel} disabled={castRitual || free.length === 0}
+                              onChange={e => setCastLevel(Number(e.target.value))}>
+                              {free.length === 0 && <option value={spell.level}>{spell.level}º</option>}
+                              {free.map(l => <option key={l} value={l}>{l}º círculo</option>)}
+                            </select>
+                          </label>
+                          {spell.ritual && (
+                            <label className={styles.castRitual}>
+                              <input type="checkbox" checked={castRitual} onChange={e => setCastRitual(e.target.checked)} />
+                              Como ritual (sem gastar espaço)
+                            </label>
+                          )}
+                          <button type="button" className="btn btn-sm btn-primary"
+                            disabled={!castRitual && free.length === 0}
+                            onClick={() => performCast(spell, castRitual ? spell.level : castLevel, castRitual)}>
+                            {!castRitual && free.length === 0 ? 'Sem espaços livres' : 'Conjurar'}
+                          </button>
+                        </div>
+                      )}
+                      {openSpell === spell.id && <SpellCardView spell={spell} />}
                     </div>
-                    {(spell.prepared || level === 0) && (
-                      <button className={`btn btn-sm ${styles.actionBtn}`} title="Anunciar uso" onClick={() => announceUse(spell.name)}>✨</button>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           ))}
@@ -257,16 +404,21 @@ export function PlayerSheetView() {
                   <details className={`${styles.itemDetails} ${styles.itemGrow}`}>
                     <summary>
                       <strong>{resource.name}</strong>
-                      <span className={styles.itemSource}>{resource.current}/{resource.max}</span>
                     </summary>
                     <p className={styles.itemText}>{resource.description}</p>
                   </details>
                 ) : (
                   <div className={shell.rowInfo}>
                     <strong>{resource.name}</strong>
-                    <span>{resource.current}/{resource.max}</span>
                   </div>
                 )}
+                <div className={styles.stepper}>
+                  <button type="button" className={`btn btn-sm ${styles.actionBtn}`} aria-label={`Diminuir ${resource.name}`}
+                    disabled={!sheet || resource.current <= 0} onClick={() => stepResource(resource.id, -1)}>−</button>
+                  <span className={styles.stepValue} aria-live="polite">{resource.current}/{resource.max}</span>
+                  <button type="button" className={`btn btn-sm ${styles.actionBtn}`} aria-label={`Aumentar ${resource.name}`}
+                    disabled={!sheet || resource.current >= resource.max} onClick={() => stepResource(resource.id, 1)}>+</button>
+                </div>
                 <button className={`btn btn-sm ${styles.actionBtn}`} title="Anunciar uso" onClick={() => announceUse(resource.name)}>🔧</button>
               </div>
             ))}

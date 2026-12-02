@@ -809,25 +809,42 @@
 
 /* ── Mobile ───────────────────────────────────────────────────────────────── */
 
-@media (max-width: 640px) {
-  .fieldGrid4 { grid-template-columns: 1fr 1fr; }
+@media (max-width: 767px) {
+  .sheet { min-width: 0; max-width: 100%; }
+  .sheet input, .sheet select, .sheet textarea { font-size: 16px; }
+  .fieldGrid4 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .field, .hpBlock { min-width: 0; }
+  .fieldInput { min-width: 0; width: 100%; box-sizing: border-box; }
+  .rollableField { min-width: 0; }
   .notesGrid { grid-template-columns: 1fr; }
   .abilityRow { gap: 0.4rem; }
-  .abilityBox { min-width: 60px; padding: 0.4rem 0.3rem; }
+  .abilityBox { min-width: 0; flex: 1 1 28%; padding: 0.4rem 0.3rem; }
+  .tabBar { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .tabBtn { flex-shrink: 0; padding: 0.6rem 0.8rem; }
   .tabLabel { display: none; }
-  .tabBtn { padding: 0.6rem 0.7rem; }
   .tabIcon { font-size: 1.1rem; }
-  .attackHeader, .attackRow { grid-template-columns: 2fr 1fr 1fr 28px; }
-  .attackHeader span:nth-child(4),
-  .attackHeader span:nth-child(5),
-  .attackRow > *:nth-child(4),
-  .attackRow > *:nth-child(5) { display: none; }
+  .attackHeader { display: none; }
+  .attackRow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; padding: 0.4rem; border: 1px solid var(--border); border-radius: 6px; }
+  .attackRow > *:nth-child(1) { grid-column: 1 / -1; }
+  .attackRow > *:nth-child(6) { grid-column: 1 / -1; justify-self: end; }
   .hpSection { flex-direction: column; }
-  .basicTop { flex-direction: column; align-items: center; }
-  .sheetHeader { padding: 0.6rem 0.75rem; }
-  .tabBody { padding: 0.75rem; }
+  .hpBlock { min-width: 0; }
+  .basicTop { flex-direction: column; align-items: stretch; }
+  .sheetHeader { padding: 0.6rem 0.75rem; gap: 0.5rem; }
+  .sheetHpBar { min-width: 0; align-items: flex-start; }
+  .tabBody { padding: 0.75rem; max-width: 100%; box-sizing: border-box; }
   .diceStrip { padding: 0.4rem 0.75rem; }
+  .diceInput { width: 100%; flex: 1 1 100%; box-sizing: border-box; }
+  .rollBtnSm { opacity: 1; }
+  .slotsGrid { gap: 0.4rem; }
+  .resourceName { min-width: 0; flex: 1 1 100%; }
+  .resourceCard { padding: 0.5rem; }
 }
+
+/* ── Ficha do jogador (modo player) ───────────────────────────────────────── */
+
+.sheetPlayer { height: auto; min-height: 0; flex: 1; }
+.sheetPlayer .tabContent { min-height: 0; }
 
 /* ── PIN de entrada na sessão ─────────────────────────────────────────────── */
 .pinRow { display: flex; gap: 0.5rem; align-items: center; }

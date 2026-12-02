@@ -142,3 +142,7 @@
 @media (max-width: 480px) {
   .grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+@media (max-width: 767px) {
+  .editor input, .editor select, .editor textarea { font-size: 16px; }
+}

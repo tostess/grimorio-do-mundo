@@ -35,9 +35,48 @@ interface Props {
   character: Character;
   onChange: (char: Character) => void;
   onBack: () => void;
+  // 'player': ficha do próprio jogador na sessão (sem PIN, avatar e notas do mestre; PV/condições só leitura)
+  mode?: 'master' | 'player';
+  backLabel?: string;
 }
 
-export function CharacterSheet({ character: char, onChange, onBack }: Props) {
+type Bounds = readonly [number, number];
+interface SheetBounds {
+  level: Bounds; ability: Bounds; ac: Bounds; hpMax: Bounds; speed: Bounds; prof: Bounds;
+  xp: Bounds; spellDC: Bounds; spellAttack: Bounds; slots: Bounds;
+}
+
+const INF = Number.POSITIVE_INFINITY;
+// Mesmos limites que o host aplica à ficha editada pelo jogador (ver sheetPolicy)
+const PLAYER_BOUNDS: SheetBounds = {
+  level: [1, 20], ability: [1, 30], ac: [0, 50], hpMax: [1, 9999], speed: [0, 500], prof: [0, 10],
+  xp: [0, 10_000_000], spellDC: [0, 50], spellAttack: [-20, 30], slots: [0, 20],
+};
+const MASTER_BOUNDS: SheetBounds = {
+  level: [1, 20], ability: [1, 30], ac: [-INF, INF], hpMax: [1, INF], speed: [0, INF], prof: [2, INF],
+  xp: [0, INF], spellDC: [-INF, INF], spellAttack: [-INF, INF], slots: [0, INF],
+};
+
+function clamp(raw: string, [lo, hi]: Bounds, fallback: number): number {
+  const n = parseInt(raw, 10);
+  return Math.max(lo, Math.min(hi, Number.isNaN(n) ? fallback : n));
+}
+
+// min/max só quando finitos (o mestre não tem teto)
+function limitAttrs([lo, hi]: Bounds): { min?: number; max?: number } {
+  return { min: Number.isFinite(lo) ? lo : undefined, max: Number.isFinite(hi) ? hi : undefined };
+}
+
+interface TabProps {
+  char: Character;
+  update: (p: Partial<Character>) => void;
+  player: boolean;
+  bounds: SheetBounds;
+}
+
+export function CharacterSheet({ character: char, onChange, onBack, mode = 'master', backLabel = '← Personagens' }: Props) {
+  const player = mode === 'player';
+  const bounds = player ? PLAYER_BOUNDS : MASTER_BOUNDS;
   const [tab, setTab] = useState<SheetTab>('basico');
   const [diceInput, setDiceInput] = useState('');
   const [diceResult, setDiceResult] = useState<DiceResult | null>(null);
@@ -59,10 +98,10 @@ export function CharacterSheet({ character: char, onChange, onBack }: Props) {
   const hpColor = hpPercent > 50 ? 'var(--green-light)' : hpPercent > 25 ? '#c9a84c' : 'var(--red-light)';
 
   return (
-    <div className={styles.sheet}>
+    <div className={`${styles.sheet} ${player ? styles.sheetPlayer : ''}`}>
       {/* ── Header ── */}
       <div className={styles.sheetHeader}>
-        <button className={styles.backBtn} onClick={onBack}>← Personagens</button>
+        <button className={styles.backBtn} onClick={onBack}>{backLabel}</button>
         <div className={styles.sheetIdentity}>
           <span className={styles.sheetName}>{char.name || 'Sem nome'}</span>
           <span className={styles.sheetSub}>
@@ -114,12 +153,12 @@ export function CharacterSheet({ character: char, onChange, onBack }: Props) {
 
       {/* ── Tab content ── */}
       <div className={styles.tabContent}>
-        {tab === 'basico'   && <TabBasico char={char} update={update} />}
-        {tab === 'combate'  && <TabCombate char={char} update={update} roll={roll} />}
-        {tab === 'pericias' && <TabPericias char={char} update={update} roll={roll} />}
-        {tab === 'magias'   && <TabMagias char={char} update={update} />}
-        {tab === 'recursos' && <TabRecursos char={char} update={update} />}
-        {tab === 'notas'    && <TabNotas char={char} update={update} />}
+        {tab === 'basico'   && <TabBasico char={char} update={update} player={player} bounds={bounds} />}
+        {tab === 'combate'  && <TabCombate char={char} update={update} roll={roll} player={player} bounds={bounds} />}
+        {tab === 'pericias' && <TabPericias char={char} update={update} roll={roll} player={player} bounds={bounds} />}
+        {tab === 'magias'   && <TabMagias char={char} update={update} player={player} bounds={bounds} />}
+        {tab === 'recursos' && <TabRecursos char={char} update={update} player={player} bounds={bounds} />}
+        {tab === 'notas'    && <TabNotas char={char} update={update} player={player} bounds={bounds} />}
       </div>
     </div>
   );
@@ -197,20 +236,24 @@ function PinField({ pin, onChange }: { pin?: string; onChange: (pin: string | un
   );
 }
 
-function TabBasico({ char, update }: { char: Character; update: (p: Partial<Character>) => void }) {
+function TabBasico({ char, update, player, bounds }: TabProps) {
   return (
     <div className={styles.tabBody}>
       <div className={styles.basicTop}>
-        <AvatarPicker avatarId={char.avatarId} onPick={id => update({ avatarId: id })} />
+        {!player && <AvatarPicker avatarId={char.avatarId} onPick={id => update({ avatarId: id })} />}
         <div className={styles.basicNames}>
           <label className={styles.fieldLabel}>Nome do Personagem</label>
           <input className={styles.fieldInput} value={char.name}
             onChange={e => update({ name: e.target.value })} />
           <label className={styles.fieldLabel}>Jogador</label>
-          <input className={styles.fieldInput} value={char.playerName}
+          <input className={styles.fieldInput} value={char.playerName} readOnly={player}
             onChange={e => update({ playerName: e.target.value })} placeholder="Nome do jogador" />
-          <label className={styles.fieldLabel}>PIN de entrada na sessão</label>
-          <PinField pin={char.pin} onChange={pin => update({ pin })} />
+          {!player && (
+            <>
+              <label className={styles.fieldLabel}>PIN de entrada na sessão</label>
+              <PinField pin={char.pin} onChange={pin => update({ pin })} />
+            </>
+          )}
         </div>
       </div>
 
@@ -232,10 +275,10 @@ function TabBasico({ char, update }: { char: Character; update: (p: Partial<Char
         </div>
         <div className={styles.field}>
           <label className={styles.fieldLabel}>Nível</label>
-          <input className={styles.fieldInput} type="number" min={1} max={20}
+          <input className={styles.fieldInput} type="number" {...limitAttrs(bounds.level)}
             value={char.level}
             onChange={e => {
-              const lv = Math.max(1, Math.min(20, parseInt(e.target.value) || 1));
+              const lv = clamp(e.target.value, bounds.level, 1);
               update({ level: lv, proficiencyBonus: profBonus(lv) });
             }} />
         </div>
@@ -257,15 +300,15 @@ function TabBasico({ char, update }: { char: Character; update: (p: Partial<Char
         </div>
         <div className={styles.field}>
           <label className={styles.fieldLabel}>Experiência</label>
-          <input className={styles.fieldInput} type="number" min={0}
+          <input className={styles.fieldInput} type="number" {...limitAttrs(bounds.xp)}
             value={char.experience}
-            onChange={e => update({ experience: Math.max(0, parseInt(e.target.value) || 0) })} />
+            onChange={e => update({ experience: clamp(e.target.value, bounds.xp, 0) })} />
         </div>
         <div className={styles.field}>
           <label className={styles.fieldLabel}>Bônus de Proficiência</label>
-          <input className={styles.fieldInput} type="number" min={2} max={6}
+          <input className={styles.fieldInput} type="number" {...limitAttrs(player ? bounds.prof : [2, 6])}
             value={char.proficiencyBonus}
-            onChange={e => update({ proficiencyBonus: Math.max(2, parseInt(e.target.value) || 2) })} />
+            onChange={e => update({ proficiencyBonus: clamp(e.target.value, bounds.prof, 2) })} />
         </div>
       </div>
 
@@ -282,11 +325,7 @@ function TabBasico({ char, update }: { char: Character; update: (p: Partial<Char
 
 // ── TabCombate ────────────────────────────────────────────────────────────────
 
-function TabCombate({ char, update, roll }: {
-  char: Character;
-  update: (p: Partial<Character>) => void;
-  roll: (n: string) => void;
-}) {
+function TabCombate({ char, update, roll, player, bounds }: TabProps & { roll: (n: string) => void }) {
   function adjustHp(delta: number) {
     update({ hpCurrent: Math.max(0, Math.min(char.hpMax + char.hpTemp, char.hpCurrent + delta)) });
   }
@@ -319,27 +358,29 @@ function TabCombate({ char, update, roll }: {
         <div className={styles.hpBlock}>
           <label className={styles.fieldLabel}>HP Atual</label>
           <input className={`${styles.fieldInput} ${styles.hpInput}`} type="number" min={0}
-            value={char.hpCurrent}
+            value={char.hpCurrent} readOnly={player}
             onChange={e => update({ hpCurrent: Math.max(0, parseInt(e.target.value) || 0) })} />
-          <div className={styles.hpBtns}>
-            {[-10, -5, -1, +1, +5, +10].map(d => (
-              <button key={d} className={`${styles.hpBtn} ${d < 0 ? styles.hpBtnDmg : styles.hpBtnHeal}`}
-                onClick={() => adjustHp(d)}>
-                {d > 0 ? `+${d}` : d}
-              </button>
-            ))}
-          </div>
+          {!player && (
+            <div className={styles.hpBtns}>
+              {[-10, -5, -1, +1, +5, +10].map(d => (
+                <button key={d} className={`${styles.hpBtn} ${d < 0 ? styles.hpBtnDmg : styles.hpBtnHeal}`}
+                  onClick={() => adjustHp(d)}>
+                  {d > 0 ? `+${d}` : d}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <div className={styles.hpBlock}>
           <label className={styles.fieldLabel}>HP Máximo</label>
-          <input className={styles.fieldInput} type="number" min={1}
+          <input className={styles.fieldInput} type="number" {...limitAttrs(bounds.hpMax)}
             value={char.hpMax}
-            onChange={e => update({ hpMax: Math.max(1, parseInt(e.target.value) || 1) })} />
+            onChange={e => update({ hpMax: clamp(e.target.value, bounds.hpMax, 1) })} />
         </div>
         <div className={styles.hpBlock}>
           <label className={styles.fieldLabel}>HP Temporário</label>
           <input className={styles.fieldInput} type="number" min={0}
-            value={char.hpTemp}
+            value={char.hpTemp} readOnly={player}
             onChange={e => update({ hpTemp: Math.max(0, parseInt(e.target.value) || 0) })} />
         </div>
       </div>
@@ -348,9 +389,9 @@ function TabCombate({ char, update, roll }: {
       <div className={styles.fieldGrid4}>
         <div className={styles.field}>
           <label className={styles.fieldLabel}>Classe de Armadura</label>
-          <input className={styles.fieldInput} type="number"
+          <input className={styles.fieldInput} type="number" {...limitAttrs(bounds.ac)}
             value={char.armorClass}
-            onChange={e => update({ armorClass: parseInt(e.target.value) || 0 })} />
+            onChange={e => update({ armorClass: clamp(e.target.value, bounds.ac, 0) })} />
         </div>
         <div className={styles.field}>
           <label className={styles.fieldLabel}>Iniciativa</label>
@@ -364,9 +405,9 @@ function TabCombate({ char, update, roll }: {
         </div>
         <div className={styles.field}>
           <label className={styles.fieldLabel}>Velocidade (pés)</label>
-          <input className={styles.fieldInput} type="number" min={0}
+          <input className={styles.fieldInput} type="number" {...limitAttrs(bounds.speed)}
             value={char.speed}
-            onChange={e => update({ speed: Math.max(0, parseInt(e.target.value) || 0) })} />
+            onChange={e => update({ speed: clamp(e.target.value, bounds.speed, 0) })} />
         </div>
         <div className={styles.field}>
           <label className={styles.fieldLabel}>Proficiência</label>
@@ -381,7 +422,7 @@ function TabCombate({ char, update, roll }: {
           <div className={styles.dsRow}>
             <span>✅ Sucessos</span>
             {[0, 1, 2].map(i => (
-              <input key={i} type="checkbox"
+              <input key={i} type="checkbox" disabled={player}
                 checked={char.deathSaves.successes > i}
                 onChange={e => update({ deathSaves: { ...char.deathSaves, successes: e.target.checked ? i + 1 : i } })} />
             ))}
@@ -389,7 +430,7 @@ function TabCombate({ char, update, roll }: {
           <div className={styles.dsRow}>
             <span>❌ Falhas</span>
             {[0, 1, 2].map(i => (
-              <input key={i} type="checkbox"
+              <input key={i} type="checkbox" disabled={player}
                 checked={char.deathSaves.failures > i}
                 onChange={e => update({ deathSaves: { ...char.deathSaves, failures: e.target.checked ? i + 1 : i } })} />
             ))}
@@ -407,7 +448,7 @@ function TabCombate({ char, update, roll }: {
               className={`${styles.conditionChip} ${char.conditions.includes(c) ? styles.conditionActive : ''}`}
               title={CONDITION_DESCRIPTIONS[c]}
             >
-              <input type="checkbox" checked={char.conditions.includes(c)} onChange={() => toggleCondition(c)} />
+              <input type="checkbox" disabled={player} checked={char.conditions.includes(c)} onChange={() => toggleCondition(c)} />
               {CONDITION_LABELS[c]}
             </label>
           ))}
@@ -415,7 +456,7 @@ function TabCombate({ char, update, roll }: {
         {char.conditions.includes('exhaustion') && (
           <div className={styles.exhaustionRow}>
             <label className={styles.fieldLabel}>Nível de Exaustão</label>
-            <input className={styles.fieldInput} type="number" min={0} max={6}
+            <input className={styles.fieldInput} type="number" min={0} max={6} readOnly={player}
               value={char.exhaustionLevel}
               onChange={e => update({ exhaustionLevel: Math.max(0, Math.min(6, parseInt(e.target.value) || 0)) })} />
           </div>
@@ -437,21 +478,21 @@ function TabCombate({ char, update, roll }: {
               </div>
               {char.attacks.map(atk => (
                 <div key={atk.id} className={styles.attackRow}>
-                  <input className={styles.attackInput} value={atk.name}
+                  <input className={styles.attackInput} placeholder="Nome" aria-label="Nome" value={atk.name}
                     onChange={e => updateAttack(atk.id, { name: e.target.value })} />
                   <div className={styles.rollableField}>
-                    <input className={styles.attackInput} value={atk.bonus}
+                    <input className={styles.attackInput} placeholder="Bônus" aria-label="Bônus" value={atk.bonus}
                       onChange={e => updateAttack(atk.id, { bonus: e.target.value })} />
                     <button className={styles.rollBtn} onClick={() => roll(`1d20${atk.bonus}`)}>🎲</button>
                   </div>
                   <div className={styles.rollableField}>
-                    <input className={styles.attackInput} value={atk.damage}
+                    <input className={styles.attackInput} placeholder="Dano" aria-label="Dano" value={atk.damage}
                       onChange={e => updateAttack(atk.id, { damage: e.target.value })} />
                     <button className={styles.rollBtn} onClick={() => roll(atk.damage)}>🎲</button>
                   </div>
-                  <input className={styles.attackInput} value={atk.damageType}
+                  <input className={styles.attackInput} placeholder="Tipo" aria-label="Tipo" value={atk.damageType}
                     onChange={e => updateAttack(atk.id, { damageType: e.target.value })} />
-                  <input className={styles.attackInput} value={atk.range}
+                  <input className={styles.attackInput} placeholder="Alcance" aria-label="Alcance" value={atk.range}
                     onChange={e => updateAttack(atk.id, { range: e.target.value })} />
                   <button className={styles.deleteBtn} onClick={() => removeAttack(atk.id)}>✕</button>
                 </div>
@@ -465,11 +506,7 @@ function TabCombate({ char, update, roll }: {
 
 // ── TabPericias ───────────────────────────────────────────────────────────────
 
-function TabPericias({ char, update, roll }: {
-  char: Character;
-  update: (p: Partial<Character>) => void;
-  roll: (n: string) => void;
-}) {
+function TabPericias({ char, update, roll, bounds }: TabProps & { roll: (n: string) => void }) {
   function toggleSave(ab: Ability5e) {
     update({ savingThrows: { ...char.savingThrows, [ab]: !char.savingThrows[ab] } });
   }
@@ -503,9 +540,9 @@ function TabPericias({ char, update, roll }: {
               </button>
               <input
                 className={styles.abilityScore}
-                type="number" min={1} max={30}
+                type="number" {...limitAttrs(bounds.ability)}
                 value={score}
-                onChange={e => update({ abilities: { ...char.abilities, [ab]: Math.max(1, Math.min(30, parseInt(e.target.value) || 10)) } })}
+                onChange={e => update({ abilities: { ...char.abilities, [ab]: clamp(e.target.value, bounds.ability, 10) } })}
               />
               <span className={styles.abilityName}>{ABILITY_LABELS[ab]}</span>
             </div>
@@ -560,12 +597,13 @@ function TabPericias({ char, update, roll }: {
 
 // ── TabMagias ─────────────────────────────────────────────────────────────────
 
-function TabMagias({ char, update }: { char: Character; update: (p: Partial<Character>) => void }) {
-  function updateSlot(level: SpellSlotLevel, field: 'max' | 'used', val: number) {
+function TabMagias({ char, update, bounds }: TabProps) {
+  function updateSlot(level: SpellSlotLevel, field: 'max' | 'used', raw: string) {
+    const val = clamp(raw, bounds.slots, 0);
     update({
       spellSlots: {
         ...char.spellSlots,
-        [level]: { ...char.spellSlots[level], [field]: Math.max(0, val) },
+        [level]: { ...char.spellSlots[level], [field]: val },
       },
     });
   }
@@ -620,15 +658,15 @@ function TabMagias({ char, update }: { char: Character; update: (p: Partial<Char
         </div>
         <div className={styles.field}>
           <label className={styles.fieldLabel}>CD de Resistência</label>
-          <input className={styles.fieldInput} type="number"
+          <input className={styles.fieldInput} type="number" {...limitAttrs(bounds.spellDC)}
             value={char.spellSaveDC}
-            onChange={e => update({ spellSaveDC: parseInt(e.target.value) || 0 })} />
+            onChange={e => update({ spellSaveDC: clamp(e.target.value, bounds.spellDC, 0) })} />
         </div>
         <div className={styles.field}>
           <label className={styles.fieldLabel}>Bônus de Ataque Mágico</label>
-          <input className={styles.fieldInput} type="number"
+          <input className={styles.fieldInput} type="number" {...limitAttrs(bounds.spellAttack)}
             value={char.spellAttackBonus}
-            onChange={e => update({ spellAttackBonus: parseInt(e.target.value) || 0 })} />
+            onChange={e => update({ spellAttackBonus: clamp(e.target.value, bounds.spellAttack, 0) })} />
         </div>
       </div>
 
@@ -641,13 +679,13 @@ function TabMagias({ char, update }: { char: Character; update: (p: Partial<Char
             return (
               <div key={lv} className={styles.slotBlock}>
                 <span className={styles.slotLabel}>{lv}º</span>
-                <input className={styles.slotInput} type="number" min={0}
+                <input className={styles.slotInput} type="number" {...limitAttrs(bounds.slots)}
                   value={sl.used} title="Usados"
-                  onChange={e => updateSlot(lv, 'used', parseInt(e.target.value) || 0)} />
+                  onChange={e => updateSlot(lv, 'used', e.target.value)} />
                 <span className={styles.slotSep}>/</span>
-                <input className={styles.slotInput} type="number" min={0}
+                <input className={styles.slotInput} type="number" {...limitAttrs(bounds.slots)}
                   value={sl.max} title="Total"
-                  onChange={e => updateSlot(lv, 'max', parseInt(e.target.value) || 0)} />
+                  onChange={e => updateSlot(lv, 'max', e.target.value)} />
               </div>
             );
           })}
@@ -714,7 +752,7 @@ function TabMagias({ char, update }: { char: Character; update: (p: Partial<Char
 
 const RECHARGE_LABELS = { short: 'Descanso Curto', long: 'Descanso Longo', dawn: 'Amanhecer', other: 'Outro' };
 
-function TabRecursos({ char, update }: { char: Character; update: (p: Partial<Character>) => void }) {
+function TabRecursos({ char, update }: TabProps) {
   function addResource() {
     const r: ClassResource = {
       id: Date.now().toString(36),
@@ -819,7 +857,7 @@ function TabRecursos({ char, update }: { char: Character; update: (p: Partial<Ch
 
 // ── TabNotas ──────────────────────────────────────────────────────────────────
 
-function TabNotas({ char, update }: { char: Character; update: (p: Partial<Character>) => void }) {
+function TabNotas({ char, update, player }: TabProps) {
   return (
     <div className={styles.tabBody}>
       <div className={styles.notesGrid}>
@@ -854,11 +892,13 @@ function TabNotas({ char, update }: { char: Character; update: (p: Partial<Chara
         <textarea className={styles.textarea} rows={6} value={char.backstory}
           onChange={e => update({ backstory: e.target.value })} />
       </div>
-      <div className={styles.field}>
-        <label className={styles.fieldLabel}>Notas do Mestre</label>
-        <textarea className={styles.textarea} rows={4} value={char.notes}
-          onChange={e => update({ notes: e.target.value })} />
-      </div>
+      {!player && (
+        <div className={styles.field}>
+          <label className={styles.fieldLabel}>Notas do Mestre</label>
+          <textarea className={styles.textarea} rows={4} value={char.notes}
+            onChange={e => update({ notes: e.target.value })} />
+        </div>
+      )}
     </div>
   );
 }

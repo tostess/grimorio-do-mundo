@@ -113,16 +113,57 @@
 }
 
 .slot {
-  font-size: 0.78rem;
-  padding: 0.15rem 0.45rem;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.1rem 0.45rem 0.1rem 0.55rem;
   border: 1px solid var(--border);
   border-radius: 999px;
   color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.slotLevel {
+  min-width: 1.4rem;
 }
 
 .pips {
-  color: var(--gold-light);
-  letter-spacing: 0.08em;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem;
+}
+
+/* área de toque de 32px com o círculo menor desenhado por dentro */
+.pip {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.pip::after {
+  content: '';
+  position: absolute;
+  inset: 8px;
+  border-radius: 50%;
+  border: 2px solid var(--gold-dark);
+  box-sizing: border-box;
+}
+
+.pipFree::after {
+  background: var(--gold-light);
+}
+
+.pipUsed::after {
+  background: transparent;
+}
+
+.pip:focus-visible::after {
+  box-shadow: 0 0 0 2px var(--gold);
 }
 
 .spellGroup + .spellGroup {
@@ -194,4 +235,167 @@
   white-space: pre-wrap;
   line-height: 1.5;
   font-size: 0.9rem;
+}
+
+/* ── Cadeado, aviso e contadores ──────────────────────────────────────────── */
+
+.lockBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.82rem;
+}
+
+.lockOpen {
+  border-color: var(--green);
+}
+
+.lockState {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+}
+
+.saveState {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.editBtn {
+  min-height: 40px;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+  padding: 0.4rem 0.6rem;
+  background: rgba(201, 168, 76, 0.12);
+  border: 1px solid var(--border-gold);
+  border-radius: 8px;
+  font-size: 0.82rem;
+  color: var(--gold-light);
+}
+
+.noticeClose {
+  min-width: 40px;
+  min-height: 40px;
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 1rem;
+}
+
+.editingPanel {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.spellItem {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.spellItem:last-child {
+  border-bottom: 0;
+}
+
+.spellItem > :first-child {
+  border-bottom: 0;
+}
+
+.preparedBox {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  accent-color: var(--gold);
+}
+
+.spellName {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.1rem;
+  min-height: 40px;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.spellName:hover strong {
+  color: var(--gold-light);
+}
+
+.castBtn {
+  min-height: 40px;
+  white-space: nowrap;
+}
+
+.castPanel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border-gold);
+  border-radius: 8px;
+}
+
+.castField {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.castField select {
+  min-height: 40px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 16px;
+  padding: 0 0.4rem;
+}
+
+.castRitual {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.stepper .stepValue {
+  min-width: 3rem;
+  text-align: center;
+  font-size: 0.9rem;
+  color: var(--gold-light);
 }
