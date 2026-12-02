@@ -128,3 +128,8 @@ test('escalonamento por círculo que o dataset não traz vem de overrides', () =
   assert.equal(byIndex('disintegrate').higherLevelDice, '3d6');
   assert.equal(byIndex('scorching-ray').higherLevelDice, '');
 });
+
+test('lâmina de fogo e raio ardente rolam ataque mágico (override)', () => {
+  assert.equal(byIndex('flame-blade').attack, 'melee');
+  assert.equal(byIndex('scorching-ray').attack, 'ranged');
+});

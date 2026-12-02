@@ -60,6 +60,15 @@ function normalizeFeature(item: Rec): Rec {
   return feature;
 }
 
+// Ataque sem id (ou com id que não é texto) ganha um novo: a política e o editor casam por id
+function normalizeAttack(item: Rec): Rec {
+  const attack = withDefaults(item, {
+    id: newId(), name: '', bonus: '', damage: '', damageType: '', range: '', notes: '',
+  });
+  if (typeof attack.id !== 'string') attack.id = newId();
+  return attack;
+}
+
 function fill(raw: unknown, defaults: Rec): Rec {
   if (!isRecord(raw) || typeof raw.id !== 'string') throw new Error('Ficha inválida: sem id.');
   const out = withDefaults(raw, defaults);
@@ -71,7 +80,7 @@ function fill(raw: unknown, defaults: Rec): Rec {
   out.spells = items(raw.spells, normalizeSpell);
   out.classResources = items(raw.classResources, normalizeResource);
   out.features = items(raw.features, normalizeFeature);
-  if (!Array.isArray(out.attacks)) out.attacks = [];
+  out.attacks = items(raw.attacks, normalizeAttack);
   if (!Array.isArray(out.conditions)) out.conditions = [];
   return out;
 }

@@ -270,3 +270,57 @@ test('liberada: mudar a CA para 51 é recusado', () => {
   const s = stored();
   assert.equal(applyPlayerSheetUpdate(s, incoming(s, { armorClass: 51 }), true, NOW), null);
 });
+
+test('números não inteiros são recusados', () => {
+  const s = stored();
+  assert.equal(applyPlayerSheetUpdate(s, incoming(s, { level: 2.5 }), true, NOW), null);
+  assert.equal(applyPlayerSheetUpdate(s, incoming(s, { abilities: { ...s.abilities, str: 15.5 } }), true, NOW), null);
+  assert.equal(
+    applyPlayerSheetUpdate(s, incoming(s, { classResources: [{ ...s.classResources[0], current: 1.5 }] }), true, NOW),
+    null,
+  );
+  // travada: espaço gasto e recurso atual também são inteiros
+  assert.equal(
+    applyPlayerSheetUpdate(s, incoming(s, { spellSlots: { ...s.spellSlots, 1: { max: 3, used: 1.5 } } }), false, NOW),
+    null,
+  );
+  assert.equal(
+    applyPlayerSheetUpdate(s, incoming(s, { classResources: [{ ...s.classResources[0], current: 0.5 }] }), false, NOW),
+    null,
+  );
+});
+
+test('liberada: ataques incompletos são completados e ganham id', () => {
+  const s = stored();
+  const out = applyPlayerSheetUpdate(s, incoming(s, { attacks: [{ id: 'a1', name: 'Espada' }, { name: 'Sem id' }] }), true, NOW);
+  assert.ok(out);
+  assert.equal(out.attacks.length, 2);
+  assert.deepEqual(out.attacks[0], { id: 'a1', name: 'Espada', bonus: '', damage: '', damageType: '', range: '', notes: '' });
+  assert.equal(typeof out.attacks[1].id, 'string');
+  assert.ok(out.attacks[1].id.length > 0);
+  assert.equal(out.attacks[1].name, 'Sem id');
+  assert.equal(out.attacks[1].bonus, '');
+});
+
+test('ataques guardados fora do formato são normalizados (não objeto sai, id vira texto)', () => {
+  const s = { ...stored(), attacks: [42, null, { name: 'Adaga', id: 7 }] as unknown as Character['attacks'] };
+  const out = applyPlayerSheetUpdate(s, incoming(stored(), { spellSlots: { 1: { used: 1 } } }), false, NOW);
+  assert.ok(out);
+  assert.equal(out.attacks.length, 1);
+  assert.equal(out.attacks[0].name, 'Adaga');
+  assert.equal(typeof out.attacks[0].id, 'string');
+  assert.equal(out.attacks[0].damage, '');
+});
+
+// O celular mostra PV/condições do estado ao vivo; a cópia dele desses campos fica velha de propósito
+test('playerSheetDiffers ignora PV, condições, exaustão e salvaguardas contra a morte', () => {
+  const s = stored();
+  const sent = incoming(s, {
+    spells: [{ ...s.spells[0], prepared: true }],
+    hpCurrent: 20, hpTemp: 0, conditions: [], exhaustionLevel: 0, deathSaves: { successes: 0, failures: 0 },
+  });
+  const out = applyPlayerSheetUpdate(s, sent, false, NOW);
+  assert.ok(out);
+  assert.equal(out.hpCurrent, 7);
+  assert.equal(playerSheetDiffers(out, sent), false);
+});

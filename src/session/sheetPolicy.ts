@@ -32,8 +32,15 @@ function finite(v: unknown): number {
   return v;
 }
 
-function num(v: unknown, min: number, max: number): number {
+// Todo campo numérico da ficha é inteiro
+function int(v: unknown): number {
   const n = finite(v);
+  if (!Number.isInteger(n)) throw new Invalid();
+  return n;
+}
+
+function num(v: unknown, min: number, max: number): number {
+  const n = int(v);
   if (n < min || n > max) throw new Invalid();
   return n;
 }
@@ -206,7 +213,7 @@ function applyLocked(stored: Character, src: Rec): Character {
       const inc = rec(slots[level]);
       if (inc.used === undefined) continue;
       const slot = out.spellSlots[Number(level) as keyof Character['spellSlots']];
-      slot.used = clamp(finite(inc.used), 0, slot.max);
+      slot.used = clamp(int(inc.used), 0, slot.max);
     }
   }
   if (src.classResources !== undefined) {
@@ -215,7 +222,7 @@ function applyLocked(stored: Character, src: Rec): Character {
     const resources = byId(src.classResources.map(rec));
     for (const r of out.classResources) {
       const inc = resources.get(r.id);
-      if (inc && inc.current !== undefined) r.current = clamp(finite(inc.current), 0, r.max);
+      if (inc && inc.current !== undefined) r.current = clamp(int(inc.current), 0, r.max);
     }
   }
   if (src.spells !== undefined) {
@@ -281,13 +288,19 @@ export function applyPlayerSheetUpdate(
   return out;
 }
 
-function withoutAvatar(sheet: PlayerSheet): Omit<PlayerSheet, 'avatarDataUrl'> {
-  const { avatarDataUrl: _avatar, ...rest } = sheet;
+// Fora da comparação: o avatar (não volta do celular) e o que o mestre controla ao vivo — PV,
+// condições, exaustão e salvaguardas contra a morte chegam por HP_UPDATE/CONDITION_CHANGE e a
+// cópia deles no celular fica velha de propósito
+function comparable(sheet: PlayerSheet): Partial<PlayerSheet> {
+  const {
+    avatarDataUrl: _avatar, hpCurrent: _hp, hpTemp: _temp, conditions: _cond,
+    exhaustionLevel: _exh, deathSaves: _death, ...rest
+  } = sheet;
   return rest;
 }
 
 // Host: a ficha gravada é diferente da que o jogador mandou (a política cortou, limitou ou
-// ignorou algo, ou o mestre mudou PV/condições)? Então o celular precisa receber a gravada.
+// ignorou algo)? Então o celular precisa receber a gravada.
 export function playerSheetDiffers(saved: Character, incoming: unknown): boolean {
   let sent: PlayerSheet;
   try {
@@ -295,5 +308,5 @@ export function playerSheetDiffers(saved: Character, incoming: unknown): boolean
   } catch {
     return true;
   }
-  return !sameJson(withoutAvatar(toPlayerSheet(saved)), withoutAvatar(sent));
+  return !sameJson(comparable(toPlayerSheet(saved)), comparable(sent));
 }
