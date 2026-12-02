@@ -1,5 +1,5 @@
 import type {
-  Character, Ability5e, Skill5e, CharacterSkills, Attack, Spell, ClassResource, SpellSlots, SpellSlotLevel,
+  Character, Ability5e, Skill5e, CharacterSkills, Attack, Spell, ClassResource, Feature, SpellSlots, SpellSlotLevel,
 } from '../types/character';
 import { defaultSkills, defaultSavingThrows, defaultSpellSlots } from '../types/character';
 import { DEMO_WORLD_ID } from './demoWorld';
@@ -32,15 +32,21 @@ function spell(name: string, level: number, school: string, opts: Partial<Spell>
   return {
     id: `spl-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
     name, level, school,
-    castingTime: '1 ação', range: '', components: '', duration: '',
+    castingTime: '1 ação', range: '', target: '', components: '', material: '', duration: '',
     concentration: false, ritual: false, prepared: true,
-    description: '',
+    attack: 'none', damage: '', damageType: '', higherLevelDice: '', cantripScaling: false,
+    save: '', saveEffect: '', healing: '', addModifier: false,
+    description: '', higherLevels: '', classes: [],
     ...opts,
   };
 }
 
-function resource(name: string, current: number, max: number, rechargeOn: ClassResource['rechargeOn']): ClassResource {
-  return { id: `res-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, name, current, max, rechargeOn };
+function resource(name: string, current: number, max: number, rechargeOn: ClassResource['rechargeOn'], description = ''): ClassResource {
+  return { id: `res-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, name, current, max, rechargeOn, description };
+}
+
+function feature(name: string, source: Feature['source'], description: string): Feature {
+  return { id: `ft-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, name, source, description };
 }
 
 const now = () => new Date().toISOString();
@@ -58,7 +64,7 @@ function baseChar(overrides: Partial<Character> & Pick<Character, 'id' | 'player
     attacks: [],
     spellcastingAbility: '', spellSaveDC: 0, spellAttackBonus: 0,
     spellSlots: defaultSpellSlots(), spells: [],
-    classResources: [],
+    classResources: [], features: [],
     personality: '', ideals: '', bonds: '', flaws: '', appearance: '', backstory: '', notes: '',
     createdAt: now(), updatedAt: now(),
     ...overrides,
@@ -80,8 +86,16 @@ export function createDemoCharacters(): Character[] {
         atk('Besta leve', '+4', '1d8+1', 'perfurante', '24/96m'),
       ],
       classResources: [
-        resource('Dados de Superioridade (d8)', 4, 4, 'short'),
-        resource('Retomar Fôlego', 1, 1, 'short'),
+        resource('Dados de Superioridade (d8)', 4, 4, 'short', 'Gaste um dado em uma manobra e some o resultado ao dano ou ao efeito dela.'),
+        resource('Retomar Fôlego', 1, 1, 'short', 'Recupera pontos de vida como ação bônus.'),
+      ],
+      features: [
+        feature('Retomar o Fôlego', 'Classe',
+          'Uma vez por descanso, como ação bônus, recupera pontos de vida com um dado somado ao nível.'),
+        feature('Surto de Ação', 'Classe',
+          'Por um instante, ganha uma ação extra no próprio turno. Só se renova após descansar.'),
+        feature('Manobras de Batalha', 'Classe',
+          'Gasta dados de superioridade para dar golpes especiais: desarmar, empurrar ou ampliar o dano.'),
       ],
       personality: 'Severo, poucas palavras, leal até o osso.',
       ideals: 'Um juramento é um juramento.',
@@ -111,6 +125,14 @@ export function createDemoCharacters(): Character[] {
         spell('Detectar Magia', 1, 'Adivinhação', { ritual: true }),
         spell('Disfarçar-se', 1, 'Ilusão'),
       ],
+      features: [
+        feature('Ataque Furtivo', 'Classe',
+          'Uma vez por turno, causa dano extra se tiver vantagem ou um aliado ao lado do alvo.'),
+        feature('Ação Ardilosa', 'Classe',
+          'Pode correr, desengajar ou se esconder com uma ação bônus em cada turno.'),
+        feature('Sentidos Élficos', 'Raça',
+          'Enxerga no escuro a curta distância e resiste a ser enfeitiçada.'),
+      ],
       personality: 'Calculista, cortês, nunca revela tudo.',
       ideals: 'Informação é poder.',
       bonds: 'Serve à Ordem da Mariposa — ou finge servir.',
@@ -138,7 +160,17 @@ export function createDemoCharacters(): Character[] {
         spell('Imobilizar Pessoa', 2, 'Encantamento', { concentration: true }),
         spell('Medo', 3, 'Ilusão', { concentration: true }),
       ],
-      classResources: [resource('Inspiração de Bardo (d8)', 3, 3, 'short')],
+      classResources: [resource('Inspiração de Bardo (d8)', 3, 3, 'short', 'Entregue o dado a um aliado a até 18 m; ele soma o resultado a uma jogada.')],
+      features: [
+        feature('Inspiração de Bardo', 'Classe',
+          'Concede a um aliado um dado extra para somar a um teste, ataque ou salvaguarda.'),
+        feature('Canção de Descanso', 'Classe',
+          'Durante um descanso curto, a música faz os aliados recuperarem mais pontos de vida.'),
+        feature('Versátil em Tudo', 'Classe',
+          'Soma metade do bônus de proficiência em testes nos quais não é proficiente.'),
+        feature('Ator Habilidoso', 'Talento',
+          'Imita vozes e sons que já ouviu, e se disfarça com muita eficiência.'),
+      ],
       personality: 'Charmoso, irônico, sempre calculando.',
       ideals: 'Todo mundo tem um preço.',
       bonds: 'A ascensão da Casa Solmar acima de tudo.',
@@ -167,8 +199,16 @@ export function createDemoCharacters(): Character[] {
         spell('Restauração Menor', 2, 'Abjuração'),
       ],
       classResources: [
-        resource('Impor as Mãos (PV)', 25, 25, 'long'),
-        resource('Canalizar Divindade', 1, 1, 'short'),
+        resource('Impor as Mãos (PV)', 25, 25, 'long', 'Reserva de pontos de vida que a paladina pode distribuir tocando alguém.'),
+        resource('Canalizar Divindade', 1, 1, 'short', 'Invoca um efeito divino do juramento. Uma vez por descanso curto.'),
+      ],
+      features: [
+        feature('Sentido Divino', 'Classe',
+          'Percebe a presença de celestiais, ínferos e mortos-vivos próximos.'),
+        feature('Punição Divina', 'Classe',
+          'Gasta um espaço de magia ao acertar um ataque para causar dano radiante extra.'),
+        feature('Aura de Proteção', 'Classe',
+          'Ela e os aliados próximos somam o modificador de Carisma às salvaguardas.'),
       ],
       personality: 'Honrada, direta, protetora.',
       ideals: 'O reino acima da casa.',
@@ -202,7 +242,15 @@ export function createDemoCharacters(): Character[] {
         spell('Contramágica', 3, 'Abjuração'),
         spell('Lança de Gelo (reflavor)', 3, 'Evocação'),
       ],
-      classResources: [resource('Pontos de Feitiçaria', 5, 5, 'long')],
+      classResources: [resource('Pontos de Feitiçaria', 5, 5, 'long', 'Combustível da metamagia; também converte em espaços de magia.')],
+      features: [
+        feature('Feitiçaria Inata', 'Classe',
+          'O poder é de sangue: lança magias com Carisma e usa pontos de feitiçaria para moldá-las.'),
+        feature('Alma Gélida', 'Classe',
+          'Resiste a dano de frio, e magias de gelo suas atingem com mais força.'),
+        feature('Metamagia', 'Classe',
+          'Gasta pontos de feitiçaria para alterar uma magia: ampliar o alcance ou conjurar de forma sutil.'),
+      ],
       personality: 'Reservada, orgulhosa, marcada pelo exílio.',
       ideals: 'Recuperar o nome Torvic.',
       bonds: 'O sangue Torvic carrega uma afinidade antiga com o frio.',

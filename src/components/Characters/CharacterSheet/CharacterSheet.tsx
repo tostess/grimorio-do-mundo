@@ -2,9 +2,9 @@ import { useState, useEffect } from 'react';
 import {
   ABILITIES, ABILITY_LABELS, ABILITY_SHORT,
   SKILL_LIST, CONDITIONS, CONDITION_LABELS, CONDITION_DESCRIPTIONS,
-  SPELL_SCHOOLS,
+  SPELL_SCHOOLS, FEATURE_SOURCES, createBlankSpell,
   abilityMod, skillMod, savingThrowMod, formatMod, profBonus,
-  type Character, type Attack, type Spell, type ClassResource,
+  type Character, type Attack, type Spell, type ClassResource, type Feature, type FeatureSource,
   type Ability5e, type Condition5e, type SpellSlotLevel,
 } from '../../../types/character';
 import { rollDice, rollModifier, type DiceResult } from '../../../utils/dice';
@@ -19,7 +19,7 @@ const SHEET_TABS: { id: SheetTab; label: string; icon: string }[] = [
   { id: 'combate',   label: 'Combate',   icon: '⚔️' },
   { id: 'pericias',  label: 'Perícias',  icon: '🎯' },
   { id: 'magias',    label: 'Magias',    icon: '✨' },
-  { id: 'recursos',  label: 'Recursos',  icon: '⚡' },
+  { id: 'recursos',  label: 'Habilidades', icon: '⚡' },
   { id: 'notas',     label: 'Notas',     icon: '📝' },
 ];
 
@@ -569,13 +569,7 @@ function TabMagias({ char, update }: { char: Character; update: (p: Partial<Char
   }
 
   function addSpell() {
-    const sp: Spell = {
-      id: Date.now().toString(36),
-      name: 'Nova Magia', level: 1, school: 'Evocação',
-      castingTime: '1 ação', range: '18m', components: 'V, S',
-      duration: 'Instantâneo', concentration: false, ritual: false,
-      prepared: true, description: '',
-    };
+    const sp = createBlankSpell();
     update({ spells: [...char.spells, sp] });
   }
 
@@ -696,7 +690,7 @@ function TabRecursos({ char, update }: { char: Character; update: (p: Partial<Ch
   function addResource() {
     const r: ClassResource = {
       id: Date.now().toString(36),
-      name: 'Novo Recurso', current: 1, max: 1, rechargeOn: 'long',
+      name: 'Novo Recurso', current: 1, max: 1, rechargeOn: 'long', description: '',
     };
     update({ classResources: [...char.classResources, r] });
   }
@@ -709,8 +703,51 @@ function TabRecursos({ char, update }: { char: Character; update: (p: Partial<Ch
     update({ classResources: char.classResources.filter(r => r.id !== id) });
   }
 
+  function addFeature() {
+    const f: Feature = {
+      id: Date.now().toString(36), name: 'Nova característica', source: 'Classe', description: '',
+    };
+    update({ features: [...char.features, f] });
+  }
+
+  function updateFeature(id: string, patch: Partial<Feature>) {
+    update({ features: char.features.map(f => f.id === id ? { ...f, ...patch } : f) });
+  }
+
+  function removeFeature(id: string) {
+    update({ features: char.features.filter(f => f.id !== id) });
+  }
+
   return (
     <div className={styles.tabBody}>
+      <div className={styles.sectionHeader}>
+        <h4 className={styles.sectionTitle}>Características e Talentos</h4>
+        <button className={styles.addBtn} onClick={addFeature}>+ Adicionar</button>
+      </div>
+      {char.features.length === 0 && (
+        <p className={styles.empty}>
+          Nenhuma característica. Exemplos: Ataque Furtivo, Sentidos Élficos, Ator Habilidoso.
+        </p>
+      )}
+      <div className={styles.resourceList}>
+        {char.features.map(f => (
+          <div key={f.id} className={styles.resourceCard}>
+            <input className={styles.resourceName} value={f.name}
+              onChange={e => updateFeature(f.id, { name: e.target.value })} />
+            <select className={styles.resourceRecharge} value={f.source}
+              onChange={e => updateFeature(f.id, { source: e.target.value as FeatureSource })}>
+              {FEATURE_SOURCES.map(src => <option key={src} value={src}>{src}</option>)}
+            </select>
+            <button className={styles.deleteBtn} onClick={() => removeFeature(f.id)}>✕</button>
+            <details className={styles.descDetails}>
+              <summary>Descrição</summary>
+              <textarea className={styles.textarea} rows={4} value={f.description}
+                onChange={e => updateFeature(f.id, { description: e.target.value })} />
+            </details>
+          </div>
+        ))}
+      </div>
+
       <div className={styles.sectionHeader}>
         <h4 className={styles.sectionTitle}>Recursos de Classe</h4>
         <button className={styles.addBtn} onClick={addResource}>+ Adicionar</button>
@@ -740,6 +777,11 @@ function TabRecursos({ char, update }: { char: Character; update: (p: Partial<Ch
               {Object.entries(RECHARGE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
             <button className={styles.deleteBtn} onClick={() => removeRes(r.id)}>✕</button>
+            <details className={styles.descDetails}>
+              <summary>Descrição</summary>
+              <textarea className={styles.textarea} rows={3} value={r.description}
+                onChange={e => updateRes(r.id, { description: e.target.value })} />
+            </details>
           </div>
         ))}
       </div>

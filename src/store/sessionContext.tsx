@@ -28,6 +28,7 @@ import { pickSnapshot } from '../session/snapshot';
 import { stampSender } from '../session/sender';
 import { isValidDiceRoll, diceLogText, diceLogExtra, MAX_ROLL_LABEL_LEN } from '../session/diceRoll';
 import { toPlayerSheet, type PlayerSheet } from '../session/playerSheet';
+import { normalizePlayerSheet } from '../session/normalizeCharacter';
 import {
   loadCredentials, saveCredentials, clearCredentials, getDeviceId,
   loadNotebookDraft, saveNotebookDraft, clearNotebookDraft,
@@ -915,7 +916,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       onSync: snapshot => dispatch({ type: 'APPLY_SNAPSHOT', snapshot }),
       onMessage: msg => {
         if (msg.type === 'MY_SHEET') {
-          dispatch({ type: 'SET_MY_SHEET', sheet: msg.sheet });
+          try {
+            dispatch({ type: 'SET_MY_SHEET', sheet: normalizePlayerSheet(msg.sheet) });
+          } catch (err) {
+            console.warn('Ficha recebida ilegível:', err);
+          }
         } else if (msg.type === 'NOTEBOOK') {
           const draft = loadNotebookDraft(guestStorage(), msg.characterId);
           const joined = notebookOnJoin(notebookRef.current, msg.text, draft, msg.characterId);

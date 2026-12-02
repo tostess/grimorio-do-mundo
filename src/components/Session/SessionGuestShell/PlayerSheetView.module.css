@@ -157,3 +157,41 @@
   line-height: 1.5;
   font-size: 0.9rem;
 }
+
+.itemDetails {
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.itemDetails:last-child {
+  border-bottom: 0;
+}
+
+.itemGrow {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border-bottom: 0;
+}
+
+.itemDetails > summary {
+  cursor: pointer;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  min-height: 24px;
+}
+
+.itemSource {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.itemText {
+  margin: 0.4rem 0 0;
+  white-space: pre-wrap;
+  line-height: 1.5;
+  font-size: 0.9rem;
+}

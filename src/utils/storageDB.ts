@@ -1,5 +1,6 @@
 import type { AppState, WorldMeta, Checkpoint } from '../types';
 import type { Character } from '../types/character';
+import { normalizeCharacter } from '../session/normalizeCharacter';
 import type { SessionRecord, PersistedSessionData, NotebookEntry } from '../types/session';
 import { dbRun, dbQuery, dbExec, persistDB } from './db';
 import { migrateState, migrateLegacyIfNeeded, loadWorlds, loadActiveWorldId, loadWorldState, loadCheckpoints } from './storage';
@@ -201,7 +202,15 @@ export async function loadCharactersDB(worldId: string): Promise<Character[]> {
     'SELECT data_json FROM characters WHERE world_id = ? ORDER BY rowid',
     [worldId],
   );
-  return rows.map(r => JSON.parse(r.data_json as string) as Character);
+  const characters: Character[] = [];
+  for (const r of rows) {
+    try {
+      characters.push(normalizeCharacter(JSON.parse(r.data_json as string)));
+    } catch (err) {
+      console.warn('Ficha ilegível ignorada:', err);
+    }
+  }
+  return characters;
 }
 
 export async function upsertCharacterDB(char: Character): Promise<void> {

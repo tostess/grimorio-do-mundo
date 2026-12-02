@@ -66,6 +66,8 @@ export const SPELL_SCHOOLS = [
   'Evocação', 'Ilusão', 'Necromancia', 'Transmutação',
 ] as const;
 
+export type SpellAttack = 'none' | 'melee' | 'ranged';
+
 export interface Spell {
   id: string;
   name: string;
@@ -73,11 +75,55 @@ export interface Spell {
   school: string;
   castingTime: string;
   range: string;
-  components: string;
+  target: string;
+  components: string;   // "V, S, M"
+  material: string;
   duration: string;
   concentration: boolean;
   ritual: boolean;
   prepared: boolean;
+  attack: SpellAttack;
+  damage: string;
+  damageType: string;
+  // Somado por círculo acima do nível da magia (dano, ou cura se não houver dano); ex. "1d6", "5"
+  higherLevelDice: string;
+  // Truque: dados ×2/×3/×4 nos níveis 5/11/17
+  cantripScaling: boolean;
+  save: Ability5e | '';
+  saveEffect: string;
+  healing: string;
+  addModifier: boolean;
+  description: string;
+  higherLevels: string;
+  classes: string[];
+  srdIndex?: string;
+}
+
+export function createBlankSpell(): Spell {
+  return {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    name: 'Nova Magia', level: 1, school: 'Evocação',
+    castingTime: '1 ação', range: '', target: '',
+    components: 'V, S', material: '',
+    duration: 'Instantânea', concentration: false, ritual: false, prepared: true,
+    attack: 'none', damage: '', damageType: '',
+    higherLevelDice: '', cantripScaling: false,
+    save: '', saveEffect: '',
+    healing: '', addModifier: false,
+    description: '', higherLevels: '',
+    classes: [],
+  };
+}
+
+// ── Features (características, talentos) ──────────────────────────────────────
+
+export const FEATURE_SOURCES = ['Classe', 'Raça', 'Talento', 'Antecedente', 'Outro'] as const;
+export type FeatureSource = typeof FEATURE_SOURCES[number];
+
+export interface Feature {
+  id: string;
+  name: string;
+  source: FeatureSource;
   description: string;
 }
 
@@ -131,6 +177,7 @@ export interface ClassResource {
   current: number;
   max: number;
   rechargeOn: 'short' | 'long' | 'dawn' | 'other';
+  description: string;
 }
 
 // ── Spell Slots ───────────────────────────────────────────────────────────────
@@ -202,6 +249,7 @@ export interface Character {
   spells: Spell[];
   // Class resources
   classResources: ClassResource[];
+  features: Feature[];
   // Notes
   personality: string;
   ideals: string;
@@ -249,6 +297,7 @@ export function createDefaultCharacter(worldId: string): Character {
     spellSlots: defaultSpellSlots(),
     spells: [],
     classResources: [],
+    features: [],
     personality: '',
     ideals: '',
     bonds: '',

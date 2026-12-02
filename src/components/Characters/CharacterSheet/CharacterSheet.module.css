@@ -763,6 +763,19 @@
   font-weight: 500;
 }
 
+.descDetails {
+  flex: 1 0 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.descDetails > summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
 .resourceName:focus { outline: none; border-bottom: 1px solid var(--gold-dark); }
 
 .resourceControls {

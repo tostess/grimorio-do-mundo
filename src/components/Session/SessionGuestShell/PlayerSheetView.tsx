@@ -1,7 +1,7 @@
 import { useSessionStore } from '../../../store/sessionContext';
 import {
   ABILITIES, ABILITY_LABELS, ABILITY_SHORT, SKILL_LIST, CONDITION_LABELS, CONDITION_DESCRIPTIONS,
-  abilityMod, formatMod, type Ability5e, type Skill5e, type SpellSlotLevel,
+  abilityMod, formatMod, createBlankSpell, type Ability5e, type Skill5e, type SpellSlotLevel,
 } from '../../../types/character';
 import type { AssignedCharacter } from '../../../types/session';
 import type { PlayerSheet } from '../../../session/playerSheet';
@@ -67,7 +67,13 @@ export function PlayerSheetView() {
 
   const announceUse = (name: string) => sendPlayerAction(`usou ${name}`);
 
-  const spells = sheet?.spells ?? summary.spells.map(s => ({ ...s, castingTime: '', range: '', components: '', duration: '', concentration: false, ritual: false }));
+  const spells = sheet?.spells ?? summary.spells.map(s => ({
+    ...createBlankSpell(), ...s, castingTime: '', components: '', duration: '', concentration: false, ritual: false,
+  }));
+  const features = sheet?.features ?? [];
+  const resources = summary.classResources.map(r => ({
+    ...r, description: sheet?.classResources.find(sr => sr.id === r.id)?.description ?? '',
+  }));
   const spellLevels = [...new Set(spells.map(s => s.level))].sort((a, b) => a - b);
   const slots = sheet ? SLOT_LEVELS.filter(l => sheet.spellSlots[l]?.max > 0) : [];
   const traits = sheet
@@ -226,15 +232,41 @@ export function PlayerSheetView() {
         </CollapsibleSection>
       )}
 
-      <CollapsibleSection title="🔧 Recursos">
-        {summary.classResources.length === 0 ? <p className={shell.muted}>Nenhum recurso cadastrado.</p> : (
+      <CollapsibleSection title="🧩 Habilidades e Talentos">
+        {features.length === 0 ? <p className={shell.muted}>Nenhuma habilidade cadastrada.</p> : (
           <div className={shell.rows}>
-            {summary.classResources.map(resource => (
+            {features.map(feature => (
+              <details key={feature.id} className={styles.itemDetails}>
+                <summary>
+                  <strong>{feature.name}</strong>
+                  <span className={styles.itemSource}>{feature.source}</span>
+                </summary>
+                {feature.description.trim() && <p className={styles.itemText}>{feature.description}</p>}
+              </details>
+            ))}
+          </div>
+        )}
+      </CollapsibleSection>
+
+      <CollapsibleSection title="🔧 Recursos">
+        {resources.length === 0 ? <p className={shell.muted}>Nenhum recurso cadastrado.</p> : (
+          <div className={shell.rows}>
+            {resources.map(resource => (
               <div key={resource.id} className={shell.row}>
-                <div className={shell.rowInfo}>
-                  <strong>{resource.name}</strong>
-                  <span>{resource.current}/{resource.max}</span>
-                </div>
+                {resource.description.trim() ? (
+                  <details className={`${styles.itemDetails} ${styles.itemGrow}`}>
+                    <summary>
+                      <strong>{resource.name}</strong>
+                      <span className={styles.itemSource}>{resource.current}/{resource.max}</span>
+                    </summary>
+                    <p className={styles.itemText}>{resource.description}</p>
+                  </details>
+                ) : (
+                  <div className={shell.rowInfo}>
+                    <strong>{resource.name}</strong>
+                    <span>{resource.current}/{resource.max}</span>
+                  </div>
+                )}
                 <button className={`btn btn-sm ${styles.actionBtn}`} title="Anunciar uso" onClick={() => announceUse(resource.name)}>🔧</button>
               </div>
             ))}
