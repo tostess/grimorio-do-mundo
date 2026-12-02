@@ -248,3 +248,29 @@ test('a calculadora funciona com o SRD de verdade', () => {
   const rogue = makeChar({ classId: 'rogue' }, { level: 5 });
   assert.ok(computeDerived(rogue, content).features.some(f => /3d6/.test(f.name)));
 });
+
+test('correções do SRD: idioma Dracônico, Círculo da Terra, Magia Gêmea e níveis vazios', () => {
+  // "Draconic" no mapa de tradução é o nome da subclasse; para o idioma tem que ser "Dracônico"
+  assert.deepEqual(getRace(content, 'dragonborn')?.languages, ['Comum', 'Dracônico']);
+  // O idioma extra do humano é escolha do jogador: só o fixo
+  assert.deepEqual(getRace(content, 'human')?.languages, ['Comum']);
+
+  const land = core.subclasses.find(s => s.id === 'land')!;
+  const at = (n: number) => land.levels.find(l => l.level === n)?.featureIds;
+  assert.ok(at(2)?.includes('circle-of-the-land'));
+  assert.deepEqual(at(3), ['circle-spells-1']);
+  assert.deepEqual(at(5), ['circle-spells-2']);
+  assert.deepEqual(at(7), ['circle-spells-3']);
+  assert.deepEqual(at(9), ['circle-spells-4']);
+  assert.ok(getFeature(content, 'circle-of-the-land')?.options?.items.length === 7);
+
+  // A Magia Gêmea é só opção de Metamagia, não habilidade solta
+  assert.equal(getFeature(content, 'metamagic-twinned-spell'), undefined);
+  for (const id of ['metamagic-1', 'metamagic-2', 'metamagic-3']) {
+    assert.ok(getFeature(content, id)?.options?.items.some(o => o.id === 'metamagic-twinned-spell'), id);
+  }
+
+  for (const s of core.subclasses) {
+    assert.ok(s.levels.every(l => l.featureIds.length > 0), `${s.id} tem nível sem habilidades`);
+  }
+});
