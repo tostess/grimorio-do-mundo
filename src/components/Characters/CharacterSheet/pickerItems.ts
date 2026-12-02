@@ -3,8 +3,9 @@ import { ABILITIES, ABILITY_LABELS, SKILL_LIST, type Ability5e, type Skill5e } f
 import {
   getFeature, getItem, getSubrace, getTrait,
   type Content, type ContentBackground, type ContentClass, type ContentFeat, type ContentRace,
-  type ContentSubclass, type ContentSubrace, type FeatureOption,
+  type ContentItem, type ContentSubclass, type ContentSubrace, type FeatureOption,
 } from '../../../rules/content';
+import { formatKg, itemCategoryLabel, itemSummary } from '../../../rules/inventory';
 import { subclassLevel } from '../../../rules/progression';
 import type { PickerItem } from './Picker';
 
@@ -116,4 +117,32 @@ export function optionItem(o: FeatureOption): PickerItem {
   // Opções de Especialização são ids de perícia
   const skill = SKILL_LABEL.get(o.id as Skill5e);
   return { id: o.id, name: o.name || skill || o.id, description: o.description };
+}
+
+const COIN_NAMES: Record<string, string> = { pc: 'pc', pp: 'pp', pe: 'pe', po: 'po', pl: 'pl' };
+
+// Item do catálogo: categoria, resumo (dano/CA), peso e preço; descrição completa ao tocar
+export function itemPickerItem(item: ContentItem): PickerItem {
+  const w = item.weapon;
+  const a = item.armor;
+  const range = w && w.rangeNormal ? `Alcance ${meters(w.rangeNormal)}${w.rangeLong ? ` / ${meters(w.rangeLong)}` : ''}` : '';
+  return {
+    id: item.id,
+    name: item.name,
+    group: item.category,
+    custom: item.kind === 'custom',
+    meta: [
+      item.subcategory || itemCategoryLabel(item.category),
+      itemSummary(item),
+      item.weightKg > 0 ? formatKg(item.weightKg) : '',
+      item.cost ? `${item.cost.qty} ${COIN_NAMES[item.cost.unit] ?? item.cost.unit}` : '',
+    ].filter(Boolean).join(' · '),
+    description: lines(
+      item.magic?.type,
+      range,
+      a && a.strMin > 0 && `Exige Força ${a.strMin}.`,
+      a?.stealthDisadvantage && 'Desvantagem em Furtividade.',
+      item.description,
+    ),
+  };
 }

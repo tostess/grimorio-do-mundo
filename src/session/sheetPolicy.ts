@@ -129,8 +129,113 @@ export const SHEET_RANGES = {
   resource: [0, 999],
 } as const satisfies Record<string, readonly [number, number]>;
 
+// Ids de conteúdo e do inventário; chaves compostas (ajustes, marcadores 'item:<id>', 'class:<id>') são maiores
+export const ID_MAX = 120;
+const KEY_MAX = 200;
+export const INVENTORY_MAX = 300;
+export const QTY_MAX = 1_000_000;
+export const COINS_MAX = 10_000_000;
+const BUILD_MAP_MAX = 50;
+const OVERRIDES_MAX = 200;
+const AUTO_ACK_TEXT_MAX = 50;
+const SKILL_IDS = SKILL_LIST.map(s => s.id);
+
+// Texto que não pode ser cortado (um id cortado apontaria para outra coisa): passou do teto, recusa
+function strictText(v: unknown, max: number): string {
+  if (typeof v !== 'string' || v.length > max) throw new Invalid();
+  return v;
+}
+
+const contentId: FieldRule = v => strictText(v, ID_MAX);
+const contentIdOrNull: FieldRule = v => (v === null ? null : strictText(v, ID_MAX));
+// Marcadores dos itens automáticos (Attack.source, Feature.autoId, ClassResource.autoId): sem eles o
+// próximo recálculo trataria o item como manual e duplicaria o automático
+const marker: FieldRule = v => strictText(v, KEY_MAX);
+
+// Lista ou mapa igual ao guardado passa sem checar (o mestre pode ter gravado algo fora das regras)
+function unchangedOr(rule: FieldRule): FieldRule {
+  return (v, prev) => (prev !== undefined && sameJson(v, prev) ? v : rule(v, prev));
+}
+
+function strictList(max: number, item: (x: unknown) => unknown): FieldRule {
+  return unchangedOr(v => {
+    if (!Array.isArray(v) || v.length > max) throw new Invalid();
+    return v.map(item);
+  });
+}
+
+function strictMap(max: number, keyMax: number, value: (x: unknown) => unknown): FieldRule {
+  return unchangedOr(v => {
+    const entries = Object.entries(rec(v));
+    if (entries.length > max) throw new Invalid();
+    const out: Rec = {};
+    for (const [k, x] of entries) {
+      if (k.length > keyMax) throw new Invalid();
+      out[k] = value(x);
+    }
+    return out;
+  });
+}
+
+const abilityId = (v: unknown) => oneOf(v, ABILITIES);
+const skillId = (v: unknown) => oneOf(v, SKILL_IDS);
+
+function asiChoice(v: unknown): Rec {
+  const r = rec(v);
+  if (r.kind === 'feat') return { kind: 'feat', featId: strictText(r.featId, ID_MAX) };
+  if (r.kind !== 'asi') throw new Invalid();
+  const bonuses: Rec = {};
+  for (const [ab, n] of Object.entries(rec(r.bonuses))) bonuses[abilityId(ab)] = num(n, 0, 20);
+  return { kind: 'asi', bonuses };
+}
+
+const BUILD_RULES: Record<string, FieldRule> = {
+  classId: contentIdOrNull, subclassId: contentIdOrNull, raceId: contentIdOrNull,
+  subraceId: contentIdOrNull, backgroundId: contentIdOrNull,
+  baseAbilities: record(Object.fromEntries(ABILITIES.map(a => [a, range(...SHEET_RANGES.ability)]))),
+  asi: strictMap(BUILD_MAP_MAX, ID_MAX, asiChoice),
+  featIds: strictList(BUILD_MAP_MAX, x => strictText(x, ID_MAX)),
+  featureChoices: strictMap(BUILD_MAP_MAX, ID_MAX, x => {
+    if (!Array.isArray(x) || x.length > BUILD_MAP_MAX) throw new Invalid();
+    return x.map(o => strictText(o, ID_MAX));
+  }),
+  classSkills: strictList(BUILD_MAP_MAX, skillId),
+  raceAbilityChoices: strictList(ABILITIES.length, abilityId),
+  autoProfs: unchangedOr(record({
+    saves: strictList(ABILITIES.length, abilityId),
+    skills: strictList(SKILL_IDS.length, skillId),
+    expertise: strictList(SKILL_IDS.length, skillId),
+  })),
+};
+
+const INVENTORY_RULES: Record<string, FieldRule> = {
+  id: contentId, itemId: contentIdOrNull, name: short,
+  qty: range(0, QTY_MAX), equipped: boolRule, attuned: boolRule, notes: long,
+};
+
+const COIN_RULES: Record<string, FieldRule> = Object.fromEntries(
+  ['pc', 'pp', 'pe', 'po', 'pl'].map(c => [c, range(0, COINS_MAX)]),
+);
+
+// Ajuste igual ao guardado passa; novo ou alterado precisa de autoAck número finito ou texto curto
+const overridesRule: FieldRule = (v, prev) => {
+  const entries = Object.entries(rec(v));
+  const old = isRecord(prev) ? prev : {};
+  if (entries.length > OVERRIDES_MAX && entries.length > Object.keys(old).length) throw new Invalid();
+  const out: Rec = {};
+  for (const [key, value] of entries) {
+    if (key.length > KEY_MAX) throw new Invalid();
+    if (old[key] !== undefined && sameJson(value, old[key])) { out[key] = value; continue; }
+    const ack = rec(value).autoAck;
+    if (typeof ack === 'number') out[key] = { autoAck: finite(ack) };
+    else out[key] = { autoAck: strictText(ack, AUTO_ACK_TEXT_MAX) };
+  }
+  return out;
+};
+
 const ATTACK_RULES: Record<string, FieldRule> = {
   id: short, name: short, bonus: short, damage: short, damageType: short, range: short, notes: long,
+  source: marker, versatileDamage: short,
 };
 
 const SPELL_RULES: Record<string, FieldRule> = {
@@ -146,11 +251,12 @@ const SPELL_RULES: Record<string, FieldRule> = {
 const RESOURCE_RULES: Record<string, FieldRule> = {
   id: short, name: short, current: range(...SHEET_RANGES.resource), max: range(...SHEET_RANGES.resource),
   rechargeOn: v => oneOf(v, ['short', 'long', 'dawn', 'other'] as const), description: long,
+  autoId: marker,
 };
 
 // source fora da lista o normalizeCharacter troca por 'Outro'
 const FEATURE_RULES: Record<string, FieldRule> = {
-  id: short, name: short, source: short, description: long,
+  id: short, name: short, source: short, description: long, autoId: marker,
 };
 
 const SLOT_LEVELS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
@@ -186,7 +292,14 @@ const SHEET_RULES: Record<string, FieldRule> = {
   classResources: list(100, RESOURCE_RULES),
   features: list(100, FEATURE_RULES),
   personality: long, ideals: long, bonds: long, flaws: long, appearance: long, backstory: long,
+  build: record(BUILD_RULES),
+  inventory: list(INVENTORY_MAX, INVENTORY_RULES),
+  coins: record(COIN_RULES),
+  overrides: overridesRule,
 };
+
+// Trocados inteiros, nunca mesclados: uma chave retirada (ajuste desfeito, aumento removido) tem de sumir
+const REPLACED_KEYS = ['build', 'overrides'];
 
 // Objetos (atributos, perícias, espaços) são mesclados campo a campo; listas são trocadas inteiras
 function mergeNested(stored: Rec, patch: Rec): Rec {
@@ -202,8 +315,9 @@ function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n));
 }
 
-// Ficha travada: só o que é jogo — gastar espaço, gastar recurso, preparar magia. Só esses três
-// caminhos são validados; o resto da mensagem é ignorado.
+// Ficha travada: só o que é jogo — gastar espaço, gastar recurso, preparar magia, equipar e gastar
+// item (só diminuir: aumentar a quantidade é ignorado). Só esses caminhos são validados; o resto da
+// mensagem é ignorado.
 function applyLocked(stored: Character, src: Rec): Character {
   const out: Character = structuredClone(stored);
   if (src.spellSlots !== undefined) {
@@ -234,12 +348,27 @@ function applyLocked(stored: Character, src: Rec): Character {
       if (inc && inc.prepared !== undefined) sp.prepared = bool(inc.prepared);
     }
   }
+  if (src.inventory !== undefined) {
+    if (!Array.isArray(src.inventory)) throw new Invalid();
+    checkLength(src.inventory, INVENTORY_MAX, stored.inventory);
+    const items = byId(src.inventory.map(rec));
+    for (const it of out.inventory ?? []) {
+      const inc = items.get(it.id);
+      if (!inc) continue;
+      if (inc.equipped !== undefined) it.equipped = bool(inc.equipped);
+      if (inc.qty !== undefined) {
+        const qty = num(inc.qty, 0, QTY_MAX);
+        if (qty < it.qty) it.qty = qty;
+      }
+    }
+  }
   return out;
 }
 
 function applyUnlocked(stored: Character, src: Rec): Character {
   const valid = pick(src, SHEET_RULES, stored);
   const merged = mergeNested(stored as unknown as Rec, valid) as unknown as Character;
+  for (const key of REPLACED_KEYS) if (key in valid) (merged as unknown as Rec)[key] = valid[key];
   // Espaço gasto nunca passa do total (o jogador pode baixar o total abaixo do gasto)
   for (const level of SLOT_LEVELS) {
     const slot = merged.spellSlots[Number(level) as keyof Character['spellSlots']];

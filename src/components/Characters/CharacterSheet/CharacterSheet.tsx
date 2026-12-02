@@ -10,7 +10,7 @@ import {
 import { rollDice, rollModifier, type DiceResult } from '../../../utils/dice';
 import { loadAvatars, type AvatarEntry } from '../../../utils/avatarStorage';
 import { isValidPin, generatePin } from '../../../session/pin';
-import { useContent } from '../../../rules/useContent';
+import { useContent, useContentStatus } from '../../../rules/useContent';
 import type { Content } from '../../../rules/content';
 import { sameJson } from '../../../session/sameJson';
 import { applyBuild, computeDerived, readOverrideField } from '../../../rules/engine';
@@ -23,14 +23,16 @@ import { AdjustDialog, AlertsBanner } from './AlertsBanner';
 import { BuildPanel } from './BuildPanel';
 import { TabHabilidades } from './TabHabilidades';
 import { AttackList } from './AttackList';
+import { CONTENT_UNAVAILABLE, TabEquipamento } from './TabEquipamento';
 import { clamp, limitAttrs, MASTER_BOUNDS, PLAYER_BOUNDS, type TabProps } from './sheetShared';
 import styles from './CharacterSheet.module.css';
 
-type SheetTab = 'basico' | 'combate' | 'pericias' | 'magias' | 'recursos' | 'notas';
+type SheetTab = 'basico' | 'combate' | 'equipamento' | 'pericias' | 'magias' | 'recursos' | 'notas';
 
 const SHEET_TABS: { id: SheetTab; label: string; icon: string }[] = [
   { id: 'basico',    label: 'Básico',    icon: '👤' },
   { id: 'combate',   label: 'Combate',   icon: '⚔️' },
+  { id: 'equipamento', label: 'Equipamento', icon: '🎒' },
   { id: 'pericias',  label: 'Perícias',  icon: '🎯' },
   { id: 'magias',    label: 'Magias',    icon: '✨' },
   { id: 'recursos',  label: 'Habilidades', icon: '⚡' },
@@ -220,6 +222,7 @@ export function CharacterSheet({ character: char, onChange, onBack, mode = 'mast
       <div className={styles.tabContent}>
         {tab === 'basico'   && <TabBasico {...tabProps} />}
         {tab === 'combate'  && <TabCombate {...tabProps} roll={roll} />}
+        {tab === 'equipamento' && <TabEquipamento {...tabProps} />}
         {tab === 'pericias' && <TabPericias {...tabProps} roll={roll} />}
         {tab === 'magias'   && <TabMagias {...tabProps} />}
         {tab === 'recursos' && <TabHabilidades {...tabProps} />}
@@ -319,6 +322,7 @@ function legacyText(choice: string | null, text: string): boolean {
 
 function TabBasico({ char, update, updateBuild, player, bounds, content }: TabProps) {
   const build = char.build;
+  const contentState = useContentStatus(content);
   const interactive = Boolean(build && content);
   const show = {
     race: !interactive || legacyText(build?.raceId ?? null, char.race),
@@ -348,7 +352,9 @@ function TabBasico({ char, update, updateBuild, player, bounds, content }: TabPr
         </div>
       </div>
 
-      {build && !content && <p className={styles.loadingContent}>Carregando conteúdo do livro…</p>}
+      {build && !content && (
+        <p className={styles.loadingContent}>{contentState === 'unavailable' ? CONTENT_UNAVAILABLE : 'Carregando conteúdo do livro…'}</p>
+      )}
       {build && content && (
         <BuildPanel char={char} build={build} content={content} update={update} updateBuild={updateBuild}
           bounds={{ level: bounds.level, ability: bounds.ability }} />

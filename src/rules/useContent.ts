@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { buildContent, emptyContent, type Content, type ContentData } from './content';
-import { pickCustomLibrary } from './contentSource';
+import { emptyContent, type Content, type ContentData } from './content';
+import { contentFor } from './contentCache';
+import { contentStatus, pickCustomLibrary, type ContentStatus } from './contentSource';
 import { loadSrdContent } from '../data/srd';
 import { useSessionStore } from '../store/sessionContext';
 import { useOptionalWorldStore } from '../store/worldContext';
@@ -15,17 +16,6 @@ import { onCustomContentChanged } from '../utils/customContentEvents';
 let srdLoaded: ContentData | null = null;
 const NO_CUSTOM = emptyContent();
 const RETRY_MS = 5000;
-
-// Mesma identidade para quem usa o mesmo par SRD + biblioteca (várias telas, um só Map)
-const built = new WeakMap<ContentData, { srd: ContentData; content: Content }>();
-
-function contentFor(srd: ContentData, custom: ContentData): Content {
-  const hit = built.get(custom);
-  if (hit && hit.srd === srd) return hit.content;
-  const content = buildContent(srd, custom);
-  built.set(custom, { srd, content });
-  return content;
-}
 
 function useSrd(): ContentData | null {
   const [srd, setSrd] = useState<ContentData | null>(srdLoaded);
@@ -91,4 +81,15 @@ export function useContent(): Content | null {
   const master = useMasterLibrary(world?.activeWorldId ?? null, !isGuest);
   const custom = pickCustomLibrary({ isGuest, master, guest: session.customContent });
   return useMemo(() => (srd && custom ? contentFor(srd, custom) : null), [srd, custom]);
+}
+
+// Para as telas que trocam o seletor por um aviso quando o conteúdo do mestre não veio
+export function useContentStatus(content: Content | null): ContentStatus {
+  const { session } = useSessionStore();
+  return contentStatus({
+    isGuest: session.role === 'guest',
+    hasContent: content !== null,
+    hasSheet: session.mySheet !== null,
+    guestLibrary: session.customContent,
+  });
 }

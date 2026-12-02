@@ -1,14 +1,24 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSessionStore } from '../../../store/sessionContext';
 import {
   ABILITIES, ABILITY_LABELS, ABILITY_SHORT, SKILL_LIST, CONDITION_LABELS, CONDITION_DESCRIPTIONS,
   abilityMod, formatMod, createBlankSpell, type Ability5e, type Skill5e, type SpellSlotLevel, type Spell, type Condition5e,
+  type Attack, type Character, type OverrideKey,
 } from '../../../types/character';
-import type { AssignedCharacter } from '../../../types/session';
 import type { PlayerSheet } from '../../../session/playerSheet';
 import { spellCastRolls, freeSlotLevels } from '../../../session/spellCast';
 import { SHEET_LOCKED_NOTICE } from '../../../session/sheetSync';
 import { SpellCardView } from '../../Characters/SpellCard/SpellCard';
+import { AlertsBanner } from '../../Characters/CharacterSheet/AlertsBanner';
+import { CONTENT_UNAVAILABLE } from '../../Characters/CharacterSheet/TabEquipamento';
+import { useContent, useContentStatus } from '../../../rules/useContent';
+import { getItem } from '../../../rules/content';
+import { applyBuild } from '../../../rules/engine';
+import { keep, recalc, sheetAlerts } from '../../../rules/overrides';
+import {
+  canEquip, decreaseQty, equipmentWarnings, formatKg, inventoryWeightKg, itemCategoryLabel, itemSummary, setEquipped,
+} from '../../../rules/inventory';
+import { toEditableCharacter, applyEditorChange } from '../../../session/sheetAdapter';
 import { initials, CollapsibleSection, DiceRoller } from './parts';
 import { SheetEditor } from './SheetEditor';
 import { useIsMobile } from './useIsMobile';
@@ -49,6 +59,10 @@ export function PlayerSheetView() {
   const [casting, setCasting] = useState<string | null>(null);
   const [castLevel, setCastLevel] = useState(1);
   const [castRitual, setCastRitual] = useState(false);
+  const content = useContent();
+  const contentState = useContentStatus(content);
+  const editable = useMemo(() => (sheet ? toEditableCharacter(sheet) : null), [sheet]);
+  const alerts = useMemo(() => (editable && content ? sheetAlerts(editable, content) : []), [editable, content]);
 
   // O mestre travou a ficha com o editor aberto: fecha e avisa. O store só avisa quando descarta uma edição;
   // sem nada perdido, o editor sumiria sem explicação
@@ -88,13 +102,32 @@ export function PlayerSheetView() {
 
   // Bônus não numérico (ex: "FOR+prof") não vira dado; dano vazio ou inválido não rola.
   // O anúncio no Log não leva números — eles aparecem em Rolagens.
-  function rollAttack(attack: AssignedCharacter['attacks'][number]) {
+  function rollAttack(attack: Pick<Attack, 'name' | 'bonus' | 'damage'>) {
     sendPlayerAction(`usou ${attack.name}`);
     rollDice(`1d20${signedBonus(attack.bonus)}`, `${attack.name} — ataque`);
     if (attack.damage.trim()) rollDice(attack.damage.trim(), `${attack.name} — dano`);
   }
 
   const announceUse = (name: string) => sendPlayerAction(`usou ${name}`);
+
+  // Edição pela ficha (vale travada para equipar e gastar item): a calculadora roda aqui quando o conteúdo
+  // está pronto, para CA e ataques mudarem na hora; o host recalcula de novo ao gravar
+  function editChar(fn: (c: Character) => Character) {
+    if (!sheet || !editable) return;
+    const next = fn(editable);
+    editMySheet(applyEditorChange(sheet, content && next.build ? applyBuild(next, content) : next));
+  }
+
+  function resolveAlert(key: OverrideKey, action: 'recalc' | 'keep') {
+    if (!content) return;
+    editChar(c => (action === 'recalc' ? recalc(c, key, content) : keep(c, key, content)));
+  }
+
+  // A cópia local já recalculada (ao equipar) vale mais que o resumo do mestre, que chega depois
+  const attacks = sheet?.attacks ?? summary.attacks;
+  const armorClass = sheet?.armorClass ?? summary.armorClass;
+  const inventory = sheet?.inventory ?? [];
+  const warnings = editable ? equipmentWarnings(editable, content) : [];
 
   const spells = sheet?.spells ?? summary.spells.map(s => ({
     ...createBlankSpell(), ...s, castingTime: '', components: '', duration: '', concentration: false, ritual: false,
@@ -219,6 +252,9 @@ export function PlayerSheetView() {
               <button type="button" className={styles.noticeClose} aria-label="Fechar aviso" onClick={dismissSheetNotice}>✕</button>
             </div>
           )}
+          <AlertsBanner alerts={alerts} readOnly={!unlocked || !content}
+            onGoTo={() => { setLockedWhileEditing(false); setEditing(true); }}
+            onRecalc={key => resolveAlert(key, 'recalc')} onKeep={key => resolveAlert(key, 'keep')} />
           {editorOpen && !isMobile && editor}
         </>
       )}
@@ -229,7 +265,7 @@ export function PlayerSheetView() {
       </div>
 
       <section className={shell.statGrid}>
-        <div><span>CA</span><strong>{summary.armorClass}</strong></div>
+        <div><span>CA</span><strong>{armorClass}</strong></div>
         <button type="button" title="Rolar iniciativa" onClick={() => rollCheck('Iniciativa', summary.initiative)}>
           <span>Iniciativa</span><strong>{formatMod(summary.initiative)}</strong>
         </button>
@@ -299,9 +335,9 @@ export function PlayerSheetView() {
       )}
 
       <CollapsibleSection title="⚔️ Ataques">
-        {summary.attacks.length === 0 ? <p className={shell.muted}>Nenhum ataque cadastrado.</p> : (
+        {attacks.length === 0 ? <p className={shell.muted}>Nenhum ataque cadastrado.</p> : (
           <div className={shell.rows}>
-            {summary.attacks.map(attack => (
+            {attacks.map(attack => (
               <div key={attack.id} className={shell.row}>
                 <div className={shell.rowInfo}>
                   <strong>{attack.name}</strong>
@@ -313,6 +349,52 @@ export function PlayerSheetView() {
           </div>
         )}
       </CollapsibleSection>
+
+      {sheet && (
+        <CollapsibleSection title="🎒 Equipamento">
+          {warnings.length > 0 && (
+            <ul className={styles.warnings} role="status">
+              {warnings.map(w => <li key={w}>⚠️ {w}</li>)}
+            </ul>
+          )}
+          {contentState === 'unavailable' && <p className={styles.unavailable} role="status">{CONTENT_UNAVAILABLE}</p>}
+          {inventory.length === 0 ? <p className={shell.muted}>Nenhum item.</p> : (
+            <div className={shell.rows}>
+              {inventory.map(entry => {
+                const item = content ? getItem(content, entry.itemId) : undefined;
+                const equippable = item ? canEquip(item) : !content && entry.itemId !== null;
+                const meta = [item ? itemCategoryLabel(item.category) : '', item ? itemSummary(item) : '',
+                  entry.attuned ? '🔗 sintonizado' : ''].filter(Boolean).join(' · ');
+                return (
+                  <div key={entry.id} className={`${shell.row} ${styles.equipRow}`}>
+                    <div className={shell.rowInfo}>
+                      <strong>{entry.equipped ? '✓ ' : ''}{entry.name}</strong>
+                      {meta && <span>{meta}</span>}
+                      {entry.notes.trim() && <span>{entry.notes}</span>}
+                    </div>
+                    <div className={styles.stepper}>
+                      <button type="button" className={`btn btn-sm ${styles.actionBtn}`} aria-label={`Gastar um(a) ${entry.name}`}
+                        disabled={entry.qty <= 0} onClick={() => editChar(c => decreaseQty(c, entry.id))}>−</button>
+                      <span className={styles.stepValue} aria-live="polite">{entry.qty}</span>
+                    </div>
+                    {equippable && (
+                      <button type="button" className={`btn btn-sm ${styles.equipBtn} ${entry.equipped ? styles.equipOn : ''}`}
+                        aria-pressed={entry.equipped}
+                        onClick={() => editChar(c => setEquipped(c, entry.id, !entry.equipped, content))}>
+                        {entry.equipped ? '✓ Equipado' : 'Equipar'}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <p className={styles.equipTotals}>
+            Peso total: {formatKg(inventoryWeightKg(inventory, content))}
+            {' · '}{(['pc', 'pp', 'pe', 'po', 'pl'] as const).map(k => `${sheet.coins[k]} ${k}`).join(' · ')}
+          </p>
+        </CollapsibleSection>
+      )}
 
       {(spells.length > 0 || slots.length > 0) && (
         <CollapsibleSection title="✨ Magias">

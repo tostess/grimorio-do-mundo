@@ -31,6 +31,8 @@ import { toAssignedCharacter } from '../utils/assignedCharacter';
 import { createPinGuard } from '../session/pin';
 import { buildRoster, decideJoin, createSerialQueue } from '../session/join';
 import { applyPlayerSheetUpdate, playerSheetDiffers } from '../session/sheetPolicy';
+import { applyBuild } from '../rules/engine';
+import { loadMasterContent } from '../rules/masterContent';
 import { newSheetEpoch, sheetVersionOf, shouldSendAvatar } from '../session/sheetVersion';
 import {
   INITIAL_SHEET_SYNC, sheetOnRemote, sheetOnEdit, sheetTakeSend, sheetOnSaved, sheetOnReconnect, sheetOnLock,
@@ -742,6 +744,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // Edição feita sobre uma versão velha: o mestre prevalece, o celular volta à guardada
       if (msg.baseVersion !== current) { await resendStored(); return; }
       const unlocked = sheetUnlockedRef.current[characterId] ?? false;
+      // Conteúdo do livro para recalcular (CA e ataques do que foi equipado). Sem ele, a calculadora
+      // não roda: com conteúdo parcial ela apagaria os itens automáticos. O celular já recalculou antes de mandar.
+      const content = await loadMasterContent(worldId);
       let stale = false;
       let invalid = false;
       const saved = await patchCharacterDB(characterId, stored => {
@@ -749,8 +754,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         // O mestre gravou enquanto este pedido esperava a fila (a versão já mudou)
         if (versionNow() !== current) { stale = true; return null; }
         const next = applyPlayerSheetUpdate(stored, msg.sheet, unlocked);
-        if (!next) invalid = true;
-        return next;
+        if (!next) { invalid = true; return null; }
+        return content && next.build ? applyBuild(next, content) : next;
       });
       if (!saved) {
         if (stale) await resendStored();

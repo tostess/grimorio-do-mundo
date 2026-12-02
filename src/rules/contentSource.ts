@@ -11,3 +11,18 @@ export function pickCustomLibrary(input: {
 }): ContentData | null {
   return input.isGuest ? input.guest : input.master;
 }
+
+export type ContentStatus = 'ready' | 'loading' | 'unavailable';
+
+// Pronto, carregando, ou indisponível. O host manda a biblioteca antes da ficha (canal ordenado): se a
+// ficha do jogador já chegou e a biblioteca não, ela veio inválida e foi descartada — não vai chegar.
+export function contentStatus(input: {
+  isGuest: boolean;
+  hasContent: boolean;
+  hasSheet: boolean;
+  guestLibrary: ContentData | null;
+}): ContentStatus {
+  if (input.hasContent) return 'ready';
+  if (input.isGuest && input.hasSheet && input.guestLibrary === null) return 'unavailable';
+  return 'loading';
+}

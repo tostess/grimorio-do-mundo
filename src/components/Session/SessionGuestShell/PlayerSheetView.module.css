@@ -399,3 +399,42 @@
   font-size: 0.9rem;
   color: var(--gold-light);
 }
+
+/* ── Equipamento ─────────────────────────────────────────────────────────── */
+
+.equipRow { flex-wrap: wrap; }
+.equipRow > :first-child { flex: 1 1 140px; }
+
+.equipBtn {
+  min-height: 40px;
+  border-color: var(--border-gold);
+  color: var(--gold);
+}
+
+.equipOn { background: var(--gold-dark); border-color: var(--gold); color: var(--bg); }
+
+.equipTotals { margin: 0.4rem 0 0; font-size: 0.8rem; color: var(--text-muted); overflow-wrap: anywhere; }
+
+.warnings {
+  list-style: none;
+  margin: 0 0 0.5rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--gold-dark);
+  border-radius: 6px;
+  background: rgba(201, 168, 76, 0.08);
+  color: var(--gold-light);
+  font-size: 0.8rem;
+}
+
+.unavailable {
+  margin: 0 0 0.5rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--red);
+  border-radius: 6px;
+  color: #e8a0a0;
+  font-size: 0.8rem;
+}
+
+@media (max-width: 767px) {
+  .equipRow .actionBtn, .equipBtn { min-height: 44px; min-width: 44px; font-size: 16px; }
+}

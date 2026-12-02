@@ -48,10 +48,12 @@ interface BannerProps {
   onGoTo: (key: OverrideKey) => void;
   onRecalc: (key: OverrideKey) => void;
   onKeep: (key: OverrideKey) => void;
+  // Só informa (ficha travada do jogador): sem links nem revisão
+  readOnly?: boolean;
 }
 
 // Faixa no topo da ficha: campos ajustados à mão cujo cálculo mudou (❗)
-export function AlertsBanner({ alerts, onGoTo, onRecalc, onKeep }: BannerProps) {
+export function AlertsBanner({ alerts, onGoTo, onRecalc, onKeep, readOnly = false }: BannerProps) {
   const [reviewing, setReviewing] = useState(false);
   // A faixa some sem desmontar (retorna null): sem isso, o próximo ❗ reabriria a revisão sozinho
   useEffect(() => { if (alerts.length === 0) setReviewing(false); }, [alerts.length]);
@@ -68,12 +70,14 @@ export function AlertsBanner({ alerts, onGoTo, onRecalc, onKeep }: BannerProps) 
         {alerts.map((a, i) => (
           <span key={a.key}>
             {i > 0 && ', '}
-            <button type="button" className={styles.link} onClick={() => onGoTo(a.key)}>{a.label}</button>
+            {readOnly
+              ? a.label
+              : <button type="button" className={styles.link} onClick={() => onGoTo(a.key)}>{a.label}</button>}
           </span>
         ))}
       </span>
-      <button type="button" className={styles.reviewBtn} onClick={() => setReviewing(true)}>Revisar todos</button>
-      {reviewing && (
+      {!readOnly && <button type="button" className={styles.reviewBtn} onClick={() => setReviewing(true)}>Revisar todos</button>}
+      {reviewing && !readOnly && (
         <Dialog title="Revisar valores ajustados" onClose={() => setReviewing(false)}>
           {alerts.map(a => (
             <AdjustChoice key={a.key} label={a.label} auto={a.auto} current={a.current}
