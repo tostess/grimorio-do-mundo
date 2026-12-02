@@ -11,6 +11,7 @@ import { rollDice, rollModifier, type DiceResult } from '../../../utils/dice';
 import { loadAvatars, type AvatarEntry } from '../../../utils/avatarStorage';
 import { isValidPin, generatePin } from '../../../session/pin';
 import { SpellCardView, SpellEditor } from '../SpellCard/SpellCard';
+import { SpellCompendium } from '../SpellCompendium/SpellCompendium';
 import styles from './CharacterSheet.module.css';
 
 type SheetTab = 'basico' | 'combate' | 'pericias' | 'magias' | 'recursos' | 'notas';
@@ -580,10 +581,13 @@ function TabMagias({ char, update }: { char: Character; update: (p: Partial<Char
     });
   }
 
-  function addSpell() {
+  const [compendiumOpen, setCompendiumOpen] = useState(false);
+
+  function addBlankSpell() {
     const sp = createBlankSpell();
     update({ spells: [...char.spells, sp] });
     setSpellView(sp.id, 'edit');
+    setCompendiumOpen(false);
   }
 
   function updateSpell(id: string, patch: Partial<Spell>) {
@@ -654,8 +658,14 @@ function TabMagias({ char, update }: { char: Character; update: (p: Partial<Char
       <div className={styles.section}>
         <div className={styles.sectionHeader}>
           <h4 className={styles.sectionTitle}>Lista de Magias</h4>
-          <button className={styles.addBtn} onClick={addSpell}>+ Adicionar</button>
+          <button className={styles.addBtn} onClick={() => setCompendiumOpen(true)}>+ Adicionar</button>
         </div>
+        {compendiumOpen && (
+          <SpellCompendium owned={char.spells}
+            onAdd={sp => update({ spells: [...char.spells, sp] })}
+            onAddBlank={addBlankSpell}
+            onClose={() => setCompendiumOpen(false)} />
+        )}
         {char.spells.length === 0 && <p className={styles.empty}>Nenhuma magia cadastrada.</p>}
         {spellsByLevel.map(({ lv, spells }) => (
           spells.length === 0 ? null : (

@@ -3,6 +3,7 @@ import type {
 } from '../types/character';
 import { defaultSkills, defaultSavingThrows, defaultSpellSlots } from '../types/character';
 import { DEMO_WORLD_ID } from './demoWorld';
+import { normalizeSpellName, type SrdSpell } from './srdSpells';
 
 function skillsFrom(entries: Array<[Skill5e, boolean?]>): CharacterSkills {
   const skills = defaultSkills();
@@ -49,6 +50,14 @@ function feature(name: string, source: Feature['source'], description: string): 
   return { id: `ft-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, name, source, description };
 }
 
+// Magia do demo com o mesmo nome (sem acento) de uma do compêndio recebe os campos dele; id e prepared ficam
+function applySrd(spells: Spell[], srd: Map<string, SrdSpell>): Spell[] {
+  return spells.map(sp => {
+    const hit = srd.get(normalizeSpellName(sp.name));
+    return hit ? { ...hit, classes: [...hit.classes], id: sp.id, prepared: sp.prepared } : sp;
+  });
+}
+
 const now = () => new Date().toISOString();
 
 function baseChar(overrides: Partial<Character> & Pick<Character, 'id' | 'playerName' | 'name'>): Character {
@@ -72,8 +81,9 @@ function baseChar(overrides: Partial<Character> & Pick<Character, 'id' | 'player
 }
 
 /** As 8 fichas do mundo-demo Vháleth: 5 PCs + 3 NPCs-chave (Fase 12 — onboarding). */
-export function createDemoCharacters(): Character[] {
-  return [
+export function createDemoCharacters(srdSpells: SrdSpell[] = []): Character[] {
+  const srd = new Map(srdSpells.map(s => [normalizeSpellName(s.name), s]));
+  const chars: Character[] = [
     baseChar({
       id: 'vhaleth-pc-alaric', pin: '1111', playerName: 'Jogador 1', name: 'Ser Alaric Vharen',
       race: 'Humano', class: 'Guerreiro', subclass: 'Mestre de Batalha', level: 5, alignment: 'Leal e Bom',
@@ -87,11 +97,10 @@ export function createDemoCharacters(): Character[] {
       ],
       classResources: [
         resource('Dados de Superioridade (d8)', 4, 4, 'short', 'Gaste um dado em uma manobra e some o resultado ao dano ou ao efeito dela.'),
-        resource('Retomar Fôlego', 1, 1, 'short', 'Recupera pontos de vida como ação bônus.'),
+        resource('Retomar Fôlego', 1, 1, 'short',
+          'Uma vez por descanso, como ação bônus, recupera pontos de vida com um dado somado ao nível.'),
       ],
       features: [
-        feature('Retomar o Fôlego', 'Classe',
-          'Uma vez por descanso, como ação bônus, recupera pontos de vida com um dado somado ao nível.'),
         feature('Surto de Ação', 'Classe',
           'Por um instante, ganha uma ação extra no próprio turno. Só se renova após descansar.'),
         feature('Manobras de Batalha', 'Classe',
@@ -160,10 +169,8 @@ export function createDemoCharacters(): Character[] {
         spell('Imobilizar Pessoa', 2, 'Encantamento', { concentration: true }),
         spell('Medo', 3, 'Ilusão', { concentration: true }),
       ],
-      classResources: [resource('Inspiração de Bardo (d8)', 3, 3, 'short', 'Entregue o dado a um aliado a até 18 m; ele soma o resultado a uma jogada.')],
+      classResources: [resource('Inspiração de Bardo (d8)', 3, 3, 'short', 'Entregue o dado a um aliado a até 18 m; ele soma o resultado a um teste, ataque ou salvaguarda.')],
       features: [
-        feature('Inspiração de Bardo', 'Classe',
-          'Concede a um aliado um dado extra para somar a um teste, ataque ou salvaguarda.'),
         feature('Canção de Descanso', 'Classe',
           'Durante um descanso curto, a música faz os aliados recuperarem mais pontos de vida.'),
         feature('Versátil em Tudo', 'Classe',
@@ -194,8 +201,8 @@ export function createDemoCharacters(): Character[] {
       spells: [
         spell('Comando', 1, 'Encantamento'),
         spell('Escudo da Fé', 1, 'Abjuração', { concentration: true }),
-        spell('Detectar o Mal e o Bem', 1, 'Adivinhação', { concentration: true }),
-        spell('Ajuda', 2, 'Abjuração'),
+        spell('Detectar o Bem e o Mal', 1, 'Adivinhação', { concentration: true }),
+        spell('Auxílio', 2, 'Abjuração'),
         spell('Restauração Menor', 2, 'Abjuração'),
       ],
       classResources: [
@@ -207,8 +214,8 @@ export function createDemoCharacters(): Character[] {
           'Percebe a presença de celestiais, ínferos e mortos-vivos próximos.'),
         feature('Punição Divina', 'Classe',
           'Gasta um espaço de magia ao acertar um ataque para causar dano radiante extra.'),
-        feature('Aura de Proteção', 'Classe',
-          'Ela e os aliados próximos somam o modificador de Carisma às salvaguardas.'),
+        feature('Saúde Divina', 'Classe',
+          'A magia divina a protege: ela não adoece e é imune a doenças comuns.'),
       ],
       personality: 'Honrada, direta, protetora.',
       ideals: 'O reino acima da casa.',
@@ -234,11 +241,11 @@ export function createDemoCharacters(): Character[] {
         spell('Raio de Gelo', 0, 'Evocação'),
         spell('Sopro Gélido (reflavor)', 0, 'Evocação'),
         spell('Luz', 0, 'Evocação'),
-        spell('Escudo', 1, 'Abjuração'),
+        spell('Escudo Arcano', 1, 'Abjuração'),
         spell('Mísseis Mágicos', 1, 'Evocação'),
         spell('Sono', 1, 'Encantamento'),
         spell('Névoa Fria (reflavor)', 2, 'Conjuração', { concentration: true }),
-        spell('Raio de Enfraquecimento', 2, 'Necromancia', { concentration: true }),
+        spell('Raio do Enfraquecimento', 2, 'Necromancia', { concentration: true }),
         spell('Contramágica', 3, 'Abjuração'),
         spell('Lança de Gelo (reflavor)', 3, 'Evocação'),
       ],
@@ -296,4 +303,5 @@ export function createDemoCharacters(): Character[] {
       notes: 'Assinatura autoral: rouba memória, não só congela. Boss ideal da sessão-demo. Resist.: frio, necrótico. Imune: enfeitiçado/exausto/amedrontado.',
     }),
   ];
+  return chars.map(c => ({ ...c, spells: applySrd(c.spells, srd) }));
 }

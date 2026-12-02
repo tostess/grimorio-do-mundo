@@ -4,6 +4,7 @@ import { importState, saveWorldState } from '../../utils/storage';
 import { saveWorldStateDB, upsertCharacterDB } from '../../utils/storageDB';
 import { createDemoWorldState, DEMO_WORLD_ID, DEMO_WORLD_NAME } from '../../data/demoWorld';
 import { createDemoCharacters } from '../../data/demoCharacters';
+import { loadSrdSpells } from '../../data/srdSpells';
 import type { WorldMeta } from '../../types';
 import styles from './WorldSelector.module.css';
 
@@ -121,7 +122,8 @@ export function WorldSelector({ onClose }: SelectorProps = {}) {
       };
       registerWorld(meta);
       await saveWorldStateDB(DEMO_WORLD_ID, state);
-      for (const char of createDemoCharacters()) {
+      const srdSpells = await loadSrdSpells();
+      for (const char of createDemoCharacters(srdSpells)) {
         await upsertCharacterDB(char);
       }
       select(DEMO_WORLD_ID);
