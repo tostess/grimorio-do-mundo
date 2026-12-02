@@ -118,6 +118,7 @@ export function RollsFeed() {
                   <span className={styles.rollWho}>{entry.playerName}</span>
                   <span className={styles.logTime}>{time(entry.timestamp)}</span>
                 </span>
+                {entry.diceLabel && <span className={styles.rollLabel}>{entry.diceLabel}</span>}
                 {entry.diceNotation && <span className={styles.rollNotation}>{formatNotation(entry.diceNotation)}</span>}
                 {entry.diceBreakdown && <span className={styles.rollBreakdown}>{entry.diceBreakdown}</span>}
               </span>

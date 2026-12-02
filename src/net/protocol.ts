@@ -23,7 +23,7 @@ export type SessionMessage =
   | { type: 'PEER_LEFT'; peerId: string }
   | { type: 'PLAYER_READY'; peerId: string; ready: boolean }
   | { type: 'ASSIGN_CHARACTER'; peerId: string; characterId: string | null; character: SessionSnapshot['assignedCharacters'][string] | null }
-  | { type: 'DICE_ROLL'; peerId: string; playerName: string; notation: string; total: number; rolls: number[]; breakdown: string }
+  | { type: 'DICE_ROLL'; peerId: string; playerName: string; notation: string; total: number; rolls: number[]; breakdown: string; label?: string }
   | { type: 'PLAYER_INTENT'; peerId: string; intent: { kind: string; payload: unknown } }
   | { type: 'INITIATIVE_UPDATE'; entries: InitiativeEntry[] }
   | { type: 'HP_UPDATE'; targetId: string; hp: number }

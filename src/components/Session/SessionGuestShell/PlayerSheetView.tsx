@@ -55,17 +55,14 @@ export function PlayerSheetView() {
   const hpPercent = hpMax > 0 ? Math.max(0, Math.min(100, (hpCurrent / hpMax) * 100)) : 0;
   const avatar = sheet?.avatarDataUrl ?? summary.avatarDataUrl;
 
-  function rollAndAnnounce(label: string, mod: number) {
-    const result = rollDice(`1d20${formatMod(mod)}`);
-    if (result) sendPlayerAction(`teste de ${label} — ${formatMod(mod)}: ${result.total} (${result.breakdown})`);
-  }
+  const rollCheck = (label: string, mod: number) => rollDice(`1d20${formatMod(mod)}`, label);
 
-  // Bônus não numérico (ex: "FOR+prof") não vira dado — cai para o anúncio simples, sem forjar resultado
-  function announceAttack(attack: AssignedCharacter['attacks'][number]) {
-    const result = rollDice(`1d20${signedBonus(attack.bonus)}`);
-    sendPlayerAction(result
-      ? `usou ${attack.name} — rolou ${signedBonus(attack.bonus)}: ${result.total} (${result.breakdown})`
-      : `usou ${attack.name}`);
+  // Bônus não numérico (ex: "FOR+prof") não vira dado; dano vazio ou inválido não rola.
+  // O anúncio no Log não leva números — eles aparecem em Rolagens.
+  function rollAttack(attack: AssignedCharacter['attacks'][number]) {
+    sendPlayerAction(`usou ${attack.name}`);
+    rollDice(`1d20${signedBonus(attack.bonus)}`, `${attack.name} — ataque`);
+    if (attack.damage.trim()) rollDice(attack.damage.trim(), `${attack.name} — dano`);
   }
 
   const announceUse = (name: string) => sendPlayerAction(`usou ${name}`);
@@ -105,7 +102,9 @@ export function PlayerSheetView() {
 
       <section className={shell.statGrid}>
         <div><span>CA</span><strong>{summary.armorClass}</strong></div>
-        <div><span>Iniciativa</span><strong>{formatMod(summary.initiative)}</strong></div>
+        <button type="button" title="Rolar iniciativa" onClick={() => rollCheck('Iniciativa', summary.initiative)}>
+          <span>Iniciativa</span><strong>{formatMod(summary.initiative)}</strong>
+        </button>
         <div><span>Velocidade</span><strong>{summary.speed} ft</strong></div>
         <div><span>Proficiência</span><strong>{sheet ? formatMod(sheet.proficiencyBonus) : '—'}</strong></div>
       </section>
@@ -129,7 +128,7 @@ export function PlayerSheetView() {
             {ABILITIES.map(ab => {
               const mod = abilityMod(sheet.abilities[ab]);
               return (
-                <button key={ab} className={styles.ability} onClick={() => rollAndAnnounce(ABILITY_LABELS[ab], mod)}
+                <button key={ab} className={styles.ability} onClick={() => rollCheck(`Teste de ${ABILITY_LABELS[ab]}`, mod)}
                   title={`Rolar teste de ${ABILITY_LABELS[ab]}`}>
                   <span className={styles.abilityShort}>{ABILITY_SHORT[ab]}</span>
                   <strong className={styles.abilityMod}>{formatMod(mod)}</strong>
@@ -146,7 +145,7 @@ export function PlayerSheetView() {
           <ul className={styles.skillList}>
             {ABILITIES.map(ab => (
               <li key={`save-${ab}`}>
-                <button className={styles.skillRow} onClick={() => rollAndAnnounce(`resistência de ${ABILITY_LABELS[ab]}`, saveBonus(sheet, ab))}>
+                <button className={styles.skillRow} onClick={() => rollCheck(`Resistência de ${ABILITY_LABELS[ab]}`, saveBonus(sheet, ab))}>
                   <span className={sheet.savingThrows[ab] ? styles.profOn : styles.profOff} aria-label={sheet.savingThrows[ab] ? 'proficiente' : 'sem proficiência'} />
                   <span className={styles.skillName}>Resistência · {ABILITY_LABELS[ab]}</span>
                   <strong>{formatMod(saveBonus(sheet, ab))}</strong>
@@ -158,7 +157,7 @@ export function PlayerSheetView() {
               const bonus = skillBonus(sheet, sk.id, sk.ability);
               return (
                 <li key={sk.id}>
-                  <button className={styles.skillRow} onClick={() => rollAndAnnounce(sk.label, bonus)}>
+                  <button className={styles.skillRow} onClick={() => rollCheck(sk.label, bonus)}>
                     <span className={entry?.expertise ? styles.profExpert : entry?.proficient ? styles.profOn : styles.profOff}
                       aria-label={entry?.expertise ? 'especialista' : entry?.proficient ? 'proficiente' : 'sem proficiência'} />
                     <span className={styles.skillName}>{sk.label} <small>({ABILITY_SHORT[sk.ability]})</small></span>
@@ -180,7 +179,7 @@ export function PlayerSheetView() {
                   <strong>{attack.name}</strong>
                   <span>{attack.bonus} · {attack.damage} {attack.damageType}{attack.range ? ` · ${attack.range}` : ''}</span>
                 </div>
-                <button className={`btn btn-sm ${styles.actionBtn}`} title="Rolar e anunciar" onClick={() => announceAttack(attack)}>⚔️</button>
+                <button className={`btn btn-sm ${styles.actionBtn}`} title="Rolar e anunciar" onClick={() => rollAttack(attack)}>⚔️</button>
               </div>
             ))}
           </div>

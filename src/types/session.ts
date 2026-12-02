@@ -99,6 +99,7 @@ export interface LogEntry {
   diceNotation?: string;
   diceTotal?: number;
   diceBreakdown?: string;
+  diceLabel?: string;
 }
 
 export interface SessionSnapshot {

@@ -319,14 +319,27 @@
 }
 
 .statGrid > div,
+.statGrid > button,
 .panel {
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 8px;
 }
 
-.statGrid > div {
+.statGrid > div,
+.statGrid > button {
   padding: 0.65rem;
+}
+
+.statGrid > button {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.statGrid > button:hover {
+  border-color: var(--border-gold);
 }
 
 .statGrid span,
@@ -629,6 +642,13 @@
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--text);
+}
+
+.rollLabel {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--gold-light);
+  overflow-wrap: anywhere;
 }
 
 .rollNotation {

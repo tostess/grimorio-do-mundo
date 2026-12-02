@@ -26,7 +26,7 @@ import { buildRoster, decideJoin } from '../session/join';
 import { acceptNotebookSave, notebookOnJoin, notebookOnEdit, notebookOnAck, type NotebookLocal } from '../session/notebook';
 import { pickSnapshot } from '../session/snapshot';
 import { stampSender } from '../session/sender';
-import { isValidDiceRoll } from '../session/diceRoll';
+import { isValidDiceRoll, diceLogText, diceLogExtra, MAX_ROLL_LABEL_LEN } from '../session/diceRoll';
 import { toPlayerSheet, type PlayerSheet } from '../session/playerSheet';
 import {
   loadCredentials, saveCredentials, clearCredentials, getDeviceId,
@@ -436,7 +436,7 @@ interface SessionContextType {
   closeSession: () => void;
   sendMessage: (msg: SessionMessage) => void;
   broadcastFromHost: (msg: SessionMessage, excludePeer?: string) => void;
-  rollDice: (notation: string) => DiceResult | null;
+  rollDice: (notation: string, label?: string) => DiceResult | null;
   sendChatMessage: (text: string) => void;
   sendPlayerAction: (text: string) => void;
   // Caderno do jogador (guest → host); rev volta no NOTEBOOK_SAVED
@@ -651,10 +651,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           hostRef.current?.broadcast(msg, from);
           const logType = msg.type === 'DICE_ROLL' ? 'dice' : msg.type === 'CHAT_MESSAGE' ? 'chat' : 'action';
           const logText = msg.type === 'DICE_ROLL'
-            ? `${msg.playerName} rolou ${msg.notation}: ${msg.total} (${msg.breakdown})`
+            ? diceLogText(msg.playerName, msg.notation, msg.total, msg.breakdown, msg.label)
             : `${msg.playerName}: ${msg.text}`;
           const diceExtra = msg.type === 'DICE_ROLL'
-            ? { diceNotation: msg.notation, diceTotal: msg.total, diceBreakdown: msg.breakdown }
+            ? diceLogExtra(msg.notation, msg.total, msg.breakdown, msg.label)
             : undefined;
           _addLog(msg.peerId, msg.playerName, logType, logText, diceExtra);
         }
@@ -935,8 +935,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         } else if (msg.type === 'DICE_ROLL' && isValidDiceRoll(msg)) {
           _addLog(
             msg.peerId, msg.playerName, 'dice',
-            `${msg.playerName} rolou ${msg.notation}: ${msg.total} (${msg.breakdown})`,
-            { diceNotation: msg.notation, diceTotal: msg.total, diceBreakdown: msg.breakdown },
+            diceLogText(msg.playerName, msg.notation, msg.total, msg.breakdown, msg.label),
+            diceLogExtra(msg.notation, msg.total, msg.breakdown, msg.label),
           );
         } else if (msg.type === 'CHAT_MESSAGE') {
           _addLog(msg.peerId, msg.playerName, 'chat', `${msg.playerName}: ${msg.text}`);
@@ -1193,7 +1193,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     hostRef.current?.broadcast(msg, excludePeer);
   }, []);
 
-  const rollDice = useCallback((notation: string): DiceResult | null => {
+  const rollDice = useCallback((notation: string, label?: string): DiceResult | null => {
     const result = parseDiceRoll(notation);
     if (!result) return null;
 
@@ -1201,6 +1201,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const peerId = cur.myPeerId ?? 'host';
     const playerName = cur.role === 'host' ? 'Mestre' : cur.myPlayerName;
 
+    const cleanLabel = label?.trim().slice(0, MAX_ROLL_LABEL_LEN) || undefined;
     const msg: SessionMessage = {
       type: 'DICE_ROLL',
       peerId,
@@ -1209,10 +1210,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       total: result.total,
       rolls: result.rolls,
       breakdown: result.breakdown,
+      ...(cleanLabel ? { label: cleanLabel } : {}),
     };
 
-    const logText = `${playerName} rolou ${result.notation}: ${result.total} (${result.breakdown})`;
-    const diceExtra = { diceNotation: result.notation, diceTotal: result.total, diceBreakdown: result.breakdown };
+    const logText = diceLogText(playerName, result.notation, result.total, result.breakdown, cleanLabel);
+    const diceExtra = diceLogExtra(result.notation, result.total, result.breakdown, cleanLabel);
 
     if (cur.role === 'host') {
       _addLog(peerId, playerName, 'dice', logText, diceExtra);
