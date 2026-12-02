@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { ContentData, ContentItem } from '../../src/rules/content.ts';
 import { buildContent, emptyContent, getClass, getFeature, getItem, getRace, getSubrace, getTrait } from '../../src/rules/content.ts';
-import { computeDerived } from '../../src/rules/engine.ts';
+import { applyBuild, computeDerived } from '../../src/rules/engine.ts';
 import { subclassLevel } from '../../src/rules/progression.ts';
 import { SKILL_LIST } from '../../src/types/character.ts';
 import { abilities, inv, makeChar } from '../rules/fixtures.ts';
@@ -250,7 +250,7 @@ test('a calculadora funciona com o SRD de verdade', () => {
   assert.ok(computeDerived(rogue, content).features.some(f => /3d6/.test(f.name)));
 });
 
-test('SRD: Estilo de Luta Defesa, Meio-elfo e nível da subclasse por classe', () => {
+test('SRD: Estilo de Luta (Defesa, Arquearia), Especialização, Meio-elfo e nível da subclasse', () => {
   const armored = { inventory: [inv('a', 'chain-mail')] };
   for (const [classId, featureId, optionId] of [
     ['fighter', 'fighter-fighting-style', 'fighter-fighting-style-defense'],
@@ -260,6 +260,15 @@ test('SRD: Estilo de Luta Defesa, Meio-elfo e nível da subclasse por classe', (
     const char = makeChar({ classId, featureChoices: { [featureId]: [optionId] } }, { level: 2, ...armored });
     assert.equal(computeDerived(char, content).values.armorClass, 17, classId);
   }
+  const rogue = applyBuild(makeChar({ classId: 'rogue', classSkills: ['stealth'],
+    featureChoices: { 'rogue-expertise-1': ['stealth', 'thieves-tools'] } }), content);
+  assert.equal(rogue.skills.stealth.expertise, true);
+  const bard = applyBuild(makeChar({ classId: 'bard', classSkills: ['arcana'],
+    featureChoices: { 'bard-expertise-1': ['arcana'] } }, { level: 3 }), content);
+  assert.equal(bard.skills.arcana.expertise, true);
+  const archer = makeChar({ classId: 'fighter', featureChoices: { 'fighter-fighting-style': ['fighter-fighting-style-archery'] } },
+    { inventory: [inv('b', 'longbow')] });
+  assert.equal(computeDerived(archer, content).attacks[0].bonus, '+4');
   const halfElf = makeChar({ raceId: 'half-elf', raceAbilityChoices: ['str', 'wis'] });
   const d = computeDerived(halfElf, content);
   assert.deepEqual([d.abilities.str, d.abilities.wis, d.abilities.cha], [11, 11, 12]);

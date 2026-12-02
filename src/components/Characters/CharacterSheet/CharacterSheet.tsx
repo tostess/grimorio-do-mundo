@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ABILITIES, ABILITY_LABELS, ABILITY_SHORT,
   SKILL_LIST, CONDITIONS, CONDITION_LABELS, CONDITION_DESCRIPTIONS,
@@ -11,6 +11,8 @@ import { rollDice, rollModifier, type DiceResult } from '../../../utils/dice';
 import { loadAvatars, type AvatarEntry } from '../../../utils/avatarStorage';
 import { isValidPin, generatePin } from '../../../session/pin';
 import { useContent } from '../../../rules/useContent';
+import type { Content } from '../../../rules/content';
+import { sameJson } from '../../../session/sameJson';
 import { applyBuild, computeDerived, readOverrideField } from '../../../rules/engine';
 import { commitOverride, keep, overrideLabel, recalc, sheetAlerts } from '../../../rules/overrides';
 import { migrateToBuild } from '../../../rules/migrate';
@@ -91,6 +93,7 @@ export function CharacterSheet({ character: char, onChange, onBack, mode = 'mast
     alerts: alertMap,
     locked: Boolean(char.build) && !content,
     commit: (key, value) => emit(commitOverride(char, key, value, content)),
+    reset: key => resolve(key, 'recalc'),
     openAdjust: key => { if (content) setAdjustKey(key); },
   };
 
@@ -114,6 +117,21 @@ export function CharacterSheet({ character: char, onChange, onBack, mode = 'mast
     if (window.matchMedia('(pointer: fine)').matches) el.focus({ preventScroll: true });
     el.animate?.([{ boxShadow: '0 0 0 3px var(--red-light)' }, { boxShadow: '0 0 0 0 transparent' }], { duration: 1500 });
   }, [focusKey, tab]);
+
+  // Ao abrir (ou quando o conteúdo do livro chega/muda), recalcula uma vez: valores sem ajuste
+  // ficariam velhos até a próxima edição. Só grava se algo mudou de fato.
+  const recalcedFor = useRef<{ content: Content; id: string } | null>(null);
+  useEffect(() => {
+    if (!content || !char.build) return;
+    const last = recalcedFor.current;
+    if (last && last.content === content && last.id === char.id) return;
+    recalcedFor.current = { content, id: char.id };
+    const next = applyBuild(char, content);
+    const { updatedAt: _a, ...before } = char;
+    const { updatedAt: _b, ...after } = next;
+    if (!sameJson(before, after)) emit(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- só ao chegar o conteúdo ou trocar de ficha
+  }, [content, char.id, char.build !== null]);
 
   function enableAutoCalc() {
     if (!content || char.build) return;

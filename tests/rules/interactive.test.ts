@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyBuild, attackUserNotes, computeDerived } from '../../src/rules/engine.ts';
-import { commitOverride, setOverride, sheetAlerts } from '../../src/rules/overrides.ts';
+import { commitOverride, normalizeOverrideText, setOverride, sheetAlerts } from '../../src/rules/overrides.ts';
 import { asiLevels, levelUpSummary, subclassLevel } from '../../src/rules/progression.ts';
 import { getClass } from '../../src/rules/content.ts';
 import { createDefaultCharacter, createNewCharacter, defaultBuild } from '../../src/types/character.ts';
@@ -56,7 +56,7 @@ test('proficiências automáticas: trocar a classe desmarca as ganhas, mantém a
   assert.equal(fighter.savingThrows.con, true);
   assert.equal(fighter.skills.athletics.proficient, true);
   // CON já estava marcada à mão: não vira automática
-  assert.deepEqual(fighter.build!.autoProfs, { saves: ['str'], skills: ['athletics', 'perception'] });
+  assert.deepEqual(fighter.build!.autoProfs, { saves: ['str'], skills: ['athletics', 'perception'], expertise: [] });
 
   const wizard = applyBuild({ ...fighter, build: { ...fighter.build!, classId: 'wizard' } }, content);
   assert.equal(wizard.savingThrows.str, false);
@@ -68,7 +68,7 @@ test('proficiências automáticas: trocar a classe desmarca as ganhas, mantém a
   assert.equal(wizard.skills.perception.proficient, false);
   assert.equal(wizard.skills.stealth.proficient, true);
   assert.deepEqual(wizard.build!.classSkills, []);
-  assert.deepEqual(wizard.build!.autoProfs, { saves: ['int'], skills: [] });
+  assert.deepEqual(wizard.build!.autoProfs, { saves: ['int'], skills: [], expertise: [] });
   assert.deepEqual(applyBuild(wizard, content), wizard);
 });
 
@@ -185,16 +185,67 @@ test('resumo de subir de nível: PV, proficiência, habilidades, espaços, recur
 
 test('padrões do build: escolhas do Meio-elfo e proficiências automáticas', () => {
   assert.deepEqual(defaultBuild().raceAbilityChoices, []);
-  assert.deepEqual(defaultBuild().autoProfs, { saves: [], skills: [] });
+  assert.deepEqual(defaultBuild().autoProfs, { saves: [], skills: [], expertise: [] });
   const raw = createDefaultCharacter('w1') as unknown as Record<string, unknown>;
   raw.build = { classId: 'fighter', raceAbilityChoices: 'x', autoProfs: { saves: 'str' } };
   const c = normalizeCharacter(raw);
   assert.deepEqual(c.build?.raceAbilityChoices, []);
-  assert.deepEqual(c.build?.autoProfs, { saves: [], skills: [] });
+  assert.deepEqual(c.build?.autoProfs, { saves: [], skills: [], expertise: [] });
   const ok = normalizeCharacter({ ...createDefaultCharacter('w1'), build: { ...defaultBuild(), raceAbilityChoices: ['dex'] } });
   assert.deepEqual(ok.build?.raceAbilityChoices, ['dex']);
   // Personagem novo já nasce com escolhas vazias (calculadora ligada)
   const fresh = createNewCharacter('w1');
   assert.deepEqual(fresh.build, defaultBuild());
   assert.equal(createDefaultCharacter('w1').build, null);
+});
+
+test('Especialização escolhida marca expertise (só em perícia proficiente) e é desfeita ao trocar', () => {
+  const base = makeChar({
+    classId: 'rogue', classSkills: ['stealth', 'acrobatics'],
+    featureChoices: { 'rogue-expertise-1': ['stealth', 'perception', 'thieves-tools'] },
+  });
+  base.skills = { ...base.skills, insight: { proficient: true, expertise: true } };
+  const rogue = applyBuild(base, content);
+  assert.deepEqual(rogue.skills.stealth, { proficient: true, expertise: true });
+  // Percepção sem proficiência: não ganha expertise; ferramenta não é perícia
+  assert.deepEqual(rogue.skills.perception, { proficient: false, expertise: false });
+  assert.deepEqual(rogue.build!.autoProfs.expertise, ['stealth']);
+  assert.deepEqual(applyBuild(rogue, content), rogue);
+
+  const swapped = applyBuild({ ...rogue, build: { ...rogue.build!, featureChoices: { 'rogue-expertise-1': ['acrobatics'] } } }, content);
+  assert.deepEqual(swapped.skills.stealth, { proficient: true, expertise: false });
+  assert.deepEqual(swapped.skills.acrobatics, { proficient: true, expertise: true });
+  // Expertise manual fica
+  assert.deepEqual(swapped.skills.insight, { proficient: true, expertise: true });
+  assert.deepEqual(swapped.build!.autoProfs.expertise, ['acrobatics']);
+});
+
+test('Estilo de Luta Arquearia (+2 no ataque à distância) e Duelismo (+2 no dano com uma mão)', () => {
+  const style = (id: string) => ({ classId: 'fighter', baseAbilities: abilities({ str: 16, dex: 14 }), featureChoices: { 'fighting-style': [id] } });
+  const arch = applyBuild(makeChar(style('fighting-style-archery'),
+    { inventory: [inv('bow', 'longbow'), inv('sw', 'longsword')] }), content);
+  assert.equal(arch.attacks.find(a => a.source === 'item:bow')?.bonus, '+6');
+  assert.equal(arch.attacks.find(a => a.source === 'item:sw')?.bonus, '+5');
+  assert.equal(arch.attacks.find(a => a.source === 'item:bow')?.damage, '1d8+2');
+
+  const duel = applyBuild(makeChar(style('fighting-style-dueling'),
+    { inventory: [inv('sw', 'longsword'), inv('bow', 'longbow')] }), content);
+  const sword = duel.attacks.find(a => a.source === 'item:sw')!;
+  assert.equal(sword.bonus, '+5');
+  assert.equal(sword.damage, '1d8+5');
+  // Duas mãos (versátil) não ganha
+  assert.equal(sword.versatileDamage, '1d10+3');
+  // Distância e arma de duas mãos não ganham
+  assert.equal(duel.attacks.find(a => a.source === 'item:bow')?.damage, '1d8+2');
+});
+
+test('texto digitado em ajuste de ataque: bônus vira número com sinal; vazio volta ao automático', () => {
+  assert.deepEqual(normalizeOverrideText('attack:x:bonus', '7'), { kind: 'value', value: '+7' });
+  assert.deepEqual(normalizeOverrideText('attack:x:bonus', ' +07 '), { kind: 'value', value: '+7' });
+  assert.deepEqual(normalizeOverrideText('attack:x:bonus', '-1'), { kind: 'value', value: '-1' });
+  assert.deepEqual(normalizeOverrideText('attack:x:bonus', ''), { kind: 'reset' });
+  assert.deepEqual(normalizeOverrideText('attack:x:bonus', 'abc'), { kind: 'invalid' });
+  assert.deepEqual(normalizeOverrideText('attack:x:bonus', '+5+2'), { kind: 'invalid' });
+  assert.deepEqual(normalizeOverrideText('attack:x:damage', ' 1d8+5 '), { kind: 'value', value: '1d8+5' });
+  assert.deepEqual(normalizeOverrideText('attack:x:damage', '  '), { kind: 'reset' });
 });

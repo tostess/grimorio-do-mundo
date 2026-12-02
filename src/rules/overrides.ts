@@ -1,6 +1,6 @@
 // Ajustes manuais (✎) e alertas (❗): o valor ajustado fica no campo; autoAck guarda o valor
 // automático que o usuário já viu. ❗ = o automático de agora é diferente do autoAck.
-import { ABILITY_LABELS, type Ability5e, type Character, type OverrideKey } from '../types/character.ts';
+import { ABILITY_LABELS, formatMod, type Ability5e, type Character, type OverrideKey } from '../types/character.ts';
 import type { Content } from './content.ts';
 import { applyBuild, computeDerived, readOverrideField, writeOverrideField } from './engine.ts';
 
@@ -88,4 +88,18 @@ export function commitOverride(
   const auto = computeDerived(char, content).values[key];
   if (auto !== undefined && sameValue(auto, value)) return recalc(char, key, content);
   return setOverride(char, key, value, content);
+}
+
+export type OverrideTextResult = { kind: 'value'; value: string } | { kind: 'reset' } | { kind: 'invalid' };
+
+// Texto digitado num ajuste de ataque. Vazio = volta ao automático. Bônus: só número inteiro,
+// gravado com sinal ("7" → "+7"); outra coisa é recusada (o campo volta ao valor anterior).
+export function normalizeOverrideText(key: OverrideKey, raw: string): OverrideTextResult {
+  const text = raw.trim();
+  if (text === '') return { kind: 'reset' };
+  if (key.endsWith(':bonus')) {
+    if (!/^[+-]?\d{1,4}$/.test(text)) return { kind: 'invalid' };
+    return { kind: 'value', value: formatMod(parseInt(text, 10)) };
+  }
+  return { kind: 'value', value: text.slice(0, 200) };
 }

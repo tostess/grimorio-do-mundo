@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { Character, OverrideKey } from '../../../types/character';
-import type { SheetAlert } from '../../../rules/overrides';
+import { normalizeOverrideText, type SheetAlert } from '../../../rules/overrides';
 import { readOverrideField } from '../../../rules/engine';
 import styles from './OverrideField.module.css';
 
@@ -13,6 +13,8 @@ export interface OverrideApi {
   // Ficha com escolhas, mas o conteúdo do livro ainda carrega: campo calculado fica só leitura
   locked: boolean;
   commit: (key: OverrideKey, value: number | string) => void;
+  // Tira o ajuste (volta ao automático)
+  reset: (key: OverrideKey) => void;
   openAdjust: (key: OverrideKey) => void;
 }
 
@@ -52,7 +54,7 @@ function clampNumber(raw: string, bounds: Bounds | undefined, fallback: number):
 // Campo de valor calculado com ajuste à mão. Grava ao sair do campo ou com Enter (não a cada tecla).
 // ✎ = ajustado à mão; ❗ = o cálculo agora dá outro número. Tocar em qualquer um abre a janela de ajuste.
 export function OverrideField({ k, label, kind = 'number', bounds, className, compact }: Props) {
-  const { char, alerts, locked, commit, openAdjust } = useOverrideApi();
+  const { char, alerts, locked, commit, reset, openAdjust } = useOverrideApi();
   const raw = readOverrideField(char, k);
   const value = raw === undefined ? (kind === 'number' ? 0 : '') : raw;
   const [draft, setDraft] = useState(String(value));
@@ -68,9 +70,15 @@ export function OverrideField({ k, label, kind = 'number', bounds, className, co
       setDraft(String(n));
       if (n !== fallback) commit(k, n);
     } else {
-      const text = draft.trim().slice(0, 200);
-      setDraft(text);
-      if (text !== String(value)) commit(k, text);
+      const result = normalizeOverrideText(k, draft);
+      if (result.kind === 'invalid') { setDraft(String(value)); return; }
+      if (result.kind === 'reset') {
+        setDraft(String(value));
+        if (k in char.overrides) reset(k);
+        return;
+      }
+      setDraft(result.value);
+      if (result.value !== String(value)) commit(k, result.value);
     }
   }
 

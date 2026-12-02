@@ -97,7 +97,7 @@ const classes: ContentClass[] = [
     skillChoices: { choose: 4, from: ['acrobatics', 'athletics', 'deception', 'insight', 'intimidation', 'investigation', 'perception', 'performance', 'persuasion', 'sleightOfHand', 'stealth'] },
     spellcastingAbility: null, subclassIds: [],
     levels: levels(l => ({
-      featureIds: l === 1 ? ['sneak-attack'] : [],
+      featureIds: l === 1 ? ['rogue-expertise-1', 'sneak-attack'] : [],
       specific: { sneak_attack: `${Math.ceil(l / 2)}d6` },
     }), [4, 8, 10, 12, 16, 19]),
   },
@@ -155,6 +155,7 @@ const features: ContentFeature[] = [
     items: [
       { id: 'fighting-style-defense', name: 'Defesa', description: '+1 na CA usando armadura.' },
       { id: 'fighting-style-dueling', name: 'Duelismo', description: '+2 de dano com uma mão.' },
+      { id: 'fighting-style-archery', name: 'Arquearia', description: '+2 no ataque à distância.' },
     ],
   }),
   feature('second-wind', 'Retomar o Fôlego', 1, 'fighter'),
@@ -174,6 +175,15 @@ const features: ContentFeature[] = [
   feature('channel-divinity', 'Canalizar Divindade', 3, 'paladin'),
   feature('sacred-oath', 'Juramento Sagrado', 3, 'paladin', 'devotion'),
   feature('sneak-attack', 'Ataque Furtivo', 1, 'rogue'),
+  feature('rogue-expertise-1', 'Especialização', 1, 'rogue', null, {
+    choose: 2,
+    items: [
+      { id: 'stealth', name: 'Furtividade', description: '' },
+      { id: 'acrobatics', name: 'Acrobacia', description: '' },
+      { id: 'perception', name: 'Percepção', description: '' },
+      { id: 'thieves-tools', name: 'Ferramentas de Ladrão', description: '' },
+    ],
+  }),
   feature('font-of-magic', 'Fonte de Magia', 2, 'sorcerer'),
   feature('draconic-resilience', 'Resistência Dracônica', 1, 'sorcerer', 'draconic'),
   feature('bardic-inspiration-d6', 'Inspiração de Bardo (d6)', 1, 'bard'),
@@ -264,7 +274,7 @@ export function emptyBuild(b: Partial<CharacterBuild> = {}): CharacterBuild {
   return {
     classId: null, subclassId: null, raceId: null, subraceId: null, backgroundId: null,
     baseAbilities: abilities(), asi: {}, featIds: [], featureChoices: {}, classSkills: [],
-    raceAbilityChoices: [], autoProfs: { saves: [], skills: [] }, ...b,
+    raceAbilityChoices: [], autoProfs: { saves: [], skills: [], expertise: [] }, ...b,
   };
 }
 

@@ -81,6 +81,7 @@ function normalizeBuild(raw: unknown): Rec | null {
   build.autoProfs = {
     saves: Array.isArray(auto.saves) ? auto.saves : [],
     skills: Array.isArray(auto.skills) ? auto.skills : [],
+    expertise: Array.isArray(auto.expertise) ? auto.expertise : [],
   };
   return build;
 }

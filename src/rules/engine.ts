@@ -2,7 +2,7 @@
 // Os valores calculados continuam gravados nos campos de sempre (hpMax, armorClass, attacks…);
 // um campo com ajuste manual (overrides) mantém o valor gravado.
 import {
-  ABILITIES, abilityMod, formatMod, profBonus,
+  ABILITIES, SKILL_LIST, abilityMod, formatMod, profBonus,
   type Ability5e, type Attack, type Character, type CharacterAbilities, type ClassResource,
   type CharacterBuild, type Feature, type FeatureSource, type OverrideKey, type Skill5e, type SpellSlotLevel,
 } from '../types/character.ts';
@@ -18,6 +18,8 @@ export interface Derived {
   abilities: CharacterAbilities;
   savingThrows: Ability5e[];
   skillProfs: Skill5e[];
+  // Perícias com Especialização escolhida (só as que vêm de opções de habilidade)
+  expertise: Skill5e[];
   attacks: Attack[];
   resources: ClassResource[];
   features: Feature[];
@@ -32,6 +34,7 @@ export const SCALAR_KEYS = [
 type ScalarKey = typeof SCALAR_KEYS[number];
 
 const SLOT_LEVELS: SpellSlotLevel[] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+const SKILL_IDS = new Set<string>(SKILL_LIST.map(s => s.id));
 const RESOURCE_CAP = 999;
 const FEET_TO_M = 0.3;
 
@@ -90,7 +93,7 @@ export function writeOverrideField(char: Character, key: OverrideKey, value: num
 
 function emptyDerived(char: Character): Derived {
   return {
-    values: {}, abilities: { ...char.abilities }, savingThrows: [], skillProfs: [],
+    values: {}, abilities: { ...char.abilities }, savingThrows: [], skillProfs: [], expertise: [],
     attacks: [], resources: [], features: [], spellSlots: {},
     carriedKg: carried(char, null), attunedCount: char.inventory.filter(i => i.attuned).length,
   };
@@ -135,6 +138,13 @@ interface Ctx {
   prof: number;
   // ids de habilidades de classe/subclasse ganhas até o nível atual
   featureIds: Set<string>;
+  // opções escolhidas nessas habilidades (Estilo de Luta, Especialização…)
+  options: string[];
+}
+
+// Estilo de Luta: ids do SRD variam por classe ('fighter-fighting-style-archery', 'fighting-style-defense'…)
+function hasStyle(ctx: Ctx, style: string): boolean {
+  return ctx.options.some(id => id === `fighting-style-${style}` || id.endsWith(`-fighting-style-${style}`));
 }
 
 function has(ctx: Ctx, classId: string, featureId: string, minLevel = 1): boolean {
@@ -264,8 +274,12 @@ function weaponAttack(ctx: Ctx, invId: string, item: ContentItem): Attack {
   let mod = ranged ? ctx.mod.dex : ctx.mod.str;
   const monkWeapon = ctx.cls?.id === 'monk' && w.properties.includes('monk');
   if (w.properties.includes('finesse') || monkWeapon) mod = Math.max(ctx.mod.str, ctx.mod.dex);
-  const bonus = formatMod(mod + (isProficient(ctx, item) ? ctx.prof : 0));
-  const damage = withMod(w.damage, mod);
+  // Arquearia: +2 no ataque com arma à distância. Duelismo: +2 no dano corpo a corpo com uma mão
+  // (não vale para arma de duas mãos nem para o dano versátil com as duas mãos).
+  const archery = ranged && hasStyle(ctx, 'archery') ? 2 : 0;
+  const dueling = !ranged && !w.properties.includes('two-handed') && hasStyle(ctx, 'dueling') ? 2 : 0;
+  const bonus = formatMod(mod + (isProficient(ctx, item) ? ctx.prof : 0) + archery);
+  const damage = withMod(w.damage, mod + dueling);
   const versatile = w.versatileDamage ? withMod(w.versatileDamage, mod) : undefined;
   let range = ranged ? 'Distância' : w.properties.includes('reach') ? 'Corpo a corpo (3 m)' : 'Corpo a corpo (1,5 m)';
   if (w.rangeNormal !== null && w.rangeLong !== null) {
@@ -296,11 +310,6 @@ function raceChoiceBonuses(race: ContentRace | undefined, raw: unknown): Partial
     .filter((ab): ab is Ability5e => (ABILITIES as unknown[]).includes(ab) && !rule.exclude.includes(ab as Ability5e))
     .slice(0, rule.count);
   return Object.fromEntries(picked.map(ab => [ab, rule.amount]));
-}
-
-// Estilo de Luta Defesa (Guerreiro, Paladino, Patrulheiro, Estilo Adicional): +1 de CA com armadura
-function isDefenseStyle(optionId: string): boolean {
-  return optionId === 'fighting-style-defense' || optionId.endsWith('-fighting-style-defense');
 }
 
 function chosenOptions(build: CharacterBuild, featureId: string): string[] {
@@ -373,7 +382,8 @@ export function computeDerived(char: Character, content: Content): Derived {
   const featureIds = new Set<string>();
   for (const l of cls?.levels ?? []) if (l.level <= level) l.featureIds.forEach(id => featureIds.add(id));
   for (const l of sub?.levels ?? []) if (l.level <= level) l.featureIds.forEach(id => featureIds.add(id));
-  const ctx: Ctx = { char, content, level, cls, classLevel, mod, prof, featureIds };
+  const options = [...featureIds].flatMap(id => chosenOptions(build, id));
+  const ctx: Ctx = { char, content, level, cls, classLevel, mod, prof, featureIds, options };
 
   // Inventário equipado
   const equipped = char.inventory
@@ -395,7 +405,8 @@ export function computeDerived(char: Character, content: Content): Derived {
     if (has(ctx, 'monk', 'monk-unarmored-defense') && !shield) ac = Math.max(ac, 10 + mod.dex + mod.wis);
     if (featureIds.has('draconic-resilience')) ac = Math.max(ac, 13 + mod.dex);
   }
-  if (armor && [...featureIds].some(id => chosenOptions(build, id).some(isDefenseStyle))) ac += 1;
+  // Estilo de Luta Defesa: +1 de CA usando armadura
+  if (armor && hasStyle(ctx, 'defense')) ac += 1;
   values.armorClass = ac + shieldBonus;
   values.initiative = mod.dex;
 
@@ -481,8 +492,14 @@ export function computeDerived(char: Character, content: Content): Derived {
   const skillProfs = new Set<Skill5e>([...(race?.skillProfs ?? []), ...(background?.skillProfs ?? [])]);
   if (cls) for (const s of classSkillsFor(build, cls)) skillProfs.add(s);
 
+  // Especialização (Ladino, Bardo): opções que são perícias; ferramentas (thieves-tools) ficam no nome
+  const expertise = [...new Set([...featureIds]
+    .filter(id => id.includes('expertise'))
+    .flatMap(id => chosenOptions(build, id))
+    .filter((id): id is Skill5e => SKILL_IDS.has(id)))];
+
   return {
-    values, abilities, savingThrows: cls ? [...cls.savingThrows] : [], skillProfs: [...skillProfs],
+    values, abilities, savingThrows: cls ? [...cls.savingThrows] : [], skillProfs: [...skillProfs], expertise,
     attacks, resources, features, spellSlots,
     carriedKg: carried(char, content), attunedCount: char.inventory.filter(i => i.attuned).length,
   };
@@ -564,9 +581,10 @@ export function applyBuild(char: Character, content: Content): Character {
 
   // Proficiências: marca as ganhas; desmarca só as que a própria calculadora marcou e deixaram de vir.
   // Uma já marcada à mão antes de o cálculo concedê-la continua sendo manual (nunca é desmarcada).
-  const prevAuto = isRecordLike(build.autoProfs) ? build.autoProfs : { saves: [], skills: [] };
+  const prevAuto: Record<string, unknown> = isRecordLike(build.autoProfs) ? build.autoProfs : {};
   const prevSaves: unknown[] = Array.isArray(prevAuto.saves) ? prevAuto.saves : [];
   const prevSkills: unknown[] = Array.isArray(prevAuto.skills) ? prevAuto.skills : [];
+  const prevExpertise: unknown[] = Array.isArray(prevAuto.expertise) ? prevAuto.expertise : [];
   const saves = { ...char.savingThrows };
   for (const ab of ABILITIES) if (prevSaves.includes(ab) && !d.savingThrows.includes(ab)) saves[ab] = false;
   const autoSaves = d.savingThrows.filter(ab => prevSaves.includes(ab) || !char.savingThrows[ab]);
@@ -578,6 +596,13 @@ export function applyBuild(char: Character, content: Content): Character {
   }
   const autoSkills = d.skillProfs.filter(s => prevSkills.includes(s) || !char.skills[s]?.proficient);
   for (const s of d.skillProfs) skills[s] = { ...skills[s], proficient: true };
+  // Especialização: só em perícia proficiente; desfaz apenas a que o cálculo marcou
+  for (const s of Object.keys(skills) as Skill5e[]) {
+    if (prevExpertise.includes(s) && !d.expertise.includes(s)) skills[s] = { ...skills[s], expertise: false };
+  }
+  const autoExpertise = d.expertise.filter(s => skills[s]?.proficient
+    && (prevExpertise.includes(s) || !char.skills[s]?.expertise));
+  for (const s of d.expertise) if (skills[s]?.proficient) skills[s] = { ...skills[s], expertise: true };
   out.skills = skills;
 
   // Nomes exibidos no resto do app
@@ -585,7 +610,7 @@ export function applyBuild(char: Character, content: Content): Character {
   out.build = {
     ...build,
     classSkills: cls ? classSkillsFor(build, cls) : build.classSkills,
-    autoProfs: { saves: autoSaves, skills: autoSkills },
+    autoProfs: { saves: autoSaves, skills: autoSkills, expertise: autoExpertise },
   };
   if (cls) {
     out.class = displayName(char.class, cls.name);

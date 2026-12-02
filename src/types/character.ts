@@ -237,7 +237,7 @@ export interface CharacterBuild {
   // Meio-elfo: os dois atributos que ganham +1 à escolha
   raceAbilityChoices: Ability5e[];
   // Proficiências que a calculadora marcou (as outras são manuais e nunca são desmarcadas por ela)
-  autoProfs: { saves: Ability5e[]; skills: Skill5e[] };
+  autoProfs: { saves: Ability5e[]; skills: Skill5e[]; expertise: Skill5e[] };
 }
 
 export interface InventoryItem {
@@ -270,7 +270,7 @@ export function defaultBuild(): CharacterBuild {
     classId: null, subclassId: null, raceId: null, subraceId: null, backgroundId: null,
     baseAbilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
     asi: {}, featIds: [], featureChoices: {}, classSkills: [],
-    raceAbilityChoices: [], autoProfs: { saves: [], skills: [] },
+    raceAbilityChoices: [], autoProfs: { saves: [], skills: [], expertise: [] },
   };
 }
 

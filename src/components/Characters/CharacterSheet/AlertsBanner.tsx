@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { OverrideKey } from '../../../types/character';
 import type { SheetAlert } from '../../../rules/overrides';
 import { Dialog } from './Dialog';
@@ -53,6 +53,8 @@ interface BannerProps {
 // Faixa no topo da ficha: campos ajustados à mão cujo cálculo mudou (❗)
 export function AlertsBanner({ alerts, onGoTo, onRecalc, onKeep }: BannerProps) {
   const [reviewing, setReviewing] = useState(false);
+  // A faixa some sem desmontar (retorna null): sem isso, o próximo ❗ reabriria a revisão sozinho
+  useEffect(() => { if (alerts.length === 0) setReviewing(false); }, [alerts.length]);
   if (alerts.length === 0) return null;
   const n = alerts.length;
   const text = n === 1
