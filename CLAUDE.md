@@ -6,6 +6,21 @@ Aplicativo offline-first para worldbuilding guiado de campanhas de RPG de mesa (
 
 ---
 
+## ⏸️ ONDE PAROU (02/12/2026) — handoff para o Codex
+
+O trabalho passou do Claude Code para o Codex no meio da **finalização da Fase 16**. Detalhes completos em
+**`docs/HANDOFF-CODEX.md`**. Resumo:
+
+- Branch `feat/jogador-mobile`, **16+ commits ainda não enviados** (`git push` pendente). `main` intocada.
+- Fase 16: **7/7 tarefas prontas e revisadas**; `npm test` 345/345; build OK.
+- **Próximo passo imediato:** (1) revisão final do branch inteiro `8128139..HEAD` (sem os JSON do SRD) — o resultado
+  da revisão do Claude se perdeu; (2) uma rodada de correções com teste; (3) `git push` para gerar o preview na Vercel;
+  (4) oferecer sessão de teste ao usuário (mestre local, jogador no celular pelo preview, fichas liberadas 🔓) e
+  reportar as decisões tomadas; (5) perguntar ao usuário: merge local, PR ou manter o branch.
+- Depois: **criação guiada de personagem** (próxima atualização pedida pelo usuário).
+
+---
+
 ## Repositório & Deploy (21/06/2026)
 
 - **GitHub:** https://github.com/tostess/grimorio-do-mundo
@@ -231,7 +246,7 @@ relações de eventos, gerador de NPC) ficam como sub-itens posteriores. A integ
   3. Livro do Jogador em PDF, adiado — ver "Adiado" na Fase 15
   4. Pendências menores da revisão final da Fase 15 e da Fase 16 (listas nas próprias fases)
   5. **Próximo passo natural: criação guiada de personagem** (assistente passo a passo que monta o `build` — fora do escopo da Fase 16; a calculadora, o `Picker` e a biblioteca já existem)
-  5. **Futuro — tela de seleção mestre/jogador** na abertura do app (substitui a decisão só pelo aparelho da Fase 15.1; o ponto de entrada já está isolado em `main.tsx`)
+  6. **Futuro — tela de seleção mestre/jogador** na abertura do app (substitui a decisão só pelo aparelho da Fase 15.1; o ponto de entrada já está isolado em `main.tsx`)
 
 #### Worldbuilding Avançado (posterior — manter como pendente)
 - [ ] Árvore genealógica de personagens/facções
