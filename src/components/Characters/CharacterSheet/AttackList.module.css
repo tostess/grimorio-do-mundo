@@ -1,0 +1,30 @@
+.autoRow { padding: 0.3rem 0; border-top: 1px dashed var(--border); }
+
+.autoName {
+  font-size: 0.88rem;
+  color: var(--gold-light);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.autoText { font-size: 0.8rem; color: var(--text-muted); min-width: 0; overflow-wrap: anywhere; }
+
+.grow { flex: 1; }
+
+.notesRow {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.notesRow input { flex: 1 1 160px; min-width: 0; }
+
+.autoNote { font-size: 0.78rem; color: var(--text-muted); }
+
+@media (max-width: 767px) {
+  .autoRow { border: 1px solid var(--border); border-left: 3px solid var(--gold-dark); }
+  .notesRow input { min-height: 44px; }
+}

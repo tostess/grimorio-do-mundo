@@ -1,18 +1,27 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   ABILITIES, ABILITY_LABELS, ABILITY_SHORT,
   SKILL_LIST, CONDITIONS, CONDITION_LABELS, CONDITION_DESCRIPTIONS,
-  FEATURE_SOURCES, createBlankSpell,
+  createBlankSpell,
   abilityMod, skillMod, savingThrowMod, formatMod, profBonus,
-  type Character, type Attack, type Spell, type ClassResource, type Feature, type FeatureSource,
-  type Ability5e, type Condition5e, type SpellSlotLevel,
+  type Character, type CharacterBuild, type Spell,
+  type Ability5e, type Condition5e, type OverrideKey, type SpellSlotLevel,
 } from '../../../types/character';
 import { rollDice, rollModifier, type DiceResult } from '../../../utils/dice';
 import { loadAvatars, type AvatarEntry } from '../../../utils/avatarStorage';
 import { isValidPin, generatePin } from '../../../session/pin';
-import { SHEET_RANGES } from '../../../session/sheetPolicy';
+import { useContent } from '../../../rules/useContent';
+import { applyBuild, computeDerived, readOverrideField } from '../../../rules/engine';
+import { commitOverride, keep, overrideLabel, recalc, sheetAlerts } from '../../../rules/overrides';
+import { migrateToBuild } from '../../../rules/migrate';
 import { SpellCardView, SpellEditor } from '../SpellCard/SpellCard';
 import { SpellCompendium } from '../SpellCompendium/SpellCompendium';
+import { OverrideContext, OverrideField, overrideFieldId, type OverrideApi } from './OverrideField';
+import { AdjustDialog, AlertsBanner } from './AlertsBanner';
+import { BuildPanel } from './BuildPanel';
+import { TabHabilidades } from './TabHabilidades';
+import { AttackList } from './AttackList';
+import { clamp, limitAttrs, MASTER_BOUNDS, PLAYER_BOUNDS, type TabProps } from './sheetShared';
 import styles from './CharacterSheet.module.css';
 
 type SheetTab = 'basico' | 'combate' | 'pericias' | 'magias' | 'recursos' | 'notas';
@@ -32,6 +41,14 @@ const ALIGNMENTS = [
   'Leal e Mau', 'Neutro e Mau', 'Caótico e Mau',
 ];
 
+// Aba onde fica o campo de cada chave de ajuste (a faixa de alertas leva até ele)
+function tabForKey(key: OverrideKey): SheetTab {
+  if (key.startsWith('ability:')) return 'basico';
+  if (key.startsWith('slot:') || key === 'spellSaveDC' || key === 'spellAttackBonus') return 'magias';
+  if (key.startsWith('resource:')) return 'recursos';
+  return 'combate';
+}
+
 interface Props {
   character: Character;
   onChange: (char: Character) => void;
@@ -41,52 +58,66 @@ interface Props {
   backLabel?: string;
 }
 
-type Bounds = readonly [number, number];
-interface SheetBounds {
-  level: Bounds; ability: Bounds; ac: Bounds; hpMax: Bounds; speed: Bounds; prof: Bounds;
-  xp: Bounds; spellDC: Bounds; spellAttack: Bounds; slots: Bounds; initiative: Bounds; resource: Bounds;
-}
-
-const INF = Number.POSITIVE_INFINITY;
-// Mesmas faixas que o host aceita (sheetPolicy): um valor fora delas faz o host recusar a ficha inteira
-const PLAYER_BOUNDS: SheetBounds = {
-  level: SHEET_RANGES.level, ability: SHEET_RANGES.ability, ac: SHEET_RANGES.armorClass,
-  hpMax: SHEET_RANGES.hpMax, speed: SHEET_RANGES.speed, prof: SHEET_RANGES.proficiencyBonus,
-  xp: SHEET_RANGES.experience, spellDC: SHEET_RANGES.spellSaveDC, spellAttack: SHEET_RANGES.spellAttackBonus,
-  slots: SHEET_RANGES.slot, initiative: SHEET_RANGES.initiative, resource: SHEET_RANGES.resource,
-};
-const MASTER_BOUNDS: SheetBounds = {
-  level: [1, 20], ability: [1, 30], ac: [-INF, INF], hpMax: [1, INF], speed: [0, INF], prof: [2, INF],
-  xp: [0, INF], spellDC: [-INF, INF], spellAttack: [-INF, INF], slots: [0, INF],
-  initiative: [-INF, INF], resource: [0, INF],
-};
-
-function clamp(raw: string, [lo, hi]: Bounds, fallback: number): number {
-  const n = parseInt(raw, 10);
-  return Math.max(lo, Math.min(hi, Number.isNaN(n) ? fallback : n));
-}
-
-// min/max só quando finitos (o mestre não tem teto)
-function limitAttrs([lo, hi]: Bounds): { min?: number; max?: number } {
-  return { min: Number.isFinite(lo) ? lo : undefined, max: Number.isFinite(hi) ? hi : undefined };
-}
-
-interface TabProps {
-  char: Character;
-  update: (p: Partial<Character>) => void;
-  player: boolean;
-  bounds: SheetBounds;
-}
-
 export function CharacterSheet({ character: char, onChange, onBack, mode = 'master', backLabel = '← Personagens' }: Props) {
   const player = mode === 'player';
   const bounds = player ? PLAYER_BOUNDS : MASTER_BOUNDS;
+  const content = useContent();
   const [tab, setTab] = useState<SheetTab>('basico');
   const [diceInput, setDiceInput] = useState('');
   const [diceResult, setDiceResult] = useState<DiceResult | null>(null);
+  const [adjustKey, setAdjustKey] = useState<OverrideKey | null>(null);
+  const [focusKey, setFocusKey] = useState<OverrideKey | null>(null);
 
+  const alerts = useMemo(() => (content ? sheetAlerts(char, content) : []), [char, content]);
+  const alertMap = useMemo(() => new Map(alerts.map(a => [a.key, a])), [alerts]);
+
+  function emit(next: Character) {
+    onChange({ ...next, updatedAt: new Date().toISOString() });
+  }
+
+  // Toda mudança passa pela calculadora (quando a ficha tem escolhas e o conteúdo já carregou)
   function update(patch: Partial<Character>) {
-    onChange({ ...char, ...patch, updatedAt: new Date().toISOString() });
+    const next = { ...char, ...patch };
+    emit(next.build && content ? applyBuild(next, content) : next);
+  }
+
+  function updateBuild(patch: Partial<CharacterBuild>) {
+    if (!char.build) return;
+    update({ build: { ...char.build, ...patch } });
+  }
+
+  const api: OverrideApi = {
+    char,
+    alerts: alertMap,
+    locked: Boolean(char.build) && !content,
+    commit: (key, value) => emit(commitOverride(char, key, value, content)),
+    openAdjust: key => { if (content) setAdjustKey(key); },
+  };
+
+  function resolve(key: OverrideKey, action: 'recalc' | 'keep') {
+    if (!content) return;
+    emit(action === 'recalc' ? recalc(char, key, content) : keep(char, key, content));
+  }
+
+  function goTo(key: OverrideKey) {
+    setTab(tabForKey(key));
+    setFocusKey(key);
+  }
+
+  useEffect(() => {
+    if (!focusKey) return;
+    const el = document.getElementById(overrideFieldId(focusKey));
+    setFocusKey(null);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    // No celular, focar abriria o teclado: só destaca
+    if (window.matchMedia('(pointer: fine)').matches) el.focus({ preventScroll: true });
+    el.animate?.([{ boxShadow: '0 0 0 3px var(--red-light)' }, { boxShadow: '0 0 0 0 transparent' }], { duration: 1500 });
+  }, [focusKey, tab]);
+
+  function enableAutoCalc() {
+    if (!content || char.build) return;
+    emit(applyBuild(migrateToBuild(char, content), content));
   }
 
   function roll(notation?: string) {
@@ -100,8 +131,11 @@ export function CharacterSheet({ character: char, onChange, onBack, mode = 'mast
 
   const hpPercent = Math.max(0, Math.min(100, (char.hpCurrent / Math.max(1, char.hpMax)) * 100));
   const hpColor = hpPercent > 50 ? 'var(--green-light)' : hpPercent > 25 ? '#c9a84c' : 'var(--red-light)';
+  const tabProps: TabProps = { char, update, player, bounds, content, updateBuild };
+  const adjustAlert = adjustKey ? alertMap.get(adjustKey) : undefined;
 
   return (
+    <OverrideContext.Provider value={api}>
     <div className={`${styles.sheet} ${player ? styles.sheetPlayer : ''}`}>
       {/* ── Header ── */}
       <div className={styles.sheetHeader}>
@@ -122,6 +156,15 @@ export function CharacterSheet({ character: char, onChange, onBack, mode = 'mast
           </div>
         </div>
       </div>
+
+      {content && !char.build && (
+        <div className={styles.legacyBanner} role="status">
+          <span>Esta ficha ainda não usa o cálculo automático.</span>
+          <button type="button" className={styles.legacyBtn} onClick={enableAutoCalc}>Ativar cálculo automático</button>
+        </div>
+      )}
+      <AlertsBanner alerts={alerts} onGoTo={goTo}
+        onRecalc={key => resolve(key, 'recalc')} onKeep={key => resolve(key, 'keep')} />
 
       {/* ── Dice roller strip ── */}
       <div className={styles.diceStrip}>
@@ -157,14 +200,25 @@ export function CharacterSheet({ character: char, onChange, onBack, mode = 'mast
 
       {/* ── Tab content ── */}
       <div className={styles.tabContent}>
-        {tab === 'basico'   && <TabBasico char={char} update={update} player={player} bounds={bounds} />}
-        {tab === 'combate'  && <TabCombate char={char} update={update} roll={roll} player={player} bounds={bounds} />}
-        {tab === 'pericias' && <TabPericias char={char} update={update} roll={roll} player={player} bounds={bounds} />}
-        {tab === 'magias'   && <TabMagias char={char} update={update} player={player} bounds={bounds} />}
-        {tab === 'recursos' && <TabRecursos char={char} update={update} player={player} bounds={bounds} />}
-        {tab === 'notas'    && <TabNotas char={char} update={update} player={player} bounds={bounds} />}
+        {tab === 'basico'   && <TabBasico {...tabProps} />}
+        {tab === 'combate'  && <TabCombate {...tabProps} roll={roll} />}
+        {tab === 'pericias' && <TabPericias {...tabProps} roll={roll} />}
+        {tab === 'magias'   && <TabMagias {...tabProps} />}
+        {tab === 'recursos' && <TabHabilidades {...tabProps} />}
+        {tab === 'notas'    && <TabNotas {...tabProps} />}
       </div>
+
+      {adjustKey && content && (
+        <AdjustDialog
+          label={adjustAlert?.label ?? overrideLabel(adjustKey, char)}
+          auto={adjustAlert?.auto ?? computeDerived(char, content).values[adjustKey]}
+          current={adjustAlert?.current ?? readOverrideField(char, adjustKey)}
+          onRecalc={() => resolve(adjustKey, 'recalc')}
+          onKeep={() => resolve(adjustKey, 'keep')}
+          onClose={() => setAdjustKey(null)} />
+      )}
     </div>
+    </OverrideContext.Provider>
   );
 }
 
@@ -240,7 +294,22 @@ function PinField({ pin, onChange }: { pin?: string; onChange: (pin: string | un
   );
 }
 
-function TabBasico({ char, update, player, bounds }: TabProps) {
+// Texto livre antigo de classe/raça/… : só aparece quando não há escolha e o texto existe
+function legacyText(choice: string | null, text: string): boolean {
+  return !choice && text.trim() !== '';
+}
+
+function TabBasico({ char, update, updateBuild, player, bounds, content }: TabProps) {
+  const build = char.build;
+  const interactive = Boolean(build && content);
+  const show = {
+    race: !interactive || legacyText(build?.raceId ?? null, char.race),
+    cls: !interactive || legacyText(build?.classId ?? null, char.class),
+    subclass: !interactive || legacyText(build?.subclassId ?? null, char.subclass),
+    background: !interactive || legacyText(build?.backgroundId ?? null, char.background),
+  };
+  const textLabel = (label: string) => (interactive ? `${label} (texto antigo)` : label);
+
   return (
     <div className={styles.tabBody}>
       <div className={styles.basicTop}>
@@ -261,39 +330,58 @@ function TabBasico({ char, update, player, bounds }: TabProps) {
         </div>
       </div>
 
-      <div className={styles.fieldGrid4}>
-        <div className={styles.field}>
-          <label className={styles.fieldLabel}>Raça</label>
-          <input className={styles.fieldInput} value={char.race}
-            onChange={e => update({ race: e.target.value })} />
+      {build && !content && <p className={styles.loadingContent}>Carregando conteúdo do livro…</p>}
+      {build && content && (
+        <BuildPanel char={char} build={build} content={content} update={update} updateBuild={updateBuild}
+          bounds={{ level: bounds.level, ability: bounds.ability }} />
+      )}
+
+      {(show.race || show.cls || show.subclass || !interactive) && (
+        <div className={styles.fieldGrid4}>
+          {show.race && (
+            <div className={styles.field}>
+              <label className={styles.fieldLabel}>{textLabel('Raça')}</label>
+              <input className={styles.fieldInput} value={char.race}
+                onChange={e => update({ race: e.target.value })} />
+            </div>
+          )}
+          {show.cls && (
+            <div className={styles.field}>
+              <label className={styles.fieldLabel}>{textLabel('Classe')}</label>
+              <input className={styles.fieldInput} value={char.class}
+                onChange={e => update({ class: e.target.value })} />
+            </div>
+          )}
+          {show.subclass && (
+            <div className={styles.field}>
+              <label className={styles.fieldLabel}>{textLabel('Subclasse')}</label>
+              <input className={styles.fieldInput} value={char.subclass}
+                onChange={e => update({ subclass: e.target.value })} />
+            </div>
+          )}
+          {!interactive && (
+            <div className={styles.field}>
+              <label className={styles.fieldLabel}>Nível</label>
+              <input className={styles.fieldInput} type="number" {...limitAttrs(bounds.level)}
+                value={char.level}
+                onChange={e => {
+                  const lv = clamp(e.target.value, bounds.level, 1);
+                  // Sem escolhas, o bônus segue o nível como antes; com escolhas, a calculadora cuida
+                  update(build ? { level: lv } : { level: lv, proficiencyBonus: profBonus(lv) });
+                }} />
+            </div>
+          )}
         </div>
-        <div className={styles.field}>
-          <label className={styles.fieldLabel}>Classe</label>
-          <input className={styles.fieldInput} value={char.class}
-            onChange={e => update({ class: e.target.value })} />
-        </div>
-        <div className={styles.field}>
-          <label className={styles.fieldLabel}>Subclasse</label>
-          <input className={styles.fieldInput} value={char.subclass}
-            onChange={e => update({ subclass: e.target.value })} />
-        </div>
-        <div className={styles.field}>
-          <label className={styles.fieldLabel}>Nível</label>
-          <input className={styles.fieldInput} type="number" {...limitAttrs(bounds.level)}
-            value={char.level}
-            onChange={e => {
-              const lv = clamp(e.target.value, bounds.level, 1);
-              update({ level: lv, proficiencyBonus: profBonus(lv) });
-            }} />
-        </div>
-      </div>
+      )}
 
       <div className={styles.fieldGrid4}>
-        <div className={styles.field}>
-          <label className={styles.fieldLabel}>Background</label>
-          <input className={styles.fieldInput} value={char.background}
-            onChange={e => update({ background: e.target.value })} />
-        </div>
+        {show.background && (
+          <div className={styles.field}>
+            <label className={styles.fieldLabel}>{textLabel('Background')}</label>
+            <input className={styles.fieldInput} value={char.background}
+              onChange={e => update({ background: e.target.value })} />
+          </div>
+        )}
         <div className={styles.field}>
           <label className={styles.fieldLabel}>Alinhamento</label>
           <select className={styles.fieldInput} value={char.alignment}
@@ -310,9 +398,7 @@ function TabBasico({ char, update, player, bounds }: TabProps) {
         </div>
         <div className={styles.field}>
           <label className={styles.fieldLabel}>Bônus de Proficiência</label>
-          <input className={styles.fieldInput} type="number" {...limitAttrs(player ? bounds.prof : [2, 6])}
-            value={char.proficiencyBonus}
-            onChange={e => update({ proficiencyBonus: clamp(e.target.value, bounds.prof, 2) })} />
+          <OverrideField k="proficiencyBonus" label="Bônus de proficiência" bounds={bounds.prof} />
         </div>
       </div>
 
@@ -339,22 +425,6 @@ function TabCombate({ char, update, roll, player, bounds }: TabProps & { roll: (
     update({ conditions: has ? char.conditions.filter(x => x !== c) : [...char.conditions, c] });
   }
 
-  function addAttack() {
-    const atk: Attack = {
-      id: Date.now().toString(36),
-      name: 'Novo Ataque', bonus: '+0', damage: '1d6', damageType: '', range: '', notes: '',
-    };
-    update({ attacks: [...char.attacks, atk] });
-  }
-
-  function updateAttack(id: string, patch: Partial<Attack>) {
-    update({ attacks: char.attacks.map(a => a.id === id ? { ...a, ...patch } : a) });
-  }
-
-  function removeAttack(id: string) {
-    update({ attacks: char.attacks.filter(a => a.id !== id) });
-  }
-
   return (
     <div className={styles.tabBody}>
       {/* HP section */}
@@ -377,9 +447,7 @@ function TabCombate({ char, update, roll, player, bounds }: TabProps & { roll: (
         </div>
         <div className={styles.hpBlock}>
           <label className={styles.fieldLabel}>HP Máximo</label>
-          <input className={styles.fieldInput} type="number" {...limitAttrs(bounds.hpMax)}
-            value={char.hpMax}
-            onChange={e => update({ hpMax: clamp(e.target.value, bounds.hpMax, 1) })} />
+          <OverrideField k="hpMax" label="PV máximo" bounds={bounds.hpMax} />
         </div>
         <div className={styles.hpBlock}>
           <label className={styles.fieldLabel}>HP Temporário</label>
@@ -393,29 +461,23 @@ function TabCombate({ char, update, roll, player, bounds }: TabProps & { roll: (
       <div className={styles.fieldGrid4}>
         <div className={styles.field}>
           <label className={styles.fieldLabel}>Classe de Armadura</label>
-          <input className={styles.fieldInput} type="number" {...limitAttrs(bounds.ac)}
-            value={char.armorClass}
-            onChange={e => update({ armorClass: clamp(e.target.value, bounds.ac, 0) })} />
+          <OverrideField k="armorClass" label="CA" bounds={bounds.ac} />
         </div>
         <div className={styles.field}>
           <label className={styles.fieldLabel}>Iniciativa</label>
           <div className={styles.rollableField}>
-            <input className={styles.fieldInput} type="number" {...limitAttrs(bounds.initiative)}
-              value={char.initiative}
-              onChange={e => update({ initiative: clamp(e.target.value, bounds.initiative, 0) })} />
+            <OverrideField k="initiative" label="Iniciativa" bounds={bounds.initiative} className={styles.grow} />
             <button className={styles.rollBtn} title="Rolar iniciativa"
               onClick={() => roll(`1d20${char.initiative >= 0 ? '+' : ''}${char.initiative}`)}>🎲</button>
           </div>
         </div>
         <div className={styles.field}>
           <label className={styles.fieldLabel}>Velocidade (pés)</label>
-          <input className={styles.fieldInput} type="number" {...limitAttrs(bounds.speed)}
-            value={char.speed}
-            onChange={e => update({ speed: clamp(e.target.value, bounds.speed, 0) })} />
+          <OverrideField k="speed" label="Deslocamento" bounds={bounds.speed} />
         </div>
         <div className={styles.field}>
           <label className={styles.fieldLabel}>Proficiência</label>
-          <input className={styles.fieldInput} type="number" readOnly value={char.proficiencyBonus} />
+          <OverrideField k="proficiencyBonus" label="Bônus de proficiência" bounds={bounds.prof} />
         </div>
       </div>
 
@@ -467,50 +529,20 @@ function TabCombate({ char, update, roll, player, bounds }: TabProps & { roll: (
         )}
       </div>
 
-      {/* Attacks */}
-      <div className={styles.section}>
-        <div className={styles.sectionHeader}>
-          <h4 className={styles.sectionTitle}>Ataques</h4>
-          <button className={styles.addBtn} onClick={addAttack}>+ Adicionar</button>
-        </div>
-        {char.attacks.length === 0
-          ? <p className={styles.empty}>Nenhum ataque cadastrado.</p>
-          : (
-            <div className={styles.attackTable}>
-              <div className={styles.attackHeader}>
-                <span>Nome</span><span>Bônus</span><span>Dano</span><span>Tipo</span><span>Alcance</span><span></span>
-              </div>
-              {char.attacks.map(atk => (
-                <div key={atk.id} className={styles.attackRow}>
-                  <input className={styles.attackInput} placeholder="Nome" aria-label="Nome" value={atk.name}
-                    onChange={e => updateAttack(atk.id, { name: e.target.value })} />
-                  <div className={styles.rollableField}>
-                    <input className={styles.attackInput} placeholder="Bônus" aria-label="Bônus" value={atk.bonus}
-                      onChange={e => updateAttack(atk.id, { bonus: e.target.value })} />
-                    <button className={styles.rollBtn} onClick={() => roll(`1d20${atk.bonus}`)}>🎲</button>
-                  </div>
-                  <div className={styles.rollableField}>
-                    <input className={styles.attackInput} placeholder="Dano" aria-label="Dano" value={atk.damage}
-                      onChange={e => updateAttack(atk.id, { damage: e.target.value })} />
-                    <button className={styles.rollBtn} onClick={() => roll(atk.damage)}>🎲</button>
-                  </div>
-                  <input className={styles.attackInput} placeholder="Tipo" aria-label="Tipo" value={atk.damageType}
-                    onChange={e => updateAttack(atk.id, { damageType: e.target.value })} />
-                  <input className={styles.attackInput} placeholder="Alcance" aria-label="Alcance" value={atk.range}
-                    onChange={e => updateAttack(atk.id, { range: e.target.value })} />
-                  <button className={styles.deleteBtn} onClick={() => removeAttack(atk.id)}>✕</button>
-                </div>
-              ))}
-            </div>
-          )}
-      </div>
+      <AttackList char={char} update={update} roll={roll} />
     </div>
   );
 }
 
 // ── TabPericias ───────────────────────────────────────────────────────────────
 
+const AUTO_PROF_TITLE = 'Ganha pela classe, raça ou antecedente';
+
 function TabPericias({ char, update, roll, bounds }: TabProps & { roll: (n: string) => void }) {
+  // Marcadas pela calculadora: só ela mexe (somem ao trocar a escolha que as deu)
+  const autoSaves = new Set(char.build?.autoProfs.saves ?? []);
+  const autoSkills = new Set(char.build?.autoProfs.skills ?? []);
+
   function toggleSave(ab: Ability5e) {
     update({ savingThrows: { ...char.savingThrows, [ab]: !char.savingThrows[ab] } });
   }
@@ -542,12 +574,8 @@ function TabPericias({ char, update, roll, bounds }: TabProps & { roll: (n: stri
               <button className={styles.abilityMod} onClick={() => roll(rollModifier(mod).notation)}>
                 {formatMod(mod)}
               </button>
-              <input
-                className={styles.abilityScore}
-                type="number" {...limitAttrs(bounds.ability)}
-                value={score}
-                onChange={e => update({ abilities: { ...char.abilities, [ab]: clamp(e.target.value, bounds.ability, 10) } })}
-              />
+              <OverrideField k={`ability:${ab}`} label={ABILITY_LABELS[ab]} bounds={bounds.ability}
+                compact className={styles.abilityScoreField} />
               <span className={styles.abilityName}>{ABILITY_LABELS[ab]}</span>
             </div>
           );
@@ -562,7 +590,8 @@ function TabPericias({ char, update, roll, bounds }: TabProps & { roll: (n: stri
             const mod = savingThrowMod(char, ab);
             return (
               <label key={ab} className={styles.saveRow}>
-                <input type="checkbox" checked={char.savingThrows[ab]} onChange={() => toggleSave(ab)} />
+                <input type="checkbox" checked={char.savingThrows[ab]} onChange={() => toggleSave(ab)}
+                  disabled={autoSaves.has(ab)} title={autoSaves.has(ab) ? AUTO_PROF_TITLE : undefined} />
                 <span className={styles.saveVal}>{formatMod(mod)}</span>
                 <span>{ABILITY_LABELS[ab]}</span>
                 <button className={styles.rollBtnSm} onClick={() => roll(`1d20${mod >= 0 ? '+' : ''}${mod}`)}>🎲</button>
@@ -581,7 +610,8 @@ function TabPericias({ char, update, roll, bounds }: TabProps & { roll: (n: stri
             const mod = skillMod(char, sk.id);
             return (
               <div key={sk.id} className={styles.skillRow}>
-                <input type="checkbox" title="Proficiência"
+                <input type="checkbox" title={autoSkills.has(sk.id) ? AUTO_PROF_TITLE : 'Proficiência'}
+                  disabled={autoSkills.has(sk.id)}
                   checked={entry.proficient} onChange={() => toggleProf(sk.id)} />
                 <input type="checkbox" title="Expertise (requer proficiência)"
                   checked={entry.expertise} disabled={!entry.proficient}
@@ -602,8 +632,8 @@ function TabPericias({ char, update, roll, bounds }: TabProps & { roll: (n: stri
 // ── TabMagias ─────────────────────────────────────────────────────────────────
 
 function TabMagias({ char, update, bounds }: TabProps) {
-  function updateSlot(level: SpellSlotLevel, field: 'max' | 'used', raw: string) {
-    const val = clamp(raw, bounds.slots, 0);
+  function updateSlot(level: SpellSlotLevel, field: 'used', raw: string) {
+    const val = Math.min(clamp(raw, bounds.slots, 0), char.spellSlots[level].max);
     update({
       spellSlots: {
         ...char.spellSlots,
@@ -662,15 +692,11 @@ function TabMagias({ char, update, bounds }: TabProps) {
         </div>
         <div className={styles.field}>
           <label className={styles.fieldLabel}>CD de Resistência</label>
-          <input className={styles.fieldInput} type="number" {...limitAttrs(bounds.spellDC)}
-            value={char.spellSaveDC}
-            onChange={e => update({ spellSaveDC: clamp(e.target.value, bounds.spellDC, 0) })} />
+          <OverrideField k="spellSaveDC" label="CD de magia" bounds={bounds.spellDC} />
         </div>
         <div className={styles.field}>
           <label className={styles.fieldLabel}>Bônus de Ataque Mágico</label>
-          <input className={styles.fieldInput} type="number" {...limitAttrs(bounds.spellAttack)}
-            value={char.spellAttackBonus}
-            onChange={e => update({ spellAttackBonus: clamp(e.target.value, bounds.spellAttack, 0) })} />
+          <OverrideField k="spellAttackBonus" label="Ataque mágico" bounds={bounds.spellAttack} />
         </div>
       </div>
 
@@ -687,9 +713,8 @@ function TabMagias({ char, update, bounds }: TabProps) {
                   value={sl.used} title="Usados"
                   onChange={e => updateSlot(lv, 'used', e.target.value)} />
                 <span className={styles.slotSep}>/</span>
-                <input className={styles.slotInput} type="number" {...limitAttrs(bounds.slots)}
-                  value={sl.max} title="Total"
-                  onChange={e => updateSlot(lv, 'max', e.target.value)} />
+                <OverrideField k={`slot:${lv}`} label={`Espaços de ${lv}º círculo`} bounds={bounds.slots}
+                  compact className={styles.slotMaxField} />
               </div>
             );
           })}
@@ -746,113 +771,6 @@ function TabMagias({ char, update, bounds }: TabProps) {
               })}
             </div>
           )
-        ))}
-      </div>
-    </div>
-  );
-}
-
-// ── TabRecursos ───────────────────────────────────────────────────────────────
-
-const RECHARGE_LABELS = { short: 'Descanso Curto', long: 'Descanso Longo', dawn: 'Amanhecer', other: 'Outro' };
-
-function TabRecursos({ char, update, bounds }: TabProps) {
-  function addResource() {
-    const r: ClassResource = {
-      id: Date.now().toString(36),
-      name: 'Novo Recurso', current: 1, max: 1, rechargeOn: 'long', description: '',
-    };
-    update({ classResources: [...char.classResources, r] });
-  }
-
-  function updateRes(id: string, patch: Partial<ClassResource>) {
-    update({ classResources: char.classResources.map(r => r.id === id ? { ...r, ...patch } : r) });
-  }
-
-  function removeRes(id: string) {
-    update({ classResources: char.classResources.filter(r => r.id !== id) });
-  }
-
-  function addFeature() {
-    const f: Feature = {
-      id: Date.now().toString(36), name: 'Nova característica', source: 'Classe', description: '',
-    };
-    update({ features: [...char.features, f] });
-  }
-
-  function updateFeature(id: string, patch: Partial<Feature>) {
-    update({ features: char.features.map(f => f.id === id ? { ...f, ...patch } : f) });
-  }
-
-  function removeFeature(id: string) {
-    update({ features: char.features.filter(f => f.id !== id) });
-  }
-
-  return (
-    <div className={styles.tabBody}>
-      <div className={styles.sectionHeader}>
-        <h4 className={styles.sectionTitle}>Características e Talentos</h4>
-        <button className={styles.addBtn} onClick={addFeature}>+ Adicionar</button>
-      </div>
-      {char.features.length === 0 && (
-        <p className={styles.empty}>
-          Nenhuma característica. Exemplos: Ataque Furtivo, Sentidos Élficos, Ator Habilidoso.
-        </p>
-      )}
-      <div className={styles.resourceList}>
-        {char.features.map(f => (
-          <div key={f.id} className={styles.resourceCard}>
-            <input className={styles.resourceName} value={f.name}
-              onChange={e => updateFeature(f.id, { name: e.target.value })} />
-            <select className={styles.resourceRecharge} value={f.source}
-              onChange={e => updateFeature(f.id, { source: e.target.value as FeatureSource })}>
-              {FEATURE_SOURCES.map(src => <option key={src} value={src}>{src}</option>)}
-            </select>
-            <button className={styles.deleteBtn} onClick={() => removeFeature(f.id)}>✕</button>
-            <details className={styles.descDetails}>
-              <summary>Descrição</summary>
-              <textarea className={styles.textarea} rows={4} value={f.description}
-                onChange={e => updateFeature(f.id, { description: e.target.value })} />
-            </details>
-          </div>
-        ))}
-      </div>
-
-      <div className={styles.sectionHeader}>
-        <h4 className={styles.sectionTitle}>Recursos de Classe</h4>
-        <button className={styles.addBtn} onClick={addResource}>+ Adicionar</button>
-      </div>
-      {char.classResources.length === 0 && (
-        <p className={styles.empty}>
-          Nenhum recurso. Exemplos: Pontos de Ki, Inspiração Bárdica, Surto de Ação.
-        </p>
-      )}
-      <div className={styles.resourceList}>
-        {char.classResources.map(r => (
-          <div key={r.id} className={styles.resourceCard}>
-            <input className={styles.resourceName} value={r.name}
-              onChange={e => updateRes(r.id, { name: e.target.value })} />
-            <div className={styles.resourceControls}>
-              <button className={styles.hpBtn} onClick={() => updateRes(r.id, { current: Math.max(0, r.current - 1) })}>−</button>
-              <span className={styles.resourceVal}>{r.current}</span>
-              <span className={styles.slotSep}>/</span>
-              <input className={styles.resourceMax} type="number" {...limitAttrs(bounds.resource)}
-                value={r.max}
-                onChange={e => updateRes(r.id, { max: clamp(e.target.value, bounds.resource, 0) })} />
-              <button className={styles.hpBtn} onClick={() => updateRes(r.id, { current: Math.min(r.max, r.current + 1) })}>+</button>
-            </div>
-            <select className={styles.resourceRecharge}
-              value={r.rechargeOn}
-              onChange={e => updateRes(r.id, { rechargeOn: e.target.value as ClassResource['rechargeOn'] })}>
-              {Object.entries(RECHARGE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-            <button className={styles.deleteBtn} onClick={() => removeRes(r.id)}>✕</button>
-            <details className={styles.descDetails}>
-              <summary>Descrição</summary>
-              <textarea className={styles.textarea} rows={3} value={r.description}
-                onChange={e => updateRes(r.id, { description: e.target.value })} />
-            </details>
-          </div>
         ))}
       </div>
     </div>

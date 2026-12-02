@@ -6,7 +6,7 @@ import {
   patchCharacterDB,
   deleteCharacterDB,
 } from '../../../utils/storageDB';
-import { createDefaultCharacter, abilityMod, type Character } from '../../../types/character';
+import { createNewCharacter, abilityMod, type Character } from '../../../types/character';
 import { loadAvatars, type AvatarEntry } from '../../../utils/avatarStorage';
 import { emitCharacterSaved, onCharacterSaved } from '../../../utils/characterEvents';
 import { ContentLibrary } from '../ContentLibrary/ContentLibrary';
@@ -58,7 +58,7 @@ export function CharacterList() {
 
   async function handleCreate() {
     if (!activeWorldId) return;
-    const char = createDefaultCharacter(activeWorldId);
+    const char = createNewCharacter(activeWorldId);
     await upsertCharacterDB(char);
     setCharacters(prev => [...prev, char]);
     setSelectedId(char.id);

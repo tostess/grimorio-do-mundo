@@ -851,3 +851,46 @@
 .pinInput { width: 6.5rem; letter-spacing: 0.4em; font-family: monospace; text-align: center; }
 .pinHint { font-size: 0.75rem; color: var(--text-muted); }
 .pinWarn { font-size: 0.75rem; color: var(--gold-light); }
+
+/* ── Ficha interativa: cálculo automático ─────────────────────────────────── */
+.legacyBanner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.5rem 1.25rem;
+  background: rgba(107, 58, 138, 0.18);
+  border-bottom: 1px solid var(--accent);
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
+.legacyBanner > span { flex: 1 1 220px; min-width: 0; }
+
+.legacyBtn {
+  min-height: 36px;
+  padding: 0.3rem 0.8rem;
+  background: var(--accent);
+  border: none;
+  color: #fff;
+  border-radius: 6px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.85rem;
+}
+
+.legacyBtn:hover { background: var(--accent-light); }
+
+.loadingContent { margin: 0; color: var(--text-dim); font-style: italic; font-size: 0.88rem; }
+
+.grow { flex: 1; }
+
+.abilityScoreField { width: 100%; max-width: 7rem; }
+.slotMaxField { width: 4.6rem; }
+
+@media (max-width: 767px) {
+  .legacyBanner { padding: 0.5rem 0.75rem; }
+  .legacyBtn { min-height: 44px; }
+  .abilityScoreField { max-width: 100%; }
+  .slotMaxField { width: 6.2rem; }
+}
