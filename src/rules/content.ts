@@ -139,7 +139,7 @@ export interface ContentData {
   spells: Spell[];
 }
 
-// byId: chave `${tipo}:${id}` (ex. 'item:shield'), porque o SRD repete ids entre tipos
+// byId: chave `${tipo}:${id}` (ex. 'items:shield'), porque o SRD repete ids entre tipos
 // (a magia "shield" e o item "shield"). Use os helpers get*.
 export interface Content extends ContentData { byId: Map<string, unknown> }
 
