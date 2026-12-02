@@ -15,3 +15,16 @@ export function fromEditableCharacter(char: Character, avatarDataUrl?: string): 
   } = char;
   return { ...rest, avatarDataUrl };
 }
+
+// Resultado do editor: PV, PV temporários, condições, exaustão e salvaguardas contra a morte
+// pertencem ao mestre, então voltam sempre do que já estava na ficha base.
+export function applyEditorChange(base: PlayerSheet, edited: Character): PlayerSheet {
+  return {
+    ...fromEditableCharacter(edited, base.avatarDataUrl),
+    hpCurrent: base.hpCurrent,
+    hpTemp: base.hpTemp,
+    conditions: base.conditions,
+    exhaustionLevel: base.exhaustionLevel,
+    deathSaves: base.deathSaves,
+  };
+}

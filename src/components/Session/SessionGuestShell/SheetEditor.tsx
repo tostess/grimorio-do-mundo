@@ -1,9 +1,9 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useSessionStore } from '../../../store/sessionContext';
 import type { Character } from '../../../types/character';
 import type { PlayerSheet } from '../../../session/playerSheet';
-import { toEditableCharacter, fromEditableCharacter } from '../../../session/sheetAdapter';
+import { toEditableCharacter, applyEditorChange } from '../../../session/sheetAdapter';
 import { CharacterSheet } from '../../Characters/CharacterSheet/CharacterSheet';
 import { useIsMobile } from './useIsMobile';
 import styles from './SheetEditor.module.css';
@@ -27,13 +27,22 @@ export function SheetEditor({ sheet, live, onClose }: Props) {
   );
 
   function handleChange(next: Character) {
-    const edited = fromEditableCharacter(next, sheet.avatarDataUrl);
-    editMySheet({
-      ...edited,
-      hpCurrent: sheet.hpCurrent, hpTemp: sheet.hpTemp, conditions: sheet.conditions,
-      exhaustionLevel: sheet.exhaustionLevel, deathSaves: sheet.deathSaves,
-    });
+    editMySheet(applyEditorChange(sheet, next));
   }
+
+  // Esc fecha como "✓ Concluir" (só no overlay do PC). Com o compêndio de magias aberto por cima (outro
+  // diálogo, em portal), o Esc é dele.
+  useEffect(() => {
+    if (isMobile) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const dialog = e.target instanceof Element ? e.target.closest('[role="dialog"]') : null;
+      if (dialog && dialog.getAttribute('aria-label') !== 'Editar ficha') return;
+      onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [isMobile, onClose]);
 
   const body = (
     <CharacterSheet character={character} onChange={handleChange} onBack={onClose}

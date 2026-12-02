@@ -10,6 +10,7 @@ import {
 import { rollDice, rollModifier, type DiceResult } from '../../../utils/dice';
 import { loadAvatars, type AvatarEntry } from '../../../utils/avatarStorage';
 import { isValidPin, generatePin } from '../../../session/pin';
+import { SHEET_RANGES } from '../../../session/sheetPolicy';
 import { SpellCardView, SpellEditor } from '../SpellCard/SpellCard';
 import { SpellCompendium } from '../SpellCompendium/SpellCompendium';
 import styles from './CharacterSheet.module.css';
@@ -43,18 +44,21 @@ interface Props {
 type Bounds = readonly [number, number];
 interface SheetBounds {
   level: Bounds; ability: Bounds; ac: Bounds; hpMax: Bounds; speed: Bounds; prof: Bounds;
-  xp: Bounds; spellDC: Bounds; spellAttack: Bounds; slots: Bounds;
+  xp: Bounds; spellDC: Bounds; spellAttack: Bounds; slots: Bounds; initiative: Bounds; resource: Bounds;
 }
 
 const INF = Number.POSITIVE_INFINITY;
-// Mesmos limites que o host aplica à ficha editada pelo jogador (ver sheetPolicy)
+// Mesmas faixas que o host aceita (sheetPolicy): um valor fora delas faz o host recusar a ficha inteira
 const PLAYER_BOUNDS: SheetBounds = {
-  level: [1, 20], ability: [1, 30], ac: [0, 50], hpMax: [1, 9999], speed: [0, 500], prof: [0, 10],
-  xp: [0, 10_000_000], spellDC: [0, 50], spellAttack: [-20, 30], slots: [0, 20],
+  level: SHEET_RANGES.level, ability: SHEET_RANGES.ability, ac: SHEET_RANGES.armorClass,
+  hpMax: SHEET_RANGES.hpMax, speed: SHEET_RANGES.speed, prof: SHEET_RANGES.proficiencyBonus,
+  xp: SHEET_RANGES.experience, spellDC: SHEET_RANGES.spellSaveDC, spellAttack: SHEET_RANGES.spellAttackBonus,
+  slots: SHEET_RANGES.slot, initiative: SHEET_RANGES.initiative, resource: SHEET_RANGES.resource,
 };
 const MASTER_BOUNDS: SheetBounds = {
   level: [1, 20], ability: [1, 30], ac: [-INF, INF], hpMax: [1, INF], speed: [0, INF], prof: [2, INF],
   xp: [0, INF], spellDC: [-INF, INF], spellAttack: [-INF, INF], slots: [0, INF],
+  initiative: [-INF, INF], resource: [0, INF],
 };
 
 function clamp(raw: string, [lo, hi]: Bounds, fallback: number): number {
@@ -396,9 +400,9 @@ function TabCombate({ char, update, roll, player, bounds }: TabProps & { roll: (
         <div className={styles.field}>
           <label className={styles.fieldLabel}>Iniciativa</label>
           <div className={styles.rollableField}>
-            <input className={styles.fieldInput} type="number"
+            <input className={styles.fieldInput} type="number" {...limitAttrs(bounds.initiative)}
               value={char.initiative}
-              onChange={e => update({ initiative: parseInt(e.target.value) || 0 })} />
+              onChange={e => update({ initiative: clamp(e.target.value, bounds.initiative, 0) })} />
             <button className={styles.rollBtn} title="Rolar iniciativa"
               onClick={() => roll(`1d20${char.initiative >= 0 ? '+' : ''}${char.initiative}`)}>🎲</button>
           </div>
@@ -752,7 +756,7 @@ function TabMagias({ char, update, bounds }: TabProps) {
 
 const RECHARGE_LABELS = { short: 'Descanso Curto', long: 'Descanso Longo', dawn: 'Amanhecer', other: 'Outro' };
 
-function TabRecursos({ char, update }: TabProps) {
+function TabRecursos({ char, update, bounds }: TabProps) {
   function addResource() {
     const r: ClassResource = {
       id: Date.now().toString(36),
@@ -832,9 +836,9 @@ function TabRecursos({ char, update }: TabProps) {
               <button className={styles.hpBtn} onClick={() => updateRes(r.id, { current: Math.max(0, r.current - 1) })}>−</button>
               <span className={styles.resourceVal}>{r.current}</span>
               <span className={styles.slotSep}>/</span>
-              <input className={styles.resourceMax} type="number" min={0}
+              <input className={styles.resourceMax} type="number" {...limitAttrs(bounds.resource)}
                 value={r.max}
-                onChange={e => updateRes(r.id, { max: Math.max(0, parseInt(e.target.value) || 0) })} />
+                onChange={e => updateRes(r.id, { max: clamp(e.target.value, bounds.resource, 0) })} />
               <button className={styles.hpBtn} onClick={() => updateRes(r.id, { current: Math.min(r.max, r.current + 1) })}>+</button>
             </div>
             <select className={styles.resourceRecharge}

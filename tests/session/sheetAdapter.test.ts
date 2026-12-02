@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { toPlayerSheet } from '../../src/session/playerSheet.ts';
-import { toEditableCharacter, fromEditableCharacter } from '../../src/session/sheetAdapter.ts';
+import { toEditableCharacter, fromEditableCharacter, applyEditorChange } from '../../src/session/sheetAdapter.ts';
 import type { Character } from '../../src/types/character.ts';
 
 function makeChar(): Character {
@@ -45,4 +45,22 @@ test('edição no personagem aparece na ficha de volta', () => {
   const back = fromEditableCharacter({ ...editable, name: 'Aria II', spellSlots: { ...editable.spellSlots, 1: { max: 2, used: 2 } } });
   assert.equal(back.name, 'Aria II');
   assert.equal(back.spellSlots[1].used, 2);
+});
+
+test('applyEditorChange mantém PV, condições, exaustão e salvaguardas da ficha base', () => {
+  const base = toPlayerSheet(makeChar(), 'data:avatar');
+  const edited: Character = {
+    ...toEditableCharacter(base),
+    name: 'Aria II',
+    hpCurrent: 1, hpTemp: 99, conditions: [], exhaustionLevel: 6,
+    deathSaves: { successes: 3, failures: 3 },
+  };
+  const out = applyEditorChange(base, edited);
+  assert.equal(out.name, 'Aria II');
+  assert.equal(out.hpCurrent, base.hpCurrent);
+  assert.equal(out.hpTemp, base.hpTemp);
+  assert.deepEqual(out.conditions, base.conditions);
+  assert.equal(out.exhaustionLevel, base.exhaustionLevel);
+  assert.deepEqual(out.deathSaves, base.deathSaves);
+  assert.equal(out.avatarDataUrl, 'data:avatar');
 });

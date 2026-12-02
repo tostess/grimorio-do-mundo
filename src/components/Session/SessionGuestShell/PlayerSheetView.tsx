@@ -124,8 +124,18 @@ export function PlayerSheetView() {
     editMySheet({ ...sheet, spells: sheet.spells.map(s => (s.id === id ? { ...s, prepared } : s)) });
   }
 
-  function performCast(spell: Spell, level: number, asRitual: boolean) {
+  function performCast(spell: Spell, chosenLevel: number, asRitual: boolean) {
     if (!sheet) return;
+    let level = chosenLevel;
+    // O círculo escolhido pode ter esvaziado depois que o seletor abriu (toque em pip, mestre): reavalia agora
+    if (spell.level > 0 && !asRitual) {
+      const free = freeSlotLevels(spell.level, sheet.spellSlots);
+      if (!free.includes(level)) {
+        const fallback = free.find(l => l >= spell.level);
+        if (fallback === undefined) { setCasting(null); return; }
+        level = fallback;
+      }
+    }
     const plan = spellCastRolls(spell, level, {
       level: sheet.level,
       spellAttackBonus: sheet.spellAttackBonus,

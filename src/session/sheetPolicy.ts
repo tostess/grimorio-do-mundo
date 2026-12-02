@@ -106,6 +106,22 @@ const textList: FieldRule = (v, prev) => {
   return v.map(x => text(x, SHORT_TEXT_MAX));
 };
 
+// Faixas numéricas aceitas do jogador; o editor da ficha usa as mesmas para nunca mandar valor recusado
+export const SHEET_RANGES = {
+  level: [1, 20],
+  experience: [0, 10_000_000],
+  hpMax: [1, 9999],
+  armorClass: [0, 50],
+  initiative: [-20, 30],
+  speed: [0, 500],
+  proficiencyBonus: [0, 10],
+  ability: [1, 30],
+  spellSaveDC: [0, 50],
+  spellAttackBonus: [-20, 30],
+  slot: [0, 20],
+  resource: [0, 999],
+} as const satisfies Record<string, readonly [number, number]>;
+
 const ATTACK_RULES: Record<string, FieldRule> = {
   id: short, name: short, bonus: short, damage: short, damageType: short, range: short, notes: long,
 };
@@ -121,7 +137,7 @@ const SPELL_RULES: Record<string, FieldRule> = {
 };
 
 const RESOURCE_RULES: Record<string, FieldRule> = {
-  id: short, name: short, current: range(0, 999), max: range(0, 999),
+  id: short, name: short, current: range(...SHEET_RANGES.resource), max: range(...SHEET_RANGES.resource),
   rechargeOn: v => oneOf(v, ['short', 'long', 'dawn', 'other'] as const), description: long,
 };
 
@@ -133,7 +149,7 @@ const FEATURE_RULES: Record<string, FieldRule> = {
 const SLOT_LEVELS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
 const SLOT_RULES = Object.fromEntries(
-  SLOT_LEVELS.map(l => [l, record({ max: range(0, 20), used: range(0, 20) })]),
+  SLOT_LEVELS.map(l => [l, record({ max: range(...SHEET_RANGES.slot), used: range(...SHEET_RANGES.slot) })]),
 );
 
 // Tudo que o jogador pode editar com a ficha liberada. Fora daqui (id, worldId, pin, notes,
@@ -141,23 +157,23 @@ const SLOT_RULES = Object.fromEntries(
 // sempre da ficha guardada.
 const SHEET_RULES: Record<string, FieldRule> = {
   name: short, race: short, class: short, subclass: short, background: short, alignment: short,
-  level: range(1, 20),
-  experience: range(0, 10_000_000),
-  hpMax: range(1, 9999),
-  armorClass: range(0, 50),
-  initiative: range(-20, 30),
-  speed: range(0, 500),
-  proficiencyBonus: range(0, 10),
+  level: range(...SHEET_RANGES.level),
+  experience: range(...SHEET_RANGES.experience),
+  hpMax: range(...SHEET_RANGES.hpMax),
+  armorClass: range(...SHEET_RANGES.armorClass),
+  initiative: range(...SHEET_RANGES.initiative),
+  speed: range(...SHEET_RANGES.speed),
+  proficiencyBonus: range(...SHEET_RANGES.proficiencyBonus),
   inspiration: boolRule,
-  abilities: record(Object.fromEntries(ABILITIES.map(a => [a, range(1, 30)]))),
+  abilities: record(Object.fromEntries(ABILITIES.map(a => [a, range(...SHEET_RANGES.ability)]))),
   savingThrows: record(Object.fromEntries(ABILITIES.map(a => [a, boolRule]))),
   skills: record(Object.fromEntries(
     SKILL_LIST.map(s => [s.id, record({ proficient: boolRule, expertise: boolRule })]),
   )),
   attacks: list(100, ATTACK_RULES),
   spellcastingAbility: v => oneOf(v, ABILITY_OR_NONE),
-  spellSaveDC: range(0, 50),
-  spellAttackBonus: range(-20, 30),
+  spellSaveDC: range(...SHEET_RANGES.spellSaveDC),
+  spellAttackBonus: range(...SHEET_RANGES.spellAttackBonus),
   spellSlots: record(SLOT_RULES),
   spells: list(300, SPELL_RULES),
   classResources: list(100, RESOURCE_RULES),
