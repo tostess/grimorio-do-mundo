@@ -111,6 +111,8 @@ export function WorldSelector({ onClose }: SelectorProps = {}) {
     }
     setLoadingDemo(true);
     try {
+      // Antes de registrar o mundo: se o chunk falhar offline, não sobra mundo sem fichas
+      const srdSpells = await loadSrdSpells();
       const state = createDemoWorldState();
       const now = new Date().toISOString();
       const meta: WorldMeta = {
@@ -122,7 +124,6 @@ export function WorldSelector({ onClose }: SelectorProps = {}) {
       };
       registerWorld(meta);
       await saveWorldStateDB(DEMO_WORLD_ID, state);
-      const srdSpells = await loadSrdSpells();
       for (const char of createDemoCharacters(srdSpells)) {
         await upsertCharacterDB(char);
       }

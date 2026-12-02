@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { SPELL_SCHOOLS } from '../../src/types/character.ts';
+import { parseDiceRoll } from '../../src/session/dice.ts';
 
 interface Row {
   srdIndex: string; name: string; level: number; school: string; castingTime: string; range: string;
@@ -96,4 +97,34 @@ test('cura fixa: valor sem modificador e incremento constante', () => {
 test('ordenado por nome em pt-BR', () => {
   const sorted = [...rows].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   assert.deepEqual(rows.map(r => r.srdIndex), sorted.map(r => r.srdIndex));
+});
+
+test('dano, cura e dado por círculo são notações que o parser de dados aceita', () => {
+  const shape = /^(\d+d\d+|\d+)(\+(\d+d\d+|\d+))*$/;
+  for (const r of rows) {
+    for (const k of ['damage', 'healing', 'higherLevelDice'] as const) {
+      if (r[k] === '') continue;
+      assert.match(r[k], shape, `${r.srdIndex}.${k} = ${r[k]}`);
+      assert.ok(parseDiceRoll(r[k]) !== null, `${r.srdIndex}.${k} recusado pelo parseDiceRoll`);
+    }
+  }
+});
+
+test('arma espiritual: MOD sai do dano e vira addModifier', () => {
+  const r = byIndex('spiritual-weapon');
+  assert.equal(r.damage, '1d8');
+  assert.equal(r.addModifier, true);
+});
+
+test('sono: a reserva de pontos de vida não é dano', () => {
+  const r = byIndex('sleep');
+  assert.equal(r.damage, '');
+  assert.equal(r.damageType, '');
+  assert.equal(r.higherLevelDice, '');
+});
+
+test('escalonamento por círculo que o dataset não traz vem de overrides', () => {
+  assert.equal(byIndex('flame-strike').higherLevelDice, '1d6');
+  assert.equal(byIndex('disintegrate').higherLevelDice, '3d6');
+  assert.equal(byIndex('scorching-ray').higherLevelDice, '');
 });
