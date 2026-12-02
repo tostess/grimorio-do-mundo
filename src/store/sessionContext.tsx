@@ -27,6 +27,7 @@ import { toAssignedCharacter } from '../utils/assignedCharacter';
 import { createPinGuard } from '../session/pin';
 import { buildRoster, decideJoin, createSerialQueue } from '../session/join';
 import { applyPlayerSheetUpdate, playerSheetDiffers } from '../session/sheetPolicy';
+import { newSheetEpoch, sheetVersionOf, shouldSendAvatar } from '../session/sheetVersion';
 import {
   INITIAL_SHEET_SYNC, sheetOnRemote, sheetOnEdit, sheetTakeSend, sheetOnSaved, sheetOnReconnect, sheetOnLock,
   sheetDisplayed, isSheetPending, type SheetSync,
@@ -579,9 +580,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const thumbCacheRef = useRef<Map<string, string>>(new Map());
   // Ficha aceita no JOIN_REQUEST, consumida pelo onJoined logo depois (evita reler o SQLite)
   const acceptedCharsRef = useRef<Map<string, Character>>(new Map());
-  // Ficha do jogador (host): versão por characterId (sobe a cada gravação do mestre ou do jogador),
+  // Ficha do jogador (host): versão por characterId (sobe a cada gravação do mestre ou do jogador;
+  // começa da época desta abertura — ver sheetVersion.ts), avatarId já mandado a cada ficha,
   // cadeado espelhado em ref (o SHEET_UPDATE não pode ler um estado um render atrás) e fila própria
   const sheetVersionsRef = useRef<Map<string, number>>(new Map());
+  const sheetEpochRef = useRef(newSheetEpoch());
+  const sentAvatarRef = useRef<Map<string, string | null>>(new Map());
   const sheetUnlockedRef = useRef<Record<string, boolean>>({});
   const sheetQueueRef = useRef(createSerialQueue());
   const masterSheetTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
@@ -643,13 +647,33 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return { peers, assignedCharacters, combat, audioState, battle, breadcrumb };
   }, []);
 
-  // Host → dono: ficha completa (sem notas do mestre/PIN) na versão atual
-  const _sendMySheet = useCallback(async (peerId: string, char: Character, avatars?: AvatarEntry[]): Promise<void> => {
-    const list = avatars ?? await loadAvatars().catch((): AvatarEntry[] => []);
-    const avatar = char.avatarId ? list.find(a => a.id === char.avatarId) : undefined;
-    const version = sheetVersionsRef.current.get(char.id) ?? 1;
+  // Host → dono: ficha completa (sem notas do mestre/PIN) na versão atual. A imagem do avatar só
+  // vai na entrada (join) ou quando o avatar mudou desde o último envio
+  const _sendMySheet = useCallback(async (
+    peerId: string,
+    char: Character,
+    opts: { avatars?: AvatarEntry[]; join?: boolean; reason?: 'refused' } = {},
+  ): Promise<void> => {
+    const withAvatar = shouldSendAvatar({
+      join: opts.join ?? false,
+      lastSent: sentAvatarRef.current.get(char.id),
+      avatarId: char.avatarId,
+    });
+    let avatarDataUrl: string | undefined;
+    if (withAvatar && char.avatarId) {
+      const list = opts.avatars ?? await loadAvatars().catch((): AvatarEntry[] => []);
+      avatarDataUrl = list.find(a => a.id === char.avatarId)?.dataUrl;
+    }
+    const version = sheetVersionOf(sheetVersionsRef.current, char.id, sheetEpochRef.current);
     sheetVersionsRef.current.set(char.id, version);
-    hostRef.current?.sendTo(peerId, { type: 'MY_SHEET', sheet: toPlayerSheet(char, avatar?.dataUrl), version });
+    if (withAvatar) sentAvatarRef.current.set(char.id, char.avatarId ?? null);
+    hostRef.current?.sendTo(peerId, {
+      type: 'MY_SHEET',
+      sheet: toPlayerSheet(char, avatarDataUrl),
+      version,
+      ...(withAvatar ? {} : { avatarOmitted: true }),
+      ...(opts.reason ? { reason: opts.reason } : {}),
+    });
   }, []);
 
   // Resumo público da ficha (assignedCharacters) atualizado sem a linha "vinculada" no log.
@@ -681,48 +705,57 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     const characterId = peer.characterId;
     const versions = sheetVersionsRef.current;
+    const versionNow = () => sheetVersionOf(versions, characterId, sheetEpochRef.current);
     // Depois de um await o jogador pode ter reconectado com outro peerId
     const target = () => hostRef.current?.peerForCharacter(characterId) ?? from;
-    const resendStored = async () => {
+    const resendStored = async (reason?: 'refused') => {
       const stored = await loadCharacterDB(characterId);
       if (!stored) {
         console.warn('[Ficha] personagem não encontrado para responder ao jogador:', characterId);
         return;
       }
-      await _sendMySheet(target(), stored);
+      await _sendMySheet(target(), stored, { reason });
     };
-    // Recusa: a versão sobe para o celular descartar a edição (na mesma versão ele a reenviaria)
-    const refuse = async () => {
-      versions.set(characterId, (versions.get(characterId) ?? 1) + 1);
-      await resendStored();
+    // Recusa: a versão sobe para o celular descartar a edição (na mesma versão ele a reenviaria).
+    // 'refused' = dados inválidos (o celular mostra o aviso próprio, não o de "o mestre atualizou")
+    const refuse = async (reason?: 'refused') => {
+      versions.set(characterId, versionNow() + 1);
+      await resendStored(reason);
     };
     try {
-      if (!peer.connected || !worldId || typeof msg.rev !== 'number' || !Number.isFinite(msg.rev)) {
+      if (typeof msg.rev !== 'number' || !Number.isFinite(msg.rev)) {
+        await refuse('refused');
+        return;
+      }
+      if (!peer.connected || !worldId) {
         await refuse();
         return;
       }
-      const current = versions.get(characterId) ?? 1;
+      const current = versionNow();
       // Edição feita sobre uma versão velha: o mestre prevalece, o celular volta à guardada
       if (msg.baseVersion !== current) { await resendStored(); return; }
       const unlocked = sheetUnlockedRef.current[characterId] ?? false;
       let stale = false;
+      let invalid = false;
       const saved = await patchCharacterDB(characterId, stored => {
         if (stored.worldId !== worldId) return null;
         // O mestre gravou enquanto este pedido esperava a fila (a versão já mudou)
-        if ((versions.get(characterId) ?? 1) !== current) { stale = true; return null; }
-        return applyPlayerSheetUpdate(stored, msg.sheet, unlocked);
+        if (versionNow() !== current) { stale = true; return null; }
+        const next = applyPlayerSheetUpdate(stored, msg.sheet, unlocked);
+        if (!next) invalid = true;
+        return next;
       });
       if (!saved) {
         if (stale) await resendStored();
-        else await refuse();
+        else await refuse(invalid ? 'refused' : undefined);
         return;
       }
-      const version = (versions.get(characterId) ?? 1) + 1;
+      const version = versionNow() + 1;
       versions.set(characterId, version);
       hostRef.current?.sendTo(from, { type: 'SHEET_SAVED', rev: msg.rev, version });
       const avatars = await loadAvatars().catch((): AvatarEntry[] => []);
-      // A política cortou, limitou ou ignorou algo (ou PV/condições mudaram): o celular recebe a gravada
-      if (playerSheetDiffers(saved, msg.sheet)) await _sendMySheet(target(), saved, avatars);
+      // A política cortou, limitou ou ignorou algo: o celular recebe a gravada
+      if (playerSheetDiffers(saved, msg.sheet)) await _sendMySheet(target(), saved, { avatars });
       _refreshAssigned(saved, avatars);
       emitCharacterSaved(saved, 'player');
     } catch (err) {
@@ -762,6 +795,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     thumbCacheRef.current = new Map();
     acceptedCharsRef.current = new Map();
     sheetVersionsRef.current = new Map();
+    sheetEpochRef.current = newSheetEpoch();
+    sentAvatarRef.current = new Map();
     sheetUnlockedRef.current = { ...(resume?.data.sheetUnlocked ?? {}) };
     sheetQueueRef.current = createSerialQueue();
     for (const t of masterSheetTimersRef.current.values()) clearTimeout(t);
@@ -935,7 +970,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             .catch(() => [])
             .then(avatars => {
               assignCharacterRef.current?.(peerId, character.id, toAssignedCharacter(character, avatars));
-              return _sendMySheet(peerId, character, avatars);
+              return _sendMySheet(peerId, character, { avatars, join: true });
             })
             .then(() => {
               hostRef.current?.sendTo(peerId, { type: 'SHEET_LOCK', unlocked: sheetUnlockedRef.current[character.id] ?? false });
@@ -1099,7 +1134,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           const prev = sheetSyncRef.current.base && sheetSyncRef.current.base.id !== sheet.id
             ? INITIAL_SHEET_SYNC
             : sheetSyncRef.current;
-          const r = sheetOnRemote(prev, sheet, version);
+          const r = sheetOnRemote(prev, sheet, version, {
+            refused: msg.reason === 'refused',
+            keepAvatar: msg.avatarOmitted === true,
+          });
           setSheetSync(r.state);
           if (r.resend) sendPendingSheet();
         } else if (msg.type === 'SHEET_SAVED') {
@@ -1588,7 +1626,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (source !== 'master' || sessionRef.current.role !== 'host') return;
     if (!hostWorldIdRef.current || char.worldId !== hostWorldIdRef.current) return;
     const versions = sheetVersionsRef.current;
-    if (versions.has(char.id)) versions.set(char.id, (versions.get(char.id) ?? 1) + 1);
+    if (versions.has(char.id)) versions.set(char.id, sheetVersionOf(versions, char.id, sheetEpochRef.current) + 1);
     const timers = masterSheetTimersRef.current;
     const pending = timers.get(char.id);
     if (pending) clearTimeout(pending);
@@ -1602,7 +1640,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         // Resolvido depois dos awaits: o jogador pode ter reconectado com outro peerId
         const peerId = hostRef.current?.peerForCharacter(char.id);
         if (!peerId) return;
-        await _sendMySheet(peerId, stored, avatars);
+        await _sendMySheet(peerId, stored, { avatars });
         _refreshAssigned(stored, avatars);
       })().catch(console.warn);
     }, 800));

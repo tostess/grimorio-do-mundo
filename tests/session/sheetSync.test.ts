@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  INITIAL_SHEET_SYNC, SHEET_DISCARDED_NOTICE,
+  INITIAL_SHEET_SYNC, SHEET_DISCARDED_NOTICE, SHEET_REFUSED_NOTICE,
   sheetOnRemote, sheetOnEdit, sheetTakeSend, sheetOnSaved, sheetDisplayed, isSheetPending, sheetOnReconnect, sheetOnLock, SHEET_LOCKED_NOTICE,
   type SheetSync,
 } from '../../src/session/sheetSync.ts';
 import { toPlayerSheet, type PlayerSheet } from '../../src/session/playerSheet.ts';
+import { newSheetEpoch, sheetVersionOf } from '../../src/session/sheetVersion.ts';
 import { createDefaultCharacter } from '../../src/types/character.ts';
 
 function sheet(name: string): PlayerSheet {
@@ -174,4 +175,45 @@ test('cadeado aberto ou nada pendente não muda nada', () => {
   const s = sheetOnEdit(joined(1), sheet('A'));
   assert.deepEqual(sheetOnLock(s, true), s);
   assert.deepEqual(sheetOnLock(joined(1), false), joined(1));
+});
+
+// Host reaberto/retomado: as versões recomeçam da época nova, não de 1
+test('edição guardada de antes do host reabrir é descartada com aviso', () => {
+  let s = sheetOnEdit(joined(1), sheet('Edição velha'));
+  const sent = sheetTakeSend(s);
+  assert.ok(sent.msg);
+  s = sheetOnReconnect(sent.state);
+  const fresh = sheetVersionOf(new Map(), 'c1', newSheetEpoch(1_764_000_000_000));
+  const r = sheetOnRemote(s, sheet('Do mestre'), fresh);
+  assert.equal(r.resend, false);
+  assert.equal(r.state.local, null);
+  assert.equal(r.state.inFlight, null);
+  assert.equal(r.state.notice, SHEET_DISCARDED_NOTICE);
+  assert.equal(sheetDisplayed(r.state)?.name, 'Do mestre');
+  assert.equal(r.state.version, fresh);
+});
+
+test('recusa por dados inválidos tem aviso próprio', () => {
+  const s = sheetOnEdit(joined(1), sheet('Inválida'));
+  const sent = sheetTakeSend(s);
+  assert.ok(sent.msg);
+  const r = sheetOnRemote(sent.state, sheet('Base'), 2, { refused: true });
+  assert.equal(r.state.local, null);
+  assert.equal(r.state.inFlight, null);
+  assert.equal(r.state.notice, SHEET_REFUSED_NOTICE);
+  assert.equal(sheetDisplayed(r.state)?.name, 'Base');
+});
+
+test('MY_SHEET sem avatar mantém o avatar que o celular já tem', () => {
+  const first = sheetOnRemote(INITIAL_SHEET_SYNC, { ...sheet('Base'), avatarDataUrl: 'data:image/png;base64,AAA' }, 1).state;
+  const kept = sheetOnRemote(first, sheet('Nova'), 2, { keepAvatar: true }).state;
+  assert.equal(sheetDisplayed(kept)?.name, 'Nova');
+  assert.equal(sheetDisplayed(kept)?.avatarDataUrl, 'data:image/png;base64,AAA');
+  // Com edição pendente na mesma versão (reconexão) também
+  const edited = sheetOnEdit(first, { ...first.base!, name: 'Editada' });
+  const same = sheetOnRemote(edited, sheet('Base'), 1, { keepAvatar: true }).state;
+  assert.equal(same.base?.avatarDataUrl, 'data:image/png;base64,AAA');
+  // Sem keepAvatar o avatar da mensagem vale, inclusive quando foi removido
+  const removed = sheetOnRemote(first, sheet('Nova'), 2).state;
+  assert.equal(sheetDisplayed(removed)?.avatarDataUrl, undefined);
 });

@@ -14,7 +14,9 @@ export type SessionMessage =
   | { type: 'NOTEBOOK_SAVED'; rev: number; updatedAt: string }
   // Ficha completa (sem notas do mestre) — só para o dono: ao entrar e sempre que mudar no PC.
   // version: contador do host por ficha; o SHEET_UPDATE diz em qual versão a edição se baseou
-  | { type: 'MY_SHEET'; sheet: PlayerSheet; version: number }
+  // avatarOmitted: a imagem do avatar não veio (só vai na entrada ou quando muda) — o dono mantém a que tem.
+  // reason 'refused': resposta a um SHEET_UPDATE recusado por dados inválidos
+  | { type: 'MY_SHEET'; sheet: PlayerSheet; version: number; avatarOmitted?: boolean; reason?: 'refused' }
   // Edição da ficha pelo dono (jogador → host); o host aplica a política do cadeado
   | { type: 'SHEET_UPDATE'; sheet: PlayerSheet; baseVersion: number; rev: number }
   | { type: 'SHEET_SAVED'; rev: number; version: number }

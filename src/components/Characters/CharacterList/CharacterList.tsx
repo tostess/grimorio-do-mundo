@@ -3,6 +3,7 @@ import { useWorldStore } from '../../../store/worldContext';
 import {
   loadCharactersDB,
   upsertCharacterDB,
+  patchCharacterDB,
   deleteCharacterDB,
 } from '../../../utils/storageDB';
 import { createDefaultCharacter, abilityMod, type Character } from '../../../types/character';
@@ -48,8 +49,9 @@ export function CharacterList() {
 
   const handleChange = useCallback((updated: Character) => {
     setCharacters(prev => prev.map(c => c.id === updated.id ? updated : c));
-    upsertCharacterDB(updated)
-      .then(() => emitCharacterSaved(updated, 'master'))
+    // Pela fila de patches: fica na ordem das gravações vindas do jogador (SHEET_UPDATE)
+    patchCharacterDB(updated.id, () => updated)
+      .then(saved => { if (saved) emitCharacterSaved(saved, 'master'); })
       .catch(console.error);
   }, []);
 

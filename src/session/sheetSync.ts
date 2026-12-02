@@ -18,6 +18,8 @@ export const SHEET_DISCARDED_NOTICE = 'O mestre atualizou sua ficha; sua última
 
 export const SHEET_LOCKED_NOTICE = 'O mestre travou a ficha.';
 
+export const SHEET_REFUSED_NOTICE = 'Sua alteração não foi aceita pelo mestre (dados inválidos); a ficha voltou à última versão salva.';
+
 export const INITIAL_SHEET_SYNC: SheetSync = {
   base: null, version: 0, local: null, inFlight: null, nextRev: 1, notice: null,
 };
@@ -26,7 +28,15 @@ export function isSheetPending(s: SheetSync): boolean {
   return s.local !== null || s.inFlight !== null;
 }
 
-export function sheetOnRemote(s: SheetSync, sheet: PlayerSheet, version: number): { state: SheetSync; resend: boolean } {
+// refused: o host recusou a última edição por dados inválidos (não por versão velha).
+// keepAvatar: a mensagem veio sem a imagem do avatar — continua a que o celular já tem.
+export function sheetOnRemote(
+  s: SheetSync,
+  incoming: PlayerSheet,
+  version: number,
+  opts: { refused?: boolean; keepAvatar?: boolean } = {},
+): { state: SheetSync; resend: boolean } {
+  const sheet = opts.keepAvatar ? { ...incoming, avatarDataUrl: s.base?.avatarDataUrl } : incoming;
   if (!isSheetPending(s)) return { state: { ...s, base: sheet, version }, resend: false };
   // Mesma versão: nada mudou no host. Com envio em voo é uma correção do que ele acabou de gravar
   // (a resposta do voo ainda vem); sem, é reconexão (ver sheetOnReconnect) e a edição vai de novo
@@ -34,8 +44,9 @@ export function sheetOnRemote(s: SheetSync, sheet: PlayerSheet, version: number)
     return { state: { ...s, base: sheet }, resend: s.inFlight === null };
   }
   // O mestre prevalece
+  const notice = opts.refused ? SHEET_REFUSED_NOTICE : SHEET_DISCARDED_NOTICE;
   return {
-    state: { ...s, base: sheet, version, local: null, inFlight: null, notice: SHEET_DISCARDED_NOTICE },
+    state: { ...s, base: sheet, version, local: null, inFlight: null, notice },
     resend: false,
   };
 }
