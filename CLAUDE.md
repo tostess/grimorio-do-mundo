@@ -21,6 +21,8 @@ O trabalho passou do Claude Code para o Codex no meio da **finalização da Fase
   (4) oferecer sessão de teste ao usuário (mestre local, jogador no celular pelo preview, fichas liberadas 🔓) e
   reportar as decisões tomadas; (5) perguntar ao usuário: merge local, PR ou manter o branch.
 - Depois: **criação guiada de personagem** (próxima atualização pedida pelo usuário).
+- **Combate por turnos — design APROVADO pelo usuário (02/12/2026):** `docs/superpowers/specs/2026-12-02-combate-por-turnos-design.md`. Próximo passo: escrever o plano (writing-plans) e implementar no `feat/jogador-mobile`.
+- **Mundo de exemplo "História do Brasil"** (`src/data/brazilWorld.ts`, botão 🇧🇷 na tela de campanhas): linha do tempo de 1494 até hoje com 9 eras — pedido do usuário para ver a timeline com dados reais.
 
 ---
 
@@ -1169,6 +1171,7 @@ veem a mesma coisa, rotulada simplesmente "🗺️ Mapa" nas duas UIs.
 - **Retrato do personagem no token** (`MapToken.avatarDataUrl`): token de jogador exibe o avatar da ficha vinculada (círculo recortado via Konva `clipFunc`), com fallback para círculo colorido + iniciais quando não há avatar.
 - **NPCs**: convivem três conceitos independentes e não sincronizados entre si — `InitiativeEntry` (`isNPC:true`, ad-hoc, só existe durante o combate), `MapToken` (`isNPC:true`, posição/cor no grid, sobrevive ao fim do combate) e o **roster de NPCs** (`SessionNpc`, painel do mestre, ver Fase 11) — cada um pode alimentar os outros via ações manuais, mas nenhum é fonte única da verdade.
 - **Hierarquia entre mapas (Fase 13):** um mapa pode ter um mapa-pai (`BattleMap.parentMapId`) e marcadores navegáveis (`MapMarker.linkedMapId`) que abrem um mapa filho, formando uma árvore mundo → local → cena. Navegação entre níveis é sempre disparada pelo mestre via `navigateToMap()`; jogadores só veem marcadores revelados como informação (`GuestBattleView`), nunca trocam o mapa ativo sozinhos. Breadcrumb (`computeBreadcrumb()`) mostra a cadeia de ancestrais; excluir um mapa-pai reatribui `parentMapId: null` aos filhos (viram raiz) em vez de excluí-los ou bloquear a exclusão.
+- **Régua do jogador (02/12/2026):** botão 📏 em `GuestBattleView` ativa medição local por arraste (mouse ou um dedo), em pés, com a mesma distância de células do mestre (quadradas ou hexagonais). Enquanto ativa, desabilita pan de um dedo e arraste de tokens; zoom com dois dedos continua disponível. Desativar a régua ou trocar de mapa limpa a medição. Não envia mensagens P2P nem altera tokens.
 
 ### Sessão Ao Vivo (Mesa Digital)
 
