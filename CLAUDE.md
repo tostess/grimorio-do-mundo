@@ -6,7 +6,14 @@ Aplicativo offline-first para worldbuilding guiado de campanhas de RPG de mesa (
 
 ---
 
-## ⏸️ ONDE PAROU (02/12/2026) — handoff para o Codex
+## ⏸️ ONDE PAROU (03/12/2026)
+
+- **Criação Interativa de Personagem** pronta para revisão no branch local `feat/criacao-interativa-personagem`
+  (a partir de `feat/jogador-mobile` em `559cfeb`; **sem push/merge**). Relatório: **`docs/CRIACAO-INTERATIVA.md`**
+  (o que está pronto, como testar, comandos, resultados, cobertura do catálogo, pendências). Ver "Fase 18" abaixo.
+- O bloco abaixo (handoff de 02/12) é histórico.
+
+### Handoff para o Codex (02/12/2026)
 
 O trabalho passou do Claude Code para o Codex no meio da **finalização da Fase 16**. Detalhes completos em
 **`docs/HANDOFF-CODEX.md`**. Resumo:
@@ -1132,6 +1139,17 @@ que os jogadores mudaram e desfaz. Mesmo branch `feat/jogador-mobile`, ainda sem
 **Pendências:** testar em aparelhos reais; a faixa fica dentro do `canvasWrapper` (`role="img"`) — leitor de tela pode ignorar os botões (há lista `sr-only`); NPCs do mapa entram com PV 10 (editável na janela); não há NPC aliado no Turno de Vantagem ("Inimigos" = todos os NPCs); revisão final foi feita pelo próprio autor (sem revisor independente).
 
 ---
+
+### ✅ Fase 18 — Criação Interativa de Personagem — PRONTA PARA REVISÃO (03/12/2026)
+
+**Plano/decisões:** `docs/superpowers/plans/2026-12-03-criacao-interativa.md` · **Relatório:** `docs/CRIACAO-INTERATIVA.md` · **Branch:** `feat/criacao-interativa-personagem` (local)
+
+- **5e 2014 / SRD 5.1, só nível 1.** O guia não calcula: monta escolhas e chama `applyBuild` (mesma calculadora da ficha)
+- Camadas: contrato/motor puro em `src/domain/character-builder/` (`evaluateBuilder`, `changeBuilderChoice`, `finalizeBuilder`, `draftStore`, `reserve`), dados do guia em `src/data/character-builder/`, telas em `src/components/Characters/CharacterBuilder/`, borda do host em `src/session/builderSubmit.ts`
+- Guia celular-primeiro: objetivo → nome → classe (2–3 recomendadas + "Ver todas" + comparar) → raça → antecedente → atributos (conjunto padrão ou compra de pontos) → um requisito por tela → revisão (erros de regra × dicas) → ensaio do primeiro turno. Troca anterior guarda escolhas inválidas em `draft.parked` e as devolve
+- PC: "+ Nova Ficha" → Criar com guia / Criar manualmente / Reservar para o jogador (ficha vazia com PIN e `creation.status='reserved'`)
+- Celular: reserva aparece na lista com "✨ Criar personagem"; PIN abre o guia; rascunho no aparelho; `BUILDER_SUBMIT`/`BUILDER_SAVED`/`BUILDER_REJECTED` (idempotente por `submissionId`, personagem pela conexão); "enviada" só após gravação no mestre
+- Verificado: 397 testes, tsc, build, 43/43 verificações no navegador (viewport de celular). **Não testado em celular físico nem em queda de rede real** (ver relatório)
 
 ## Regras de Negócio
 
