@@ -13,7 +13,8 @@ O arquivo não versionado `docs/superpowers/specs/2026-12-03-character-builder-c
 | `17892d3` | Rascunho local, decisão do host para o envio (`decideBuilderSubmit`), campo `Character.creation` |
 | `42561b5` | Telas do guia (objetivo, nome, classe com comparação, raça, antecedente, atributos, requisitos, revisão, ensaio do turno) |
 | `4f15bc0` | Integração: Nova Ficha (guia / manual / reservar) no PC, protocolo `BUILDER_*`, guia no celular |
-| último | Ajustes vindos da verificação no navegador |
+| `ac11e35` | Ajustes vindos da verificação no navegador |
+| `5242494` | Este relatório e a Fase 18 no CLAUDE.md |
 
 ## O que está pronto
 
