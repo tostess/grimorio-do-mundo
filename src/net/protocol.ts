@@ -24,6 +24,11 @@ export type SessionMessage =
   // Edição da ficha pelo dono (jogador → host); o host aplica a política do cadeado
   | { type: 'SHEET_UPDATE'; sheet: PlayerSheet; baseVersion: number; rev: number }
   | { type: 'SHEET_SAVED'; rev: number; version: number }
+  // Criação guiada (jogador → host): só escolhas; o host recalcula a ficha e grava numa vez.
+  // submissionId torna o reenvio idempotente (a confirmação pode se perder numa queda)
+  | { type: 'BUILDER_SUBMIT'; schemaVersion: number; submissionId: string; draft: unknown; policyVersion: string; catalogVersion: string }
+  | { type: 'BUILDER_SAVED'; submissionId: string }
+  | { type: 'BUILDER_REJECTED'; submissionId: string; reason: string; messages: string[] }
   // Cadeado da ficha (host → dono): liberada = o jogador edita tudo menos os campos do mestre
   | { type: 'SHEET_LOCK'; unlocked: boolean }
   | { type: 'ROSTER'; characters: RosterEntry[] }

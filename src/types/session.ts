@@ -31,6 +31,8 @@ export interface RosterEntry {
   level: number;
   avatarThumb?: string;
   status: 'free' | 'in_use' | 'locked';
+  // Ficha vazia reservada pelo mestre: o jogador monta o personagem pelo guia
+  pending?: boolean;
 }
 
 export interface AssignedCharacter {

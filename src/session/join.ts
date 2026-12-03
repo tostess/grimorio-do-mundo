@@ -29,6 +29,7 @@ export function buildRoster(
         level: c.level,
         avatarThumb: thumbs[c.id],
         status: isLocked(c.id) ? 'locked' : inUse ? 'in_use' : 'free',
+        ...(c.creation?.status === 'reserved' ? { pending: true } : {}),
       };
     })
     .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));

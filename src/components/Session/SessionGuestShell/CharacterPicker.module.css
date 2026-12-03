@@ -175,3 +175,13 @@
   align-self: flex-start;
   margin-top: 0.5rem;
 }
+
+.badgeNew {
+  font-size: 0.72rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  white-space: nowrap;
+  color: var(--gold-light);
+  border: 1px solid var(--gold-dark);
+  background: rgba(201, 168, 76, 0.12);
+}

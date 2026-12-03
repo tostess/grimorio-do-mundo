@@ -123,9 +123,12 @@ export function CharacterPicker() {
                 <span className={styles.cardText}>
                   <span className={styles.cardName}>{entry.name}</span>
                   <span className={styles.cardMeta}>
-                    {[entry.race, entry.class].filter(Boolean).join(' · ')} · nível {entry.level}
+                    {entry.pending
+                      ? 'Ficha vazia: você cria pelo guia'
+                      : <>{[entry.race, entry.class].filter(Boolean).join(' · ')} · nível {entry.level}</>}
                   </span>
                 </span>
+                {entry.pending && entry.status === 'free' && <span className={styles.badgeNew}>✨ Criar personagem</span>}
                 {entry.status === 'in_use' && <span className={styles.badgeBusy}>Em jogo</span>}
                 {entry.status === 'locked' && <span className={styles.badgeLocked}>Bloqueado</span>}
               </button>

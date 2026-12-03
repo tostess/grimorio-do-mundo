@@ -14,6 +14,7 @@ import { MobileShell } from './MobileShell';
 import { useIsMobile } from './useIsMobile';
 import { PlayerSheetView } from './PlayerSheetView';
 import { InitiativePrompt } from './InitiativePrompt';
+import { PlayerBuilder, useBuilderGate } from './PlayerBuilder';
 
 
 // Destaque grande e chamativo — o jogador não deve ter dúvida de onde marcar "pronto"
@@ -143,6 +144,23 @@ export function SessionGuestShell() {
   const wakeLock = useWakeLock(inSession);
   const isMobile = useIsMobile();
   const confirmLeave = useConfirmLeave();
+  const builderGate = useBuilderGate();
+
+  if (inSession && builderGate.active) {
+    return (
+      <div className={styles.builderScreen}>
+        {session.connectionStatus === 'reconnecting' && (
+          <div className={styles.reconnectBar} role="status">
+            <span className={styles.reconnectSpinner} /> Reconectando ao mestre… seu rascunho está salvo.
+          </div>
+        )}
+        <PlayerBuilder gate={builderGate} />
+        <p className={styles.builderLeave}>
+          <button type="button" className="btn btn-sm" onClick={confirmLeave}>🚪 Sair da sessão</button>
+        </p>
+      </div>
+    );
+  }
 
   if (isMobile && inSession) return <MobileShell wakeLock={wakeLock} />;
 

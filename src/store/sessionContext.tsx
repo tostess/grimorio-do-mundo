@@ -35,6 +35,7 @@ import { createPinGuard } from '../session/pin';
 import { buildRoster, decideJoin, createSerialQueue } from '../session/join';
 import { applyPlayerSheetUpdate, playerSheetDiffers } from '../session/sheetPolicy';
 import { applyBuild } from '../rules/engine';
+import { decideBuilderSubmit } from '../session/builderSubmit';
 import { loadMasterContent } from '../rules/masterContent';
 import { newSheetEpoch, sheetVersionOf, shouldSendAvatar } from '../session/sheetVersion';
 import {
@@ -452,6 +453,10 @@ interface OpenSessionOptions {
   resume?: SessionRecord;
 }
 
+export type BuilderReply =
+  | { kind: 'saved'; submissionId: string }
+  | { kind: 'rejected'; submissionId: string; reason: string; messages: string[] };
+
 interface SessionContextType {
   session: SessionState;
   audioAssetsVersion: number;
@@ -474,6 +479,10 @@ interface SessionContextType {
   // session.mySheet já mostra a edição local; session.mySheetUnlocked/sheetNotice vêm do host
   editMySheet: (sheet: PlayerSheet) => void;
   dismissSheetNotice: () => void;
+  // Criação guiada (guest → host): devolve false sem conexão aberta (o rascunho fica no aparelho)
+  submitBuilder: (msg: Omit<Extract<SessionMessage, { type: 'BUILDER_SUBMIT' }>, 'type'>) => boolean;
+  // Última resposta do host a um BUILDER_SUBMIT
+  builderReply: BuilderReply | null;
   // Edição da ficha ainda não confirmada pelo host
   sheetSaving: boolean;
   // Cadeado da ficha (host): liberada = o jogador edita tudo menos o que o mestre controla
@@ -578,6 +587,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const sheetSyncRef = useRef<SheetSync>(INITIAL_SHEET_SYNC);
   const sheetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [sheetSaving, setSheetSaving] = useState(false);
+  const [builderReply, setBuilderReply] = useState<BuilderReply | null>(null);
   const setSheetSync = useCallback((next: SheetSync) => {
     sheetSyncRef.current = next;
     dispatch({ type: 'SET_SHEET_SYNC', mySheet: sheetDisplayed(next), notice: next.notice });
@@ -817,6 +827,53 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }), [_sendMySheet, _refreshAssigned, _recordSheetChanges]);
 
+  // BUILDER_SUBMIT (host): criação guiada da ficha reservada. O personagem vem da conexão; o rascunho
+  // só traz escolhas e a ficha é recalculada aqui. Gravação numa vez só, idempotente pelo submissionId
+  const _handleBuilderSubmit = useCallback((
+    from: string,
+    msg: Extract<SessionMessage, { type: 'BUILDER_SUBMIT' }>,
+    worldId: string | null,
+  ): Promise<void> => sheetQueueRef.current(async () => {
+    const submissionId = typeof msg.submissionId === 'string' ? msg.submissionId.slice(0, 80) : '';
+    const reject = (reason: string, messages: string[]) =>
+      hostRef.current?.sendTo(from, { type: 'BUILDER_REJECTED', submissionId, reason, messages });
+    const peer = hostRef.current?.getPeerInfo(from);
+    if (!peer?.characterId || !peer.connected || !worldId) {
+      reject('not_reserved', ['Você não está com uma ficha reservada nesta sessão.']);
+      return;
+    }
+    const characterId = peer.characterId;
+    try {
+      const content = await loadMasterContent(worldId);
+      let decision: ReturnType<typeof decideBuilderSubmit> | null = null;
+      const saved = await patchCharacterDB(characterId, stored => {
+        if (stored.worldId !== worldId) return null;
+        decision = decideBuilderSubmit(stored, msg, content);
+        return decision.kind === 'saved' && !decision.idempotent ? decision.character : null;
+      });
+      const d = decision as ReturnType<typeof decideBuilderSubmit> | null;
+      if (!d) { reject('not_reserved', ['Ficha não encontrada no computador do mestre.']); return; }
+      if (d.kind === 'rejected') { reject(d.reason, d.messages); return; }
+      const char = saved ?? d.character;
+      if (saved) {
+        const versions = sheetVersionsRef.current;
+        versions.set(characterId, sheetVersionOf(versions, characterId, sheetEpochRef.current) + 1);
+      }
+      const target = hostRef.current?.peerForCharacter(characterId) ?? from;
+      hostRef.current?.sendTo(target, { type: 'BUILDER_SAVED', submissionId });
+      const avatars = await loadAvatars().catch((): AvatarEntry[] => []);
+      await _sendMySheet(target, char, { avatars, join: true });
+      if (saved) {
+        _refreshAssigned(saved, avatars);
+        emitCharacterSaved(saved, 'player');
+        _addLog('system', 'Sistema', 'system', `${saved.name} foi criado pelo guia (${[saved.race, saved.class].filter(Boolean).join(' · ')}, nível 1).`);
+      }
+    } catch (err) {
+      console.warn('[Guia] falha ao gravar a criação guiada:', err);
+      reject('error', ['O computador do mestre não conseguiu gravar. Seu rascunho continua salvo; tente de novo.']);
+    }
+  }), [_sendMySheet, _refreshAssigned, _addLog]);
+
   const openSession = useCallback((options: OpenSessionOptions = {}): string => {
     hostRef.current?.destroy();
     guestRef.current?.destroy();
@@ -944,6 +1001,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (msg.type === 'SHEET_UPDATE') {
           void _handleSheetUpdate(from, msg, worldId).catch(console.warn);
         }
+        if (msg.type === 'BUILDER_SUBMIT') {
+          void _handleBuilderSubmit(from, msg, worldId).catch(console.warn);
+        }
         if (msg.type === 'TOKEN_MOVE') {
           const cur = sessionRef.current;
           const rec = cur.activeBattleMapId ? cur.battleMaps.find(b => b.map.id === cur.activeBattleMapId) : null;
@@ -1070,7 +1130,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       _addLog('host', 'Sistema', 'system', `Sessão aberta com código: ${code}`);
     }
     return code;
-  }, [_addLog, _sendMySheet, _handleSheetUpdate]);
+  }, [_addLog, _sendMySheet, _handleSheetUpdate, _handleBuilderSubmit]);
 
   const joinSession = useCallback((hostId: string, auto?: { characterId: string; pin: string }) => {
     // Solta as refs ANTES de destruir: o 'close' da conexão antiga não pode ser tratado como queda da nova
@@ -1211,6 +1271,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           });
           setSheetSync(r.state);
           if (r.resend) sendPendingSheet();
+        } else if (msg.type === 'BUILDER_SAVED') {
+          if (typeof msg.submissionId === 'string') setBuilderReply({ kind: 'saved', submissionId: msg.submissionId });
+        } else if (msg.type === 'BUILDER_REJECTED') {
+          if (typeof msg.submissionId !== 'string') return;
+          const messages = Array.isArray(msg.messages)
+            ? msg.messages.filter((m): m is string => typeof m === 'string').map(m => m.slice(0, 300)).slice(0, 20)
+            : [];
+          setBuilderReply({ kind: 'rejected', submissionId: msg.submissionId, reason: String(msg.reason).slice(0, 40), messages });
         } else if (msg.type === 'SHEET_SAVED') {
           setSheetSync(sheetOnSaved(sheetSyncRef.current, msg.rev, msg.version));
           // Com o jogador ainda digitando, o timer do editMySheet manda o resto
@@ -1454,6 +1522,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       sendPendingSheet();
     }, 800);
   }, [setSheetSync, sendPendingSheet]);
+
+  const submitBuilder = useCallback((msg: Omit<Extract<SessionMessage, { type: 'BUILDER_SUBMIT' }>, 'type'>): boolean => {
+    const guest = guestRef.current;
+    if (sessionRef.current.role !== 'guest' || !guest?.isOpen()) return false;
+    guest.send({ type: 'BUILDER_SUBMIT', ...msg });
+    return true;
+  }, []);
 
   const dismissSheetNotice = useCallback(() => {
     if (!sheetSyncRef.current.notice) return;
@@ -2070,6 +2145,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       editNotebook,
       editMySheet,
       dismissSheetNotice,
+      submitBuilder,
+      builderReply,
       sheetSaving,
       setSheetUnlocked,
       combatSetup,

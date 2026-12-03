@@ -827,3 +827,16 @@
     font-size: 16px;
   }
 }
+
+/* Criação guiada (ficha reservada): ocupa a tela, rola por inteiro */
+.builderScreen {
+  height: 100vh;
+  height: 100dvh;
+  overflow-y: auto;
+  background: var(--bg);
+  padding-top: env(safe-area-inset-top);
+}
+.builderLeave {
+  text-align: center;
+  margin: 0 0 calc(16px + env(safe-area-inset-bottom));
+}

@@ -12,6 +12,9 @@ import { emitCharacterSaved, onCharacterSaved } from '../../../utils/characterEv
 import { ContentLibrary } from '../ContentLibrary/ContentLibrary';
 import { AvatarGallery } from '../AvatarGallery/AvatarGallery';
 import { CharacterSheet } from '../CharacterSheet/CharacterSheet';
+import { MasterBuilder, NewCharacterMenu } from '../CharacterBuilder/MasterBuilder';
+import { createReservedCharacter } from '../../../domain/character-builder/reserve';
+import type { AbilityMethod } from '../../../domain/character-builder/contract';
 import styles from './CharacterList.module.css';
 
 type SubView = 'chars' | 'avatars' | 'library';
@@ -23,6 +26,8 @@ export function CharacterList() {
   const [avatars, setAvatars] = useState<AvatarEntry[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [newMenu, setNewMenu] = useState(false);
+  const [guide, setGuide] = useState<{ method: AbilityMethod; resume: boolean } | null>(null);
 
   useEffect(() => {
     if (!activeWorldId) return;
@@ -58,10 +63,27 @@ export function CharacterList() {
 
   async function handleCreate() {
     if (!activeWorldId) return;
+    setNewMenu(false);
+    setGuide(null);
     const char = createNewCharacter(activeWorldId);
     await upsertCharacterDB(char);
     setCharacters(prev => [...prev, char]);
     setSelectedId(char.id);
+  }
+
+  async function handleGuideCreated(char: Character) {
+    await upsertCharacterDB(char);
+    setCharacters(prev => [...prev, char]);
+    setGuide(null);
+    setSelectedId(char.id);
+  }
+
+  async function handleReserve(method: AbilityMethod) {
+    if (!activeWorldId) return;
+    setNewMenu(false);
+    const char = createReservedCharacter(activeWorldId, method);
+    await upsertCharacterDB(char);
+    setCharacters(prev => [...prev, char]);
   }
 
   async function handleDelete(id: string) {
@@ -72,6 +94,19 @@ export function CharacterList() {
   }
 
   const selectedChar = characters.find(c => c.id === selectedId) ?? null;
+
+  if (guide && activeWorldId && subView === 'chars') {
+    return (
+      <MasterBuilder
+        worldId={activeWorldId}
+        method={guide.method}
+        resume={guide.resume}
+        onCreated={handleGuideCreated}
+        onManual={() => { void handleCreate(); }}
+        onExit={() => setGuide(null)}
+      />
+    );
+  }
 
   // Show CharacterSheet when a character is selected in chars view
   if (selectedChar && subView === 'chars') {
@@ -121,10 +156,19 @@ export function CharacterList() {
               <span className={styles.listCount}>
                 {characters.length} personagem{characters.length !== 1 ? 's' : ''}
               </span>
-              <button className={styles.createBtn} onClick={handleCreate}>
+              <button className={styles.createBtn} onClick={() => setNewMenu(true)}>
                 + Nova Ficha
               </button>
             </div>
+            {newMenu && activeWorldId && (
+              <NewCharacterMenu
+                worldId={activeWorldId}
+                onGuide={(method, resume) => { setNewMenu(false); setGuide({ method, resume }); }}
+                onManual={() => { void handleCreate(); }}
+                onReserve={method => { void handleReserve(method); }}
+                onClose={() => setNewMenu(false)}
+              />
+            )}
 
             {loading && <p className={styles.loading}>Carregando personagens...</p>}
 
@@ -200,6 +244,14 @@ function CharacterCard({ char, avatar, onOpen, onDelete }: CardProps) {
         )}
         {char.playerName && (
           <div className={styles.cardPlayer}>👤 {char.playerName}</div>
+        )}
+        {char.creation?.status === 'reserved' && (
+          <div className={styles.cardReserved} title="O jogador escolhe esta ficha na sessão, digita o PIN e monta o personagem pelo guia">
+            ⏳ Aguardando o jogador criar{char.pin ? ` · PIN ${char.pin}` : ''}
+          </div>
+        )}
+        {char.creation?.status === 'complete' && char.creation.guided && (
+          <div className={styles.cardPlayer}>🧭 Criada pelo guia</div>
         )}
 
         {/* HP bar */}
