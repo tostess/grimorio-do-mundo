@@ -1114,6 +1114,23 @@ que os jogadores mudaram e desfaz. Mesmo branch `feat/jogador-mobile`, ainda sem
 - Registro: conflito de `build:activate` só olha o `build` (edições posteriores de campos calculados são sobrescritas, intenção explícita do mestre); desfazer marca "desfeito" mesmo se a reversão não mudou nada; flag `undone` não atômica; evento emitido mesmo se a gravação falhar; item re-adicionado entra no fim da lista
 - Ainda sem teste em aparelhos reais; sem criação guiada de personagem, multiclasse na interface, regras de 2024, compêndio de talentos/itens além do SRD ou carga com penalidade
 
+### ✅ Fase 17 — Combate por turnos — CONCLUÍDA (02/12/2026)
+
+**Design:** `docs/superpowers/specs/2026-12-02-combate-por-turnos-design.md` · **Plano:** `docs/superpowers/plans/2026-12-02-combate-por-turnos.md` · **Branch:** `feat/combate-turnos` (a partir de `feat/jogador-mobile` em `c5ad949`)
+
+**Motivação:** com mapa ativo o mestre não achava como iniciar combate (o rastreador só existia na tela de painéis), o "Pronto" não levava a nada e a iniciativa era digitada pelo mestre.
+
+- [x] **Regras puras** em `src/session/combat.ts` (19 testes): fases `idle → advantage → rolling → running`, `setupCombat`, `endAdvantage`, `recordInitiative` (jogador, uma vez, só em `rolling`, inteiro −20…60), `setInitiative` (mestre), `rollNpcInitiatives`, `canBegin`, `beginRounds` (desempate: total → bônus → jogador antes de NPC → nome), `nextTurn` (pula NPC caído; jogador caído não — teste de morte), `moveEntry`, `removeEntry`, `addLateEntry`, `playerEntry`, `normalizeCombat` (estado antigo/lixo da rede)
+- [x] **Protocolo:** `COMBAT_STATE { combat }` (host → todos, estado inteiro a cada mudança, também no snapshot) substitui `COMBAT_START`/`COMBAT_END`/`TURN_ADVANCE`/`INITIATIVE_UPDATE`; `INITIATIVE_ROLL { total }` (jogador → host, entrada resolvida pela conexão). `HP_UPDATE`/`CONDITION_CHANGE` iguais
+- [x] **Pronto:** só entra quem está pronto; o mestre marca/desmarca no cartão do jogador e na janela de início; zera ao encerrar o combate (`SessionHost.resetAllReady`). Com combate em andamento, "⚔️ Pôr no combate" põe o jogador no fim da fila sem rolar
+- [x] **Mestre:** botão ⚔️ Combate na barra do mapa e no painel → janela "Iniciar combate" (prontos, NPCs do roster e do mapa, "+ NPC", **Turno de Vantagem**: Nenhum/Jogadores/Inimigos); controles por fase (Fim do Turno de Vantagem, 🎲 Rolar NPCs, ▶ Começar, Próximo →, Encerrar → relatório). Tocar num retrato/linha abre o menu: iniciativa (digitar/🎲), ← Antes/Depois →, dano/cura, remover da ordem. Bestiário e roster entram no fim da fila
+- [x] **Jogador (celular e PC):** janela "🎲 Role sua iniciativa" (d20 + iniciativa da ficha + bônus extra −20…20; rola com rótulo "Iniciativa" em Rolagens); minimizada, volta pelo botão da faixa; reconectando na fase, reabre
+- [x] **Faixa de retratos** (`Combat/CombatStrip`) no topo do mapa para todos, também no "sem mapa" do jogador e acima dos painéis do mestre: rótulo da fase ("Turno de Vantagem — Jogadores", "Rolando iniciativa", "Rodada N · Vez de X"), vez com anel dourado e ▶, ✕ vermelho em PV ≤ 0, ⏳/valor durante a iniciativa, "você" no próprio. No celular substitui a faixa de turno antiga
+
+**Verificado (02/12/2026)** — `playwright-core` + Chrome (fora do projeto), mestre 1400×900, Alaric no iPhone 13, Lyanea e Doran no PC, mundo-demo, mapa sem imagem — 27/27: pronto pelo jogador e pelo mestre; Turno de Vantagem nas duas telas sem janela de rolar; janela no celular e no PC; bônus extra na fórmula; minimizar e reabrir pela faixa; Começar só com todos; ordem decrescente; Próximo; ✕ no celular e no PC; atrasado no fim sem rolar; remover; relatório; pronto zerado; reconexão reabre a janela; 360 px sem rolagem lateral; zero erros de console.
+
+**Pendências:** testar em aparelhos reais; a faixa fica dentro do `canvasWrapper` (`role="img"`) — leitor de tela pode ignorar os botões (há lista `sr-only`); NPCs do mapa entram com PV 10 (editável na janela); não há NPC aliado no Turno de Vantagem ("Inimigos" = todos os NPCs); revisão final foi feita pelo próprio autor (sem revisor independente).
+
 ---
 
 ## Regras de Negócio
@@ -1185,6 +1202,7 @@ veem a mesma coisa, rotulada simplesmente "🗺️ Mapa" nas duas UIs.
 - Fluxo de rolagem: jogador digita `1d20+5` ou monta a rolagem no `DicePanel` (Fase 15.2) → `parseDiceRoll()` (sessão) ou `rollDice()` (ficha) no cliente → exibe localmente → envia `DICE_ROLL` via canal P2P → host faz broadcast → aparece no log do painel do mestre.
 - **Mensagens da ficha (Fase 15.3):** `MY_SHEET { sheet, version, avatarOmitted?, reason? }` (host → dono: ao entrar e reenviado após edição do mestre, recusa ou correção — PV e condições não reenviam, chegam por `HP_UPDATE`/`CONDITION_CHANGE`; a imagem do avatar só vai na entrada ou quando o avatar muda), `SHEET_LOCK { unlocked }` (host → dono: ao trocar o cadeado e após `MY_SHEET` na entrada), `SHEET_UPDATE { sheet, baseVersion, rev }` (dono → host) e `SHEET_SAVED { rev, version }` (host → dono). Todas só entre o host e o dono — nunca em broadcast nem no snapshot. `DICE_ROLL.label?` carrega o rótulo da rolagem.
 - **Biblioteca de conteúdo (Fase 16):** `CONTENT_LIBRARY { data: ContentData }` (host → dono: ao entrar, **antes** de `MY_SHEET`, e a cada mudança da biblioteca do mundo; o guest valida com `parseContentLibrary` e mantém a anterior se vier inválida). Fora do snapshot e do broadcast; `SessionState.customContent` fica `null` até chegar e o jogador só monta o conteúdo da calculadora depois disso.
+- **Combate (Fase 17):** `COMBAT_STATE { combat }` (host → todos; estado inteiro, fase/vez/ordem) e `INITIATIVE_ROLL { total }` (jogador → host, só na fase `rolling`, entrada resolvida pela conexão). Regras em `src/session/combat.ts`.
 - Fluxo de dano: mestre digita valor no painel → `applyHp()` → `UPDATE_ENTRY` local + `HP_UPDATE` broadcast → guests aplicam via `onMessage` handler em `sessionContext.tsx`.
 - **Dois parsers de dado**: `parseDiceRoll` em `src/session/dice.ts` (sessão/log; reexportado por `sessionContext.tsx`; desde a Fase 15.2 aceita várias parcelas `2d6+1d8-1d4+3` e maior/menor `2d20kh1`/`2d20kl1`, até 100 dados e 20 parcelas; devolve `null` se a notação é recusada) e `rollDice` em `src/utils/dice.ts` (fichas, suporta `4d6kh3` keep-highest e lança exceção em notação inválida). Continuam separados; unificar é refactor futuro.
 
