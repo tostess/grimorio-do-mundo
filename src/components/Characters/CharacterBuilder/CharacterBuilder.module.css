@@ -247,6 +247,8 @@
   z-index: 2;
 }
 .footer > * { flex: 1 1 120px; }
+.footer > .footerNotice { flex: 1 1 100%; }
+.footerNotice .changeBox { max-height: 32vh; overflow-y: auto; }
 .manualRow { margin: 0; text-align: center; }
 
 .compareSelects { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }

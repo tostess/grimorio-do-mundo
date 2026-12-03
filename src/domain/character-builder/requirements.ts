@@ -27,6 +27,15 @@ export interface Ctx {
   abilities: CharacterAbilities | null;
 }
 
+// Resumo de uma descrição longa: corta no fim de palavra e marca com reticências
+export function brief(text: string, max = 160): string {
+  const t = text.trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max);
+  const at = cut.lastIndexOf(' ');
+  return `${(at > max * 0.6 ? cut.slice(0, at) : cut).replace(/[\s,;:.]+$/, '')}…`;
+}
+
 export const ex = (short: string, detail = '', termIds: string[] = []): Explanation => ({ short, detail, termIds });
 
 export function opt(
@@ -123,7 +132,7 @@ function itemNames(ctx: Ctx, o: PackageOption): string {
 function pickRequirement(ctx: Ctx, id: string, p: Pick, step: Step): ChoiceRequirement {
   const options = itemsForPick(ctx.content, p.filter).map(item => {
     const w = item.weapon;
-    const detail = w ? `${w.damage} ${w.damageType}${w.properties.length ? ` · ${w.properties.join(', ')}` : ''}` : item.description.slice(0, 160);
+    const detail = w ? `${w.damage} ${w.damageType}${w.properties.length ? ` · ${w.properties.join(', ')}` : ''}` : brief(item.description);
     const prof = item.weapon ? hasWeaponProf(ctx, item.id) : true;
     return opt('item', item.id, item.name, ex(detail), {
       available: prof, reasons: prof ? [] : ['Você não tem proficiência com esta arma.'],

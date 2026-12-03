@@ -254,8 +254,6 @@ export function CharacterBuilder(props: Props) {
         </p>
       </header>
 
-      {lastChange && <ChangeNotice last={lastChange} onDismiss={dismissChange} />}
-
       <main className={styles.main}>{body}</main>
 
       <div className={styles.summaryBar}>
@@ -275,6 +273,7 @@ export function CharacterBuilder(props: Props) {
       {submit.status === 'sending' && <p className={styles.hintBox} role="status">Enviando… aguardando o mestre confirmar a gravação.</p>}
 
       <footer className={styles.footer}>
+        {lastChange && <div className={styles.footerNotice}><ChangeNotice last={lastChange} onDismiss={dismissChange} /></div>}
         <button type="button" className={styles.secondaryBtn} disabled={index === 0} onClick={() => go(index - 1)}>← Voltar</button>
         {page.kind === 'review' || isLast ? (
           <button type="button" className={styles.primaryBtn} disabled={!result.canSubmit || sending || submit.status === 'offline'}

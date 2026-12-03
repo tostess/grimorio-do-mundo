@@ -56,7 +56,7 @@ export function useBuilder(opts: {
     setDraft(next.draft);
     if (c.kind !== 'step') {
       setLastChange(next.changes.length + next.impacts.length > 0
-        ? { changes: next.changes, impacts: next.impacts, names: namesFrom(result, next.changes) }
+        ? { changes: next.changes, impacts: next.impacts, names: { ...namesFrom(next, next.changes), ...namesFrom(result, next.changes) } }
         : null);
     }
     onDraftRef.current?.(next.draft);

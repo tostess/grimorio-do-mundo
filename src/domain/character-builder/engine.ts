@@ -13,7 +13,7 @@ import { spellCastRolls } from '../../session/spellCast.ts';
 import {
   POINT_BUY_BUDGET, POINT_BUY_COST, POINT_BUY_MAX, POINT_BUY_MIN, STANDARD_ARRAY,
 } from '../../data/character-builder/abilityMethods.ts';
-import { BACKGROUND_GUIDE, CLASS_GUIDE, RACE_GUIDE } from '../../data/character-builder/guide.ts';
+import { BACKGROUND_GUIDE, CLASS_GUIDE, GOALS, RACE_GUIDE } from '../../data/character-builder/guide.ts';
 import { raceExtra, subclassExtra } from '../../data/character-builder/raceExtras.ts';
 import {
   BUILDER_SCHEMA_VERSION, STEPS,
@@ -23,7 +23,7 @@ import {
 } from './contract.ts';
 import { backgroundCoverage, catalogVersion, classCoverage, isSrd } from './catalog.ts';
 import { materialize, equipmentGrants } from './materialize.ts';
-import { buildRequirements, ex, fixedSkills, opt, skillLabel, type Ctx } from './requirements.ts';
+import { brief, buildRequirements, ex, fixedSkills, opt, skillLabel, type Ctx } from './requirements.ts';
 
 export { createPolicy, catalogVersion, parsePolicy } from './catalog.ts';
 
@@ -254,6 +254,8 @@ function words(text: string): string {
   return text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 }
 
+const lowerFirst = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
+
 function recommend(draft: BuilderDraft, options: BuilderOption[]): Recommendation[] {
   const concept = words(draft.concept);
   const scored = options.filter(o => o.available).map(o => {
@@ -263,18 +265,20 @@ function recommend(draft: BuilderDraft, options: BuilderOption[]): Recommendatio
     if (g && draft.goal) {
       const s = g.goals[draft.goal] ?? 0;
       score += s;
-      if (s >= 6) reasons.push(g.summary);
+      const goal = GOALS.find(x => x.id === draft.goal);
+      if (s >= 6 && goal && draft.goal !== 'unsure') reasons.push(`Bom para "${goal.label.toLowerCase()}".${g.strengths[0] ? ` Destaque: ${lowerFirst(g.strengths[0].replace(/\.$/, ''))}.` : ''}`);
     }
     const hits = g ? g.keywords.filter(k => concept.includes(words(k))) : [];
     if (hits.length > 0) {
       score += 4 * hits.length;
       reasons.push(`Combina com o que você escreveu: "${hits.slice(0, 2).join('", "')}".`);
     }
-    if (g && g.complexity === 'simples' && draft.goal === 'unsure') reasons.push('Simples para começar.');
+    if (g && g.complexity === 'simples' && draft.goal === 'unsure') reasons.push('Simples para começar: poucas regras para lembrar no turno.');
+    if (g && reasons.length > 0) reasons.push(`Complexidade ${g.complexity}.`);
     return { o, score, reasons };
   }).filter(x => x.score > 0);
   scored.sort((a, b) => b.score - a.score || a.o.ref.id.localeCompare(b.o.ref.id));
-  return scored.slice(0, 3).map((x, i) => ({ ref: x.o.ref, rank: i + 1, reasons: x.reasons.length ? x.reasons : [CLASS_GUIDE[x.o.ref.id]?.summary ?? ''] }));
+  return scored.slice(0, 3).map((x, i) => ({ ref: x.o.ref, rank: i + 1, reasons: x.reasons.length ? x.reasons : [`Complexidade ${CLASS_GUIDE[x.o.ref.id]?.complexity ?? 'média'}.`] }));
 }
 
 function comparisons(options: BuilderOption[]): Comparison[] {
@@ -295,13 +299,13 @@ function gains(ctx: Ctx): { automatic: Gain[]; future: FutureGain[] } {
     push('class', `${cls.id}:armor`, armor.length ? `Armaduras: ${armor.join(', ')}` : 'Sem armaduras', cls.name, 'O que você pode vestir sem penalidade.');
     for (const fid of cls.levels.find(l => l.level === 1)?.featureIds ?? []) {
       const f = getFeature(content, fid);
-      if (f) push('feature', f.id, f.name, cls.name, f.description.slice(0, 160), f.description);
+      if (f) push('feature', f.id, f.name, cls.name, brief(f.description), f.description);
     }
   }
   if (sub) {
     for (const fid of sub.levels.find(l => l.level === 1)?.featureIds ?? []) {
       const f = getFeature(content, fid);
-      if (f) push('feature', f.id, f.name, sub.name, f.description.slice(0, 160), f.description);
+      if (f) push('feature', f.id, f.name, sub.name, brief(f.description), f.description);
     }
     for (const sid of subclassExtra(sub.id).alwaysPrepared) {
       const s = content.spells.find(x => x.id === sid);
@@ -310,27 +314,28 @@ function gains(ctx: Ctx): { automatic: Gain[]; future: FutureGain[] } {
   }
   for (const tid of [...(race?.traitIds ?? []), ...(subrace?.traitIds ?? [])]) {
     const t = getTrait(content, tid);
-    if (t) push('trait', t.id, t.name, subrace && subrace.traitIds.includes(tid) ? subrace.name : race!.name, t.description.slice(0, 160), t.description);
+    if (t) push('trait', t.id, t.name, subrace && subrace.traitIds.includes(tid) ? subrace.name : race!.name, brief(t.description), t.description);
   }
   for (const sid of raceExtra(race?.id ?? null, subrace?.id ?? null).cantrips) {
     const s = content.spells.find(x => x.id === sid);
     if (s) push('spell', sid, s.name, race?.name ?? '', 'Truque concedido pela raça.');
   }
   for (const s of fixedSkills(ctx)) push('skill', s, skillLabel(s), background?.skillProfs.includes(s) ? background.name : race?.name ?? '', 'Perícia treinada automaticamente.');
-  if (background?.featureName) push('background', background.id, background.featureName, background.name, background.featureDescription.slice(0, 160), background.featureDescription);
+  if (background?.featureName) push('background', background.id, background.featureName, background.name, brief(background.featureDescription), background.featureDescription);
 
   const future: FutureGain[] = [];
   if (cls) {
     for (const l of cls.levels.filter(x => x.level >= 2 && x.level <= 4)) {
       for (const fid of l.featureIds) {
         const f = getFeature(content, fid);
-        if (f) future.push({ ref: { kind: 'feature', id: f.id }, name: f.name, level: l.level, explanation: ex(f.description.slice(0, 160)) });
+        if (f) future.push({ ref: { kind: 'feature', id: f.id }, name: f.name, level: l.level, explanation: ex(brief(f.description)) });
       }
       if (l.asi) future.push({ ref: { kind: 'feature', id: `asi-${l.level}` }, name: 'Aumento de atributo ou talento', level: l.level, explanation: ex('+2 em um atributo, +1 em dois, ou um talento.') });
     }
     const subLevel = Math.min(...content.subclasses.filter(s => s.classId === cls.id).flatMap(s => s.levels.map(l => l.level)), 99);
     if (subLevel > 1 && subLevel < 99) future.push({ ref: { kind: 'subclass', id: cls.id }, name: 'Escolha de subclasse', level: subLevel, explanation: ex('Especialização da classe, liberada depois.') });
   }
+  future.sort((a, b) => a.level - b.level);
   return { automatic, future };
 }
 
