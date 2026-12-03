@@ -13,6 +13,7 @@ import { PeersList, InitiativeList, LogFeed, RollsFeed, ChatPanel } from './tabl
 import { MobileShell } from './MobileShell';
 import { useIsMobile } from './useIsMobile';
 import { PlayerSheetView } from './PlayerSheetView';
+import { InitiativePrompt } from './InitiativePrompt';
 
 
 // Destaque grande e chamativo — o jogador não deve ter dúvida de onde marcar "pronto"
@@ -197,6 +198,7 @@ export function SessionGuestShell() {
           )}
           <ReadyBanner />
           <AudioUnlockBanner />
+          <InitiativePrompt />
 
           <div className={styles.panels}>
             <PlayerSheetView />

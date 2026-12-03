@@ -54,20 +54,20 @@ export function InitiativeList() {
 
   return (
     <>
-      {combat.entries[combat.currentTurnIndex] && (
+      {combat.phase === 'running' && combat.entries[combat.currentTurnIndex] && (
         <div className={styles.currentTurnGuest}>
           Turno de <strong>{combat.entries[combat.currentTurnIndex].name}</strong>
         </div>
       )}
       <ul className={styles.initiativeList}>
         {combat.entries.map((entry, idx) => (
-          <li key={entry.id} className={`${styles.initiativeItem} ${idx === combat.currentTurnIndex ? styles.initiativeActive : ''}`}>
-            <span className={styles.iniIni}>{entry.initiative}</span>
+          <li key={entry.id} className={`${styles.initiativeItem} ${combat.phase === 'running' && idx === combat.currentTurnIndex ? styles.initiativeActive : ''}`}>
+            <span className={styles.iniIni}>{entry.initiative ?? (combat.phase === 'rolling' ? '⏳' : '—')}</span>
             <Portrait name={entry.name} src={avatarFor(entry.peerId, entry.characterId)} small />
             <span className={styles.iniName}>{entry.name}</span>
             <span className={styles.iniHp}>{entry.hp}/{entry.hpMax}</span>
             {entry.conditions.length > 0 && <span className={styles.iniConds}>{entry.conditions.length} cond.</span>}
-            {idx === combat.currentTurnIndex && <span className={styles.iniTurnArrow}>←</span>}
+            {combat.phase === 'running' && idx === combat.currentTurnIndex && <span className={styles.iniTurnArrow}>←</span>}
           </li>
         ))}
       </ul>

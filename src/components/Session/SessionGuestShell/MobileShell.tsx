@@ -6,6 +6,7 @@ import { NotebookPanel } from './NotebookPanel';
 import { PeersList, LogFeed, RollsFeed, ChatPanel } from './tablePanels';
 import { initials, AudioUnlockBanner, useConfirmLeave } from './parts';
 import styles from './MobileShell.module.css';
+import { InitiativePrompt } from './InitiativePrompt';
 
 type Tab = 'map' | 'chat' | 'sheet' | 'notes';
 type ChatView = 'chat' | 'rolls' | 'log' | 'table';
@@ -84,6 +85,7 @@ export function MobileShell({ wakeLock }: { wakeLock: { supported: boolean; enab
         <div className={styles.reconnect} role="status">Reconectando ao mestre…</div>
       )}
       <AudioUnlockBanner />
+      <InitiativePrompt />
 
       <main className={styles.main}>
         <section className={`${styles.pane} ${styles.mapPane}`} hidden={tab !== 'map'} aria-label="Mapa">
