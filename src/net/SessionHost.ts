@@ -190,6 +190,15 @@ export class SessionHost {
     this.onPeersChange([...this.peerInfos.values()]);
   }
 
+  // Pronto vale para um combate só: o fim do combate zera todos
+  resetAllReady() {
+    let changed = false;
+    for (const [id, info] of this.peerInfos) {
+      if (info.ready) { this.peerInfos.set(id, { ...info, ready: false }); changed = true; }
+    }
+    if (changed) this.onPeersChange([...this.peerInfos.values()]);
+  }
+
   setPeerReady(peerId: string, ready: boolean) {
     const info = this.peerInfos.get(peerId);
     if (!info) return;

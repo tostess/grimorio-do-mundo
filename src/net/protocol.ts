@@ -1,4 +1,4 @@
-import type { SessionSnapshot, PeerInfo, InitiativeEntry, MapBreadcrumbItem, RosterEntry, JoinRejectReason } from '../types/session';
+import type { SessionSnapshot, PeerInfo, CombatState, MapBreadcrumbItem, RosterEntry, JoinRejectReason } from '../types/session';
 import type { BattleMapRecord } from '../types/map';
 import type { PlayerSheet } from '../session/playerSheet';
 import type { ContentData } from '../rules/content';
@@ -37,7 +37,6 @@ export type SessionMessage =
   | { type: 'ASSIGN_CHARACTER'; peerId: string; characterId: string | null; character: SessionSnapshot['assignedCharacters'][string] | null }
   | { type: 'DICE_ROLL'; peerId: string; playerName: string; notation: string; total: number; rolls: number[]; breakdown: string; label?: string }
   | { type: 'PLAYER_INTENT'; peerId: string; intent: { kind: string; payload: unknown } }
-  | { type: 'INITIATIVE_UPDATE'; entries: InitiativeEntry[] }
   | { type: 'HP_UPDATE'; targetId: string; hp: number }
   | { type: 'CONDITION_CHANGE'; targetId: string; conditions: string[] }
   // AUDIO_CUE: cue leve (Jeito 1). sources: URLs para faixas bundled (guest pode tocar via URL); omitir para faixas IDB (guest carrega do seu IDB local)
@@ -49,9 +48,9 @@ export type SessionMessage =
   | { type: 'AUDIO_ASSET_ACK'; assetId: string; received: number /* chunks confirmados */ }
   | { type: 'TOKEN_MOVE'; tokenId: string; x: number; y: number }
   | { type: 'FOG_UPDATE'; revealed: Array<{ x: number; y: number }> }
-  | { type: 'COMBAT_START'; entries: InitiativeEntry[] }
-  | { type: 'COMBAT_END' }
-  | { type: 'TURN_ADVANCE'; currentTurnIndex: number; round: number }
+  // Combate por turnos: o host manda o estado inteiro a cada mudança; o jogador só envia a própria rolagem
+  | { type: 'COMBAT_STATE'; combat: CombatState }
+  | { type: 'INITIATIVE_ROLL'; total: number }
   | { type: 'CHAT_MESSAGE'; peerId: string; playerName: string; text: string }
   // Anúncio de ação de jogo (ataque/magia/recurso) — vai para o log de interações, não para o chat
   | { type: 'PLAYER_ACTION'; peerId: string; playerName: string; text: string }

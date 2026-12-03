@@ -4,7 +4,7 @@ import {
 } from 'react';
 import type {
   SessionState, SessionRole, PeerInfo, SessionSnapshot, LogEntry,
-  CombatState, InitiativeEntry, AssignedCharacter, SessionRecord, SessionNpc, MapBreadcrumbItem,
+  CombatState, InitiativeEntry, AdvantageSide, AssignedCharacter, SessionRecord, SessionNpc, MapBreadcrumbItem,
   RosterEntry, JoinError, NotebookEntry,
 } from '../types/session';
 import type { SessionMessage } from '../net/protocol';
@@ -55,6 +55,7 @@ import {
 } from '../session/guestCredentials';
 import { guestStorage, isPlayerMode } from '../session/playerDevice';
 import { parseDiceRoll, type DiceResult } from '../session/dice';
+import * as combatRules from '../session/combat';
 import { nextReconnectAction, MAX_RECONNECT_ATTEMPTS, RECONNECT_DELAY_MS } from '../session/reconnect';
 
 // Quem importa do store continua funcionando; a regra vive em session/dice (testável sem React)
@@ -112,7 +113,6 @@ type SessionAction =
   | { type: 'SET_ROLE'; role: SessionRole }
   | { type: 'SET_COMBAT'; combat: CombatState }
   | { type: 'UPDATE_ENTRY'; entryId: string; patch: Partial<InitiativeEntry> }
-  | { type: 'ADVANCE_TURN'; currentTurnIndex: number; round: number }
   | { type: 'SET_AUDIO_TRACK'; trackId: string; state: { playing: boolean; volume: number; loop: boolean } }
   | { type: 'CLEAR_AUDIO_TRACK'; trackId: string }
   | { type: 'RESTORE_SESSION'; battleMaps: BattleMapRecord[]; activeBattleMapId: string | null; log: LogEntry[]; npcs: SessionNpc[]; mapCategories: string[]; sheetUnlocked: Record<string, boolean> }
@@ -306,6 +306,7 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
       return {
         ...state,
         ...rest,
+        combat: combatRules.normalizeCombat(rest.combat),
         connectionStatus: 'connected',
         joinError: null,
         myPlayerName: myPeer?.playerName ?? state.myPlayerName,
@@ -342,8 +343,6 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
       const { combat, assignedCharacters, myCharacter } = computeEntryOrPeerPatch(state, action.entryId, action.patch);
       return { ...state, combat, assignedCharacters, myCharacter };
     }
-    case 'ADVANCE_TURN':
-      return { ...state, combat: { ...state.combat, currentTurnIndex: action.currentTurnIndex, round: action.round } };
     case 'SET_AUDIO_TRACK':
       return {
         ...state,
@@ -480,9 +479,21 @@ interface SessionContextType {
   // Cadeado da ficha (host): liberada = o jogador edita tudo menos o que o mestre controla
   setSheetUnlocked: (characterId: string, unlocked: boolean) => void;
   // Combat (host only)
-  startCombat: (entries: InitiativeEntry[]) => void;
+  // Combate por turnos (host): toda ação passa por src/session/combat.ts e vai inteira em COMBAT_STATE
+  combatSetup: (entries: InitiativeEntry[], side: AdvantageSide | null) => void;
+  combatEndAdvantage: () => void;
+  combatRollNpcs: () => void;
+  combatSetInitiative: (entryId: string, total: number | null) => void;
+  combatBegin: () => void;
+  combatNext: () => void;
+  combatMove: (entryId: string, toIndex: number) => void;
+  combatRemove: (entryId: string) => void;
+  combatAddLate: (entry: InitiativeEntry) => void;
   endCombat: () => void;
-  advanceTurn: () => void;
+  // Mestre marca/desmarca o pronto de um jogador; com combate em andamento, pronto = entra no fim da fila
+  setPeerReadyAsMaster: (peerId: string, ready: boolean) => void;
+  // Jogador envia a própria iniciativa (fase rolling)
+  sendInitiativeRoll: (total: number) => void;
   applyHp: (entryId: string, hp: number) => void;
   applyConditions: (entryId: string, conditions: string[]) => void;
   assignCharacter: (peerId: string, characterId: string | null, character: AssignedCharacter | null) => void;
@@ -541,6 +552,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // mesma imagem repetidamente ao navegar entre mapas já vistos; perdido ao recarregar a
   // página do host (aceitável: pior caso é reenviar, nunca falhar em enviar)
   const sentImageRefIdsRef = useRef<Map<string, Set<string>>>(new Map());
+  // _commitCombat é definida depois de openSession — ref para o handler de INITIATIVE_ROLL
+  const commitCombatRef = useRef<((next: CombatState, logText?: string) => void) | null>(null);
   // _ensureImageSent é definida depois de openSession — ref para uso no onPeersChange
   const ensureImageSentRef = useRef<((imageRefId: string) => Promise<void>) | null>(null);
 
@@ -851,7 +864,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const initialSnapshot: SessionSnapshot = {
       peers: [],
       assignedCharacters: {},
-      combat: { active: false, round: 0, currentTurnIndex: 0, entries: [] },
+      combat: combatRules.IDLE_COMBAT,
       audioState: { active: {} },
       battle: resumedBattle,
       breadcrumb: computeBreadcrumb(normalizedBattleMaps, resumedBattle?.map.id ?? null),
@@ -875,6 +888,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (activeImageRefId) void ensureImageSentRef.current?.(activeImageRefId);
       },
       (from, msg) => {
+        if (msg.type === 'INITIATIVE_ROLL') {
+          // A entrada é resolvida pela conexão; repetido, fora da fase ou inválido é descartado
+          const cur = sessionRef.current.combat;
+          const entry = cur.entries.find(e => e.peerId === from);
+          if (!entry) return;
+          const next = combatRules.recordInitiative(cur, entry.id, msg.total);
+          if (next === cur) return;
+          commitCombatRef.current?.(next, `${entry.name} rolou iniciativa ${msg.total}.`);
+          return;
+        }
         if (msg.type === 'DICE_ROLL' || msg.type === 'CHAT_MESSAGE' || msg.type === 'PLAYER_ACTION') {
           // Campos da rolagem vão direto para a tela de todos: descarta sem repassar nem logar
           if (msg.type === 'DICE_ROLL' && !isValidDiceRoll(msg)) return;
@@ -1247,14 +1270,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
               msg.character ? `Ficha atribuida: ${msg.character.name}.` : 'Sua ficha foi desvinculada.',
             );
           }
-        } else if (msg.type === 'COMBAT_START') {
-          dispatch({ type: 'SET_COMBAT', combat: { active: true, round: 1, currentTurnIndex: 0, entries: msg.entries } });
-          _addLog('system', 'Sistema', 'system', 'Combate iniciado!');
-        } else if (msg.type === 'COMBAT_END') {
-          dispatch({ type: 'SET_COMBAT', combat: INITIAL_SESSION_STATE.combat });
-          _addLog('system', 'Sistema', 'system', 'Combate encerrado.');
-        } else if (msg.type === 'TURN_ADVANCE') {
-          dispatch({ type: 'ADVANCE_TURN', currentTurnIndex: msg.currentTurnIndex, round: msg.round });
+        } else if (msg.type === 'COMBAT_STATE') {
+          dispatch({ type: 'SET_COMBAT', combat: combatRules.normalizeCombat(msg.combat) });
         } else if (msg.type === 'HP_UPDATE') {
           const name = resolveEntryName(sessionRef.current, msg.targetId);
           dispatch({ type: 'UPDATE_ENTRY', entryId: msg.targetId, patch: { hp: msg.hp } });
@@ -1564,43 +1581,87 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // ── Combat helpers (host only) ──────────────────────────────────────────────
 
 
-  const startCombat = useCallback((entries: InitiativeEntry[]) => {
-    const sorted = [...entries].sort((a, b) => b.initiative - a.initiative);
-    const combat: CombatState = { active: true, round: 1, currentTurnIndex: 0, entries: sorted };
-    dispatch({ type: 'SET_COMBAT', combat });
-    const msg: SessionMessage = { type: 'COMBAT_START', entries: sorted };
-    hostRef.current?.broadcast(msg);
-    hostRef.current?.updateSnapshot({ ..._getSnapshot(), combat });
-    _addLog('system', 'Sistema', 'system', `Combate iniciado! ${sorted.length} participantes.`);
+  const _commitCombat = useCallback((next: CombatState, logText?: string) => {
+    if (next === sessionRef.current.combat) return;
+    dispatch({ type: 'SET_COMBAT', combat: next });
+    sessionRef.current = { ...sessionRef.current, combat: next };
+    hostRef.current?.broadcast({ type: 'COMBAT_STATE', combat: next });
+    hostRef.current?.updateSnapshot({ ..._getSnapshot(), combat: next });
+    if (logText) _addLog('system', 'Sistema', 'system', logText);
   }, [_addLog, _getSnapshot]);
+  commitCombatRef.current = _commitCombat;
+
+  const turnLog = (c: CombatState) => {
+    const who = c.entries[c.currentTurnIndex]?.name ?? '';
+    return `Rodada ${c.round} — vez de ${who}.`;
+  };
+
+  const combatSetup = useCallback((entries: InitiativeEntry[], side: AdvantageSide | null) => {
+    const next = combatRules.setupCombat(entries, side);
+    _commitCombat(next, side
+      ? `Combate iniciado! Turno de Vantagem — ${side === 'players' ? 'Jogadores' : 'Inimigos'}.`
+      : `Combate iniciado! ${entries.length} participantes — rolem a iniciativa.`);
+  }, [_commitCombat]);
+
+  const combatEndAdvantage = useCallback(() => {
+    _commitCombat(combatRules.endAdvantage(sessionRef.current.combat), 'Fim do Turno de Vantagem — rolem a iniciativa.');
+  }, [_commitCombat]);
+
+  const combatRollNpcs = useCallback(() => {
+    _commitCombat(
+      combatRules.rollNpcInitiatives(sessionRef.current.combat, () => Math.floor(Math.random() * 20) + 1),
+      'Iniciativa dos NPCs rolada.',
+    );
+  }, [_commitCombat]);
+
+  const combatSetInitiative = useCallback((entryId: string, total: number | null) => {
+    _commitCombat(combatRules.setInitiative(sessionRef.current.combat, entryId, total));
+  }, [_commitCombat]);
+
+  const combatBegin = useCallback(() => {
+    const next = combatRules.beginRounds(sessionRef.current.combat);
+    if (next.phase === 'running') _commitCombat(next, turnLog(next));
+  }, [_commitCombat]);
+
+  const combatNext = useCallback(() => {
+    const next = combatRules.nextTurn(sessionRef.current.combat);
+    _commitCombat(next, turnLog(next));
+  }, [_commitCombat]);
+
+  const combatMove = useCallback((entryId: string, toIndex: number) => {
+    _commitCombat(combatRules.moveEntry(sessionRef.current.combat, entryId, toIndex));
+  }, [_commitCombat]);
+
+  const combatRemove = useCallback((entryId: string) => {
+    const name = sessionRef.current.combat.entries.find(e => e.id === entryId)?.name;
+    _commitCombat(combatRules.removeEntry(sessionRef.current.combat, entryId), name ? `${name} saiu da ordem.` : undefined);
+  }, [_commitCombat]);
+
+  const combatAddLate = useCallback((entry: InitiativeEntry) => {
+    const cur = sessionRef.current.combat;
+    _commitCombat(combatRules.addLateEntry(cur, entry),
+      cur.phase === 'running' ? `${entry.name} entrou no combate (fim da fila).` : `${entry.name} entrou no combate.`);
+  }, [_commitCombat]);
 
   const endCombat = useCallback(() => {
-    const combat = INITIAL_SESSION_STATE.combat;
-    dispatch({ type: 'SET_COMBAT', combat });
-    hostRef.current?.broadcast({ type: 'COMBAT_END' });
-    hostRef.current?.updateSnapshot({ ..._getSnapshot(), combat });
-    _addLog('system', 'Sistema', 'system', 'Combate encerrado.');
-  }, [_addLog, _getSnapshot]);
+    _commitCombat(combatRules.IDLE_COMBAT, 'Combate encerrado.');
+    // Pronto vale para um combate só
+    hostRef.current?.resetAllReady();
+  }, [_commitCombat]);
 
-  const advanceTurn = useCallback(() => {
-    const { entries, currentTurnIndex, round } = sessionRef.current.combat;
-    if (!entries.length) return;
-    const nextIndex = (currentTurnIndex + 1) % entries.length;
-    const nextRound = nextIndex === 0 ? round + 1 : round;
-    dispatch({ type: 'ADVANCE_TURN', currentTurnIndex: nextIndex, round: nextRound });
-    const msg: SessionMessage = { type: 'TURN_ADVANCE', currentTurnIndex: nextIndex, round: nextRound };
-    hostRef.current?.broadcast(msg);
-    hostRef.current?.updateSnapshot({
-      ..._getSnapshot(),
-      combat: { ...sessionRef.current.combat, currentTurnIndex: nextIndex, round: nextRound },
-    });
-    const nextName = entries[nextIndex]?.name ?? '';
-    _addLog('system', 'Sistema', 'system',
-      nextIndex === 0
-        ? `Round ${nextRound} — turno de ${nextName}`
-        : `Turno de ${nextName}`,
-    );
-  }, [_addLog, _getSnapshot]);
+  const setPeerReadyAsMaster = useCallback((peerId: string, ready: boolean) => {
+    hostRef.current?.setPeerReady(peerId, ready);
+    const cur = sessionRef.current;
+    if (!ready || cur.combat.phase === 'idle') return;
+    const peer = cur.peers.find(p => p.peerId === peerId);
+    if (!peer) return;
+    combatAddLate(combatRules.playerEntry(peerId, peer.playerName, cur.assignedCharacters[peerId]));
+  }, [combatAddLate]);
+
+  const sendInitiativeRoll = useCallback((total: number) => {
+    if (sessionRef.current.role !== 'guest') return;
+    guestRef.current?.send({ type: 'INITIATIVE_ROLL', total } satisfies SessionMessage);
+  }, []);
 
   const applyHp = useCallback((entryId: string, hp: number) => {
     const name = resolveEntryName(sessionRef.current, entryId);
@@ -2009,9 +2070,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       dismissSheetNotice,
       sheetSaving,
       setSheetUnlocked,
-      startCombat,
+      combatSetup,
+      combatEndAdvantage,
+      combatRollNpcs,
+      combatSetInitiative,
+      combatBegin,
+      combatNext,
+      combatMove,
+      combatRemove,
+      combatAddLate,
       endCombat,
-      advanceTurn,
+      setPeerReadyAsMaster,
+      sendInitiativeRoll,
       applyHp,
       applyConditions,
       assignCharacter,

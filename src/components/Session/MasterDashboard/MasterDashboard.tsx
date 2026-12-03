@@ -350,7 +350,7 @@ function PeersPanel({
 // ── NPC Section ──────────────────────────────────────────────────────────────
 
 function NpcSection() {
-  const { session, addNpc, updateNpc, deleteNpc, startCombat, setBattleTokens } = useSessionStore();
+  const { session, addNpc, updateNpc, deleteNpc, combatAddLate, setBattleTokens } = useSessionStore();
   const [collapsed, setCollapsed] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState('');
@@ -372,11 +372,10 @@ function NpcSection() {
 
   function addToInitiative(npc: SessionNpc) {
     if (!session.combat.active || session.combat.entries.some(e => e.id === npc.id)) return;
-    const entries = [...session.combat.entries, {
-      id: npc.id, name: npc.name, initiative: 0, hp: npc.hp, hpMax: npc.hpMax,
-      ac: npc.ac, isNPC: true, conditions: npc.conditions,
-    }].sort((a, b) => b.initiative - a.initiative);
-    startCombat(entries);
+    combatAddLate({
+      id: npc.id, name: npc.name, initiative: null, initBonus: 0, hp: npc.hp, hpMax: npc.hpMax,
+      ac: npc.ac, isNPC: true, conditions: npc.conditions, color: npc.color,
+    });
   }
 
   function placeOnMap(npc: SessionNpc) {
@@ -535,7 +534,7 @@ function InitiativeTracker({
   onEndCombat: () => void;
   onCombatStart: (entries: InitiativeEntry[]) => void;
 }) {
-  const { session, startCombat, advanceTurn, applyHp } = useSessionStore();
+  const { session, combatSetup, combatNext, combatAddLate, applyHp } = useSessionStore();
   const [showSetup, setShowSetup] = useState(false);
   const [rows, setRows] = useState<SetupRow[]>([]);
   const [showAddNpc, setShowAddNpc] = useState(false);
@@ -596,7 +595,8 @@ function InitiativeTracker({
       .map(r => ({
         id: r.id,
         name: r.name.trim(),
-        initiative: parseInt(r.initiative, 10) || 0,
+        initiative: null,
+        initBonus: parseInt(r.initiative, 10) || 0,
         hp: parseInt(r.hp, 10) || 10,
         hpMax: parseInt(r.hpMax, 10) || parseInt(r.hp, 10) || 10,
         ac: parseInt(r.ac, 10) || 10,
@@ -606,7 +606,7 @@ function InitiativeTracker({
         conditions: [],
       }));
     onCombatStart(entries);
-    startCombat(entries);
+    combatSetup(entries, null);
     setShowSetup(false);
   }
 
@@ -714,7 +714,7 @@ function InitiativeTracker({
       <div className={styles.combatHeader}>
         <h3 className={styles.panelTitle}>⚔️ Round {combat.round}</h3>
         <div className={styles.combatActions}>
-          <button className="btn btn-primary btn-sm" onClick={advanceTurn}>
+          <button className="btn btn-primary btn-sm" onClick={combatNext}>
             Próximo →
           </button>
           <button className="btn btn-sm btn-danger" onClick={onEndCombat}>
@@ -802,17 +802,17 @@ function InitiativeTracker({
             onChange={e => setNpcAc(e.target.value)} placeholder="CA" />
           <button className="btn btn-sm btn-primary" onClick={() => {
             if (!npcName.trim()) return;
-            const entries = [...combat.entries, {
+            combatAddLate({
               id: 'npc_' + Date.now().toString(36),
               name: npcName.trim(),
-              initiative: parseInt(npcIni, 10) || 0,
+              initiative: null,
+              initBonus: parseInt(npcIni, 10) || 0,
               hp: parseInt(npcHp, 10) || 10,
               hpMax: parseInt(npcHp, 10) || 10,
               ac: parseInt(npcAc, 10) || 10,
               isNPC: true,
               conditions: [],
-            }].sort((a, b) => b.initiative - a.initiative);
-            startCombat(entries);
+            });
             setNpcName(''); setNpcHp('10'); setNpcAc('10'); setNpcIni('');
             setShowAddNpc(false);
           }}>Add</button>

@@ -180,3 +180,30 @@ export function addLateEntry(s: CombatState, entry: InitiativeEntry): CombatStat
   if (s.phase === 'idle' || s.entries.some(e => e.id === entry.id)) return s;
   return { ...s, entries: [...s.entries, { ...entry, initiative: null }] };
 }
+
+interface PlayerSource {
+  id: string;
+  name: string;
+  hpCurrent: number;
+  hpMax: number;
+  armorClass: number;
+  initiative: number;
+  conditions: string[];
+}
+
+/** Entrada de jogador montada do resumo da ficha (id = peerId, convenção de HP_UPDATE). */
+export function playerEntry(peerId: string, playerName: string, char: PlayerSource | null | undefined): InitiativeEntry {
+  return {
+    id: peerId,
+    peerId,
+    characterId: char?.id,
+    name: char?.name ?? playerName,
+    initiative: null,
+    initBonus: char?.initiative ?? 0,
+    hp: char?.hpCurrent ?? 10,
+    hpMax: char?.hpMax ?? 10,
+    ac: char?.armorClass ?? 10,
+    isNPC: false,
+    conditions: char ? [...char.conditions] : [],
+  };
+}

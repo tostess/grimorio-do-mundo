@@ -175,3 +175,18 @@ test('normalizeCombat converte estado antigo e rejeita lixo', () => {
   const idx = normalizeCombat({ ...old, currentTurnIndex: 9 });
   assert.equal(idx.currentTurnIndex, 0);
 });
+
+test('playerEntry usa a ficha e cai em padrões sem ficha', async () => {
+  const { playerEntry } = await import('../../src/session/combat.ts');
+  const p = playerEntry('peer1', 'Ana', { id: 'c1', name: 'Alaric', hpCurrent: 30, hpMax: 44, armorClass: 18, initiative: 2, conditions: ['prone'] });
+  assert.equal(p.id, 'peer1');
+  assert.equal(p.characterId, 'c1');
+  assert.equal(p.name, 'Alaric');
+  assert.equal(p.initBonus, 2);
+  assert.equal(p.hp, 30);
+  assert.equal(p.ac, 18);
+  assert.equal(p.initiative, null);
+  const q = playerEntry('peer2', 'Bia', null);
+  assert.equal(q.name, 'Bia');
+  assert.equal(q.hp, 10);
+});
