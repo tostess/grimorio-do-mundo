@@ -1,13 +1,15 @@
+import { backgroundProblems } from '../../rules/backgroundCreation.ts';
 // Consultas do guia sobre o catálogo da ficha (SRD + biblioteca do mestre) e dados próprios do guia.
 import type { Content, ContentClass, ContentItem } from '../../rules/content.ts';
 import { getClass } from '../../rules/content.ts';
 import type { Spell } from '../../types/character.ts';
-import { CLASS_EQUIPMENT, BACKGROUND_EQUIPMENT, type PickFilter } from '../../data/character-builder/startingEquipment.ts';
+import { CLASS_EQUIPMENT, type PickFilter } from '../../data/character-builder/startingEquipment.ts';
 import { CLASS_GUIDE } from '../../data/character-builder/guide.ts';
 import type { AbilityMethod, Coverage, TablePolicy } from './contract.ts';
 
 export const SRD_SOURCE = 'srd-5.1';
-export const BUILDER_DATA_VERSION = 'guia-1';
+export const BUILDER_DATA_VERSION = 'guia-2';
+export const LIBRARY_SOURCE = 'biblioteca-do-mestre';
 
 type WithKind = { kind?: string };
 export const isSrd = (x: unknown): boolean => (x as WithKind | undefined)?.kind === 'srd';
@@ -16,11 +18,11 @@ export function createPolicy(abilityMethod: AbilityMethod = 'standard_array', cr
   return {
     schemaVersion: 1,
     ruleset: 'dnd5e-2014',
-    policyVersion: `dnd5e-2014/nivel-1/${abilityMethod}/pacotes/${SRD_SOURCE}`,
+    policyVersion: `dnd5e-2014/nivel-1/${abilityMethod}/pacotes/${SRD_SOURCE}/biblioteca`,
     startingLevel: 1,
     abilityMethod,
     equipmentMethod: 'starting_packages',
-    allowedSources: [SRD_SOURCE],
+    allowedSources: [SRD_SOURCE, LIBRARY_SOURCE],
     creationAllowed,
   };
 }
@@ -48,7 +50,7 @@ export function catalogVersion(content: Content): string {
   const custom = [
     ...content.classes, ...content.subclasses, ...content.races, ...content.subraces,
     ...content.backgrounds, ...content.items, ...content.spells,
-  ].filter(x => !isSrd(x)).map(x => x.id).sort();
+  ].filter(x => !isSrd(x)).sort((a, b) => a.id.localeCompare(b.id)).map(x => JSON.stringify(x));
   for (const id of custom) for (let i = 0; i < id.length; i++) h = ((h * 33) ^ id.charCodeAt(i)) >>> 0;
   return `${SRD_SOURCE}/${BUILDER_DATA_VERSION}/${custom.length}-${h.toString(36)}`;
 }
@@ -61,8 +63,7 @@ export function classCoverage(cls: ContentClass): Coverage {
 
 export function backgroundCoverage(content: Content, id: string): Coverage {
   const bg = content.backgrounds.find(b => b.id === id);
-  if (!bg || !isSrd(bg)) return 'reference_only';
-  return BACKGROUND_EQUIPMENT[id] ? 'validated' : 'reference_only';
+  return bg && backgroundProblems(content, bg).length === 0 ? 'validated' : 'reference_only';
 }
 
 export function srdCoverage(entry: unknown): Coverage {

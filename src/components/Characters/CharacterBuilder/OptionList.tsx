@@ -47,7 +47,7 @@ function SpellDetails({ short, spell }: { short: string; spell: Spell }) {
       <p className={styles.optShort}>{short}</p>
       <button type="button" className={styles.detailsBtn} aria-expanded={open}
         onClick={e => { e.stopPropagation(); setOpen(o => !o); }}>
-        {open ? '▾ Esconder detalhes' : '▸ DETALHES'}
+        {open ? 'Esconder detalhes' : 'Detalhes'}
       </button>
       {open && <div className={styles.spellDetails} onClick={e => e.stopPropagation()}><SpellCardView spell={spell} /></div>}
     </div>
@@ -63,7 +63,7 @@ export function Explain({ short, detail, termIds }: { short: string; detail: str
       <p className={styles.optShort}>{short}</p>
       <button type="button" className={styles.linkBtn} aria-expanded={open}
         onClick={e => { e.stopPropagation(); setOpen(o => !o); }}>
-        {open ? 'Esconder explicação' : 'Explica melhor'}
+        {open ? 'Esconder detalhes' : 'Detalhes'}
       </button>
       {open && (
         <div className={styles.explainBox} onClick={e => e.stopPropagation()}>

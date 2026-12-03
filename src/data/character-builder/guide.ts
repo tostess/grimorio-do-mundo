@@ -194,7 +194,7 @@ export const BACKGROUND_GUIDE: Record<string, string> = {
   acolyte: 'Cresceu servindo num templo: ganha Intuição e Religião, dois idiomas e abrigo entre os fiéis.',
 };
 
-// Glossário contextual (aparece em "Explica melhor")
+// Glossário contextual (aparece em "Detalhes")
 export const GLOSSARY: Record<string, { term: string; text: string }> = {
   pv: { term: 'Pontos de vida (PV)', text: 'Quanto dano você aguenta. Com 0, você cai inconsciente.' },
   ca: { term: 'Classe de Armadura (CA)', text: 'O número que o inimigo precisa tirar no d20 (somado aos bônus) para te acertar.' },

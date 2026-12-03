@@ -89,6 +89,13 @@ export interface ContentBackground extends ContentSource {
   languages: number;
   featureName: string;
   featureDescription: string;
+  // Ausente em registros antigos, que continuam disponíveis como referência.
+  creation?: {
+    ruleset: 'dnd5e-2014' | 'dnd5e-2024';
+    equipment: import('../data/character-builder/startingEquipment.ts').StartingEquipment;
+    skillChoices?: { choose: number; from: Skill5e[] };
+    toolChoices?: { choose: number; from: string[] };
+  };
 }
 
 export interface ContentFeat extends ContentSource { id: string; name: string; prerequisite: string; description: string }

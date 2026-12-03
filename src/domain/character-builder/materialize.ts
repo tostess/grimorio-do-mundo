@@ -1,10 +1,11 @@
+import { backgroundEquipment } from '../../rules/backgroundCreation.ts';
 // Do rascunho para a ficha: escreve as escolhas no formato da ficha e deixa a calculadora da ficha
 // (applyBuild) gerar todos os números. Nada de fórmula própria aqui.
 import {
   createNewCharacter, defaultBuild,
   type Ability5e, type Character, type Feature, type InventoryItem, type Skill5e, type Spell,
 } from '../../types/character.ts';
-import { getItem, getTrait, type Content } from '../../rules/content.ts';
+import { getBackground, getItem, getTrait, type Content } from '../../rules/content.ts';
 import { applyBuild } from '../../rules/engine.ts';
 import { languageName } from '../../data/character-builder/languages.ts';
 import { ALIGNMENTS } from '../../data/character-builder/guide.ts';
@@ -15,7 +16,7 @@ import { knownLanguageIds, PREPARES_FROM_LIST, type Ctx } from './requirements.t
 
 const sel = (d: BuilderDraft, id: string) => d.selections[id] ?? [];
 
-export function equipmentGrants(draft: BuilderDraft): { grants: Grant[]; gp: number } {
+export function equipmentGrants(draft: BuilderDraft, content?: Content, includePicks = true): { grants: Grant[]; gp: number } {
   const grants: Grant[] = [];
   let gp = 0;
   const eq = draft.classId ? CLASS_EQUIPMENT[draft.classId] : undefined;
@@ -25,16 +26,23 @@ export function equipmentGrants(draft: BuilderDraft): { grants: Grant[]; gp: num
       const o = choice.options.find(x => sel(draft, id).includes(x.id));
       if (!o) continue;
       grants.push(...o.items);
-      for (const p of o.picks) for (const itemId of sel(draft, `${id}:${o.id}:${p.id}`)) grants.push({ itemId, qty: 1 });
+      for (const p of includePicks ? o.picks : []) for (const itemId of sel(draft, `${id}:${o.id}:${p.id}`)) grants.push({ itemId, qty: 1 });
     }
     grants.push(...eq.fixed);
-    for (const p of eq.fixedPicks) for (const itemId of sel(draft, `equipment:fixed:${p.id}`)) grants.push({ itemId, qty: 1 });
+    for (const p of includePicks ? eq.fixedPicks : []) for (const itemId of sel(draft, `equipment:fixed:${p.id}`)) grants.push({ itemId, qty: 1 });
     gp += eq.coinsGp;
   }
-  const bg = draft.backgroundId ? BACKGROUND_EQUIPMENT[draft.backgroundId] : undefined;
+  const bg = content ? backgroundEquipment(getBackground(content, draft.backgroundId)) : draft.backgroundId ? BACKGROUND_EQUIPMENT[draft.backgroundId] : undefined;
   if (bg) {
     grants.push(...bg.fixed);
-    for (const p of bg.fixedPicks) for (const itemId of sel(draft, `equipment:bg:${p.id}`)) grants.push({ itemId, qty: 1 });
+    for (const choice of bg.choices) {
+      const id = `equipment:bg:${choice.id}`;
+      const o = choice.options.find(x => sel(draft, id).includes(x.id));
+      if (!o) continue;
+      grants.push(...o.items);
+      for (const p of includePicks ? o.picks : []) for (const itemId of sel(draft, `${id}:${o.id}:${p.id}`)) grants.push({ itemId, qty: 1 });
+    }
+    for (const p of includePicks ? bg.fixedPicks : []) for (const itemId of sel(draft, `equipment:bg:${p.id}`)) grants.push({ itemId, qty: 1 });
     gp += bg.coinsGp;
   }
   return { grants, gp };
@@ -98,9 +106,9 @@ function manualFeatures(ctx: Ctx): Feature[] {
     out.push({ id: 'builder:languages', name: 'Idiomas', source: 'Outro', description: languages.join(', ') });
   }
   const extra = raceExtra(draft.raceId, draft.subraceId);
-  const tools = [...(cls?.toolProf ?? []), ...extra.tools, ...sel(draft, 'race:tool')]
+  const tools = [...(cls?.toolProf ?? []), ...extra.tools, ...sel(draft, 'race:tool'), ...sel(draft, 'background:tools'), ...sel(draft, 'background:replacement-tools')]
     .map(id => getItem(content, id)?.name ?? id);
-  const bgTools = ctx.background?.toolProfs ?? [];
+  const bgTools = (ctx.background?.toolProfs ?? []).map(id => getItem(content, id)?.name ?? id);
   const allTools = [...new Set([...tools, ...bgTools])];
   if (allTools.length > 0) {
     out.push({ id: 'builder:tools', name: 'Proficiência com ferramentas', source: 'Outro', description: allTools.join(', ') });
@@ -131,8 +139,8 @@ export function materialize(ctx: Ctx, base?: Character): Character {
     ),
   };
   const skills = structuredClone(createNewCharacter('').skills);
-  for (const s of sel(draft, 'race:skills')) if (s in skills) skills[s as Skill5e].proficient = true;
-  const { grants, gp } = equipmentGrants(draft);
+  for (const s of [...sel(draft, 'race:skills'), ...sel(draft, 'background:skills'), ...sel(draft, 'background:replacement-skills')]) if (s in skills) skills[s as Skill5e].proficient = true;
+  const { grants, gp } = equipmentGrants(draft, content);
   const blank = createNewCharacter('');
   const char: Character = {
     ...blank,

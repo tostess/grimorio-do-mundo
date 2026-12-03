@@ -1,3 +1,4 @@
+import { backgroundEquipment } from '../../rules/backgroundCreation.ts';
 // Requisitos de escolha do nível 1: quais existem, quantos escolher e entre quais opções.
 // Dependem do rascunho (classe, raça, antecedente, atributos e das próprias escolhas).
 import {
@@ -12,7 +13,7 @@ import { raceAbilityChoiceRule } from '../../rules/engine.ts';
 import { LANGUAGES, languageIdFromName } from '../../data/character-builder/languages.ts';
 import { ALIGNMENTS } from '../../data/character-builder/guide.ts';
 import { CLASS_EXTRA_LANGUAGES, raceExtra, subclassExtra } from '../../data/character-builder/raceExtras.ts';
-import { BACKGROUND_EQUIPMENT, CLASS_EQUIPMENT, type PackageOption, type Pick } from '../../data/character-builder/startingEquipment.ts';
+import { CLASS_EQUIPMENT, type PackageOption, type Pick } from '../../data/character-builder/startingEquipment.ts';
 import type { BuilderDraft, BuilderOption, ChoiceRequirement, ContentRefKind, Explanation, Step } from './contract.ts';
 import { classSpells, isSrd, itemsForPick, SRD_SOURCE } from './catalog.ts';
 
@@ -169,7 +170,7 @@ export function buildRequirements(ctx: Ctx): ChoiceRequirement[] {
       const isExpertise = fid.includes('expertise');
       let items = f.options.items;
       if (isExpertise) {
-        const prof = new Set<string>([...fixedSkills(ctx), ...sel(draft, 'class:skills'), ...sel(draft, 'race:skills')]);
+        const prof = new Set<string>([...fixedSkills(ctx), ...sel(draft, 'class:skills'), ...sel(draft, 'race:skills'), ...sel(draft, 'background:skills'), ...sel(draft, 'background:replacement-skills')]);
         items = items.filter(o => prof.has(o.id) || (o.id === 'thieves-tools' && (cls.toolProf.includes('thieves-tools'))));
       }
       const options = items.map(o => opt('option', o.id, o.name, ex(o.description.slice(0, 220), o.description)));
@@ -238,6 +239,41 @@ export function buildRequirements(ctx: Ctx): ChoiceRequirement[] {
     const options = extra.toolChoices.map(id => opt('tool', id, getItem(content, id)?.name ?? id, ex('Proficiência com estas ferramentas de artesão.')));
     out.push(req('race:tool', 'skills', 'Ferramenta de artesão', 1, 1, options, draft, ex('Seu povo ensinou um ofício.')));
   }
+  // Duplicata entre raça e antecedente dá uma perícia substituta (2014).
+  const overlaps = background?.skillProfs.filter(id => race?.skillProfs.includes(id)).length ?? 0;
+  const skillGroups = [
+    { id: 'background:skills', choose: background?.creation?.skillChoices?.choose ?? 0, from: background?.creation?.skillChoices?.from ?? [] },
+    { id: 'background:replacement-skills', choose: overlaps, from: SKILL_LIST.map(s => s.id) },
+  ];
+  for (const group of skillGroups.filter(g => g.choose > 0)) {
+    const occupied = new Set([...fixed, ...sel(draft, 'class:skills'), ...sel(draft, 'race:skills'),
+      ...skillGroups.slice(0, skillGroups.indexOf(group)).flatMap(g => sel(draft, g.id))]);
+    const from = group.from;
+    const options = from.map(id => {
+      const o = skillOption(id);
+      if (occupied.has(id)) { o.available = false; o.reasons = ['Você já recebe esta perícia.']; }
+      return o;
+    });
+    out.push(req(group.id, 'skills', group.id === 'background:skills' ? 'Perícias do antecedente' : 'Substituir perícia repetida', group.choose, group.choose, options, draft,
+      ex('Escolha as perícias do antecedente e substitua as que já vieram da raça.')));
+  }
+  const toolKey = (id: string) => content.items.find(i => i.id === id || i.name.toLocaleLowerCase('pt-BR') === id.toLocaleLowerCase('pt-BR'))?.id ?? id.toLocaleLowerCase('pt-BR');
+  const otherTools = new Set([...(cls?.toolProf ?? []), ...extra.tools, ...sel(draft, 'race:tool')].map(toolKey));
+  const toolOverlap = background?.toolProfs.filter(id => otherTools.has(toolKey(id))).length ?? 0;
+  const toolGroups = [
+    { id: 'background:tools', choose: background?.creation?.toolChoices?.choose ?? 0, from: background?.creation?.toolChoices?.from ?? [] },
+    { id: 'background:replacement-tools', choose: toolOverlap, from: content.items.filter(i => i.category === 'tool').map(i => i.id) },
+  ];
+  for (const group of toolGroups.filter(g => g.choose > 0)) {
+    const from = group.from;
+    const occupied = new Set([...otherTools, ...(background?.toolProfs ?? []).map(toolKey),
+      ...toolGroups.slice(0, toolGroups.indexOf(group)).flatMap(g => sel(draft, g.id)).map(toolKey)]);
+    const options = from.map(id => opt('tool', id, getItem(content, id)?.name ?? id, ex('Proficiência com esta ferramenta.'), {
+      available: !occupied.has(toolKey(id)), reasons: occupied.has(toolKey(id)) ? ['Você já recebe esta ferramenta.'] : [],
+    }));
+    out.push(req(group.id, 'skills', group.id === 'background:tools' ? 'Ferramentas do antecedente' : 'Substituir ferramenta repetida', group.choose, group.choose, options, draft,
+      ex('Escolha ferramentas distintas; uma proficiência repetida pode ser substituída.')));
+  }
   const langCount = extra.extraLanguages + (background?.languages ?? 0) + (cls ? CLASS_EXTRA_LANGUAGES[cls.id] ?? 0 : 0);
   if (langCount > 0) {
     const known = knownLanguageIds(ctx);
@@ -266,7 +302,14 @@ export function buildRequirements(ctx: Ctx): ChoiceRequirement[] {
     for (const p of eq?.fixedPicks ?? []) out.push(pickRequirement(ctx, `equipment:fixed:${p.id}`, p, 'equipment'));
   }
   if (background) {
-    for (const p of BACKGROUND_EQUIPMENT[background.id]?.fixedPicks ?? []) {
+    for (const choice of backgroundEquipment(background)?.choices ?? []) {
+      const id = `equipment:bg:${choice.id}`;
+      const options = choice.options.map(o => opt('package', o.id, o.label, ex(itemNames(ctx, o))));
+      out.push(req(id, 'equipment', choice.label, 1, 1, options, draft, ex('Equipamento do antecedente.')));
+      const chosen = choice.options.find(o => sel(draft, id).includes(o.id));
+      for (const p of chosen?.picks ?? []) out.push(pickRequirement(ctx, `${id}:${chosen!.id}:${p.id}`, p, 'equipment'));
+    }
+    for (const p of backgroundEquipment(background)?.fixedPicks ?? []) {
       out.push(pickRequirement(ctx, `equipment:bg:${p.id}`, p, 'equipment'));
     }
   }

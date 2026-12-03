@@ -1,3 +1,4 @@
+import { importLibrary, MAX_LIBRARY_IMPORT_BYTES } from '../../../rules/libraryImport';
 import { useState } from 'react';
 import { SpellName } from '../SpellCard/RitualMark';
 import { useWorldStore } from '../../../store/worldContext';
@@ -72,6 +73,7 @@ export function ContentLibrary() {
   const [tab, setTab] = useState<RemovableKind>('subclasses');
   const [editing, setEditing] = useState<Editing | null>(null);
   const [error, setError] = useState('');
+  const [importing, setImporting] = useState(false);
 
   if (!activeWorldId) return <p className={styles.empty}>Abra uma campanha para usar a biblioteca.</p>;
   if (!lib) return <p className={styles.empty}>Carregando biblioteca…</p>;
@@ -89,6 +91,19 @@ export function ContentLibrary() {
         : 'Não foi possível gravar a biblioteca. Tente de novo.');
       return false;
     }
+  }
+
+  async function handleImport(file: File) {
+    setImporting(true);
+    try {
+      if (file.size > MAX_LIBRARY_IMPORT_BYTES) throw new Error('Arquivo grande demais (máximo 3 MB).');
+      const raw: unknown = JSON.parse(await file.text());
+      // Revalida na fila contra a versão mais recente, sem sobrescrever IDs existentes.
+      if (activeWorldId) await updateCustomLibrary(activeWorldId, prev => importLibrary(prev, raw));
+      setError('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não foi possível importar a biblioteca.');
+    } finally { setImporting(false); }
   }
 
   async function handleSave(change: LibraryChange) {
@@ -146,6 +161,11 @@ export function ContentLibrary() {
       </div>
 
       <div className={styles.toolbar}>
+        <label className={`${styles.ghost} ${styles.importFile}`}>
+          {importing ? 'Importando…' : 'Importar JSON'}
+          <input type="file" accept=".json,application/json" disabled={importing} aria-label="Importar JSON da Biblioteca"
+            onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void handleImport(file); }} />
+        </label>
         <span className={styles.count}>{rows.length} {rows.length === 1 ? 'item próprio' : 'itens próprios'}</span>
         <button className={styles.primary} onClick={() => { setError(''); setEditing({ kind: tab, id: null }); }}>+ Novo</button>
       </div>

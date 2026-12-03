@@ -1,3 +1,4 @@
+import { validBackgroundCreation } from '../rules/backgroundCreation.ts';
 // Biblioteca de conteúdo próprio do mestre: validação na borda (CONTENT_LIBRARY), linhas do banco e diff.
 // Sem React nem banco — testável com node --test.
 import { emptyContent, type ContentData } from '../rules/content.ts';
@@ -67,6 +68,7 @@ const VALIDATORS: Record<CustomKind, (raw: Rec) => boolean> = {
   backgrounds: raw => hasId(raw) && shape(raw, {
     description: textIn, skillProfs: isSkillList, toolProfs: isStrList, languages: isNum,
     featureName: isNameStr, featureDescription: textIn,
+    creation: v => v === undefined || validBackgroundCreation(v),
   }),
   feats: raw => hasId(raw) && shape(raw, { prerequisite: isNameStr, description: textIn }),
   items: raw => hasId(raw) && shape(raw, {

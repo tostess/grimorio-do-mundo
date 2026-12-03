@@ -1,3 +1,4 @@
+import { validBackgroundCreation } from '../../../rules/backgroundCreation';
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   ABILITIES, ABILITY_LABELS, SKILL_LIST, createBlankSpell,
@@ -324,6 +325,9 @@ export function BackgroundForm({ lib, id, onSave, onCancel }: FormProps) {
     kind: 'custom', id: newCustomId(), name: '', description: '', skillProfs: [], toolProfs: [],
     languages: 0, featureName: '', featureDescription: '',
   });
+  const [creationJson, setCreationJson] = useState(() => draft.creation ? JSON.stringify(draft.creation, null, 2) : '');
+  const parsedCreation: unknown = (() => { try { return creationJson.trim() ? JSON.parse(creationJson) : undefined; } catch { return null; } })();
+  const creationOk = parsedCreation === undefined || validBackgroundCreation(parsedCreation);
   const set = (p: Partial<ContentBackground>) => setDraft(d => ({ ...d, ...p }));
   return (
     <div className={styles.form}>
@@ -348,9 +352,15 @@ export function BackgroundForm({ lib, id, onSave, onCancel }: FormProps) {
           <AreaField label="Descrição da característica" value={draft.featureDescription} onChange={featureDescription => set({ featureDescription })} />
         </div>
       </fieldset>
+      <fieldset className={styles.group}>
+        <legend>Criação pelo guia (opcional)</legend>
+        <p>Sem estes dados, o antecedente fica só como referência no guia. Informe edição, equipamento inicial e ouro; escolhas de perícias e ferramentas são opcionais. O guia valida as regras de 2014.</p>
+        <AreaField label="Dados de criação (JSON)" value={creationJson} onChange={setCreationJson} />
+        {!creationOk && <p className={styles.error} role="alert">JSON de criação inválido. Confira edição, equipamento e escolhas.</p>}
+      </fieldset>
       <FormActions
-        canSave={draft.name.trim() !== ''}
-        onSave={() => onSave(l => saveSimple(l, 'backgrounds', { ...draft, name: draft.name.trim() }))}
+        canSave={draft.name.trim() !== '' && creationOk}
+        onSave={() => onSave(l => saveSimple(l, 'backgrounds', { ...draft, name: draft.name.trim(), creation: parsedCreation as ContentBackground['creation'] }))}
         onCancel={onCancel}
       />
     </div>

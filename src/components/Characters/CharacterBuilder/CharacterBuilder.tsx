@@ -1,3 +1,4 @@
+import { startingItems } from '../../../domain/character-builder/engine';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Content } from '../../../rules/content';
 import type {
@@ -198,7 +199,7 @@ export function CharacterBuilder(props: Props) {
       body = (
         <div className={styles.page}>
           {result.recommendations.length > 0
-            ? <p className={styles.lead}>Pelo que você contou, estas combinam com você. Toque em "Explica melhor" ou compare antes de decidir.</p>
+            ? <p className={styles.lead}>Pelo que você contou, estas combinam com você. Toque em "Detalhes" ou compare antes de decidir.</p>
             : <p className={styles.lead}>Escolha uma classe. Volte ao começo e conte o que quer fazer para ver recomendações.</p>}
           {result.recommendations.length === 1 && <p className={styles.muted}>Só uma classe combinou bem; veja todas para mais opções.</p>}
           <button type="button" className={styles.secondaryBtn} onClick={() => setComparing(true)}>⚖️ Comparar duas classes</button>
@@ -226,7 +227,7 @@ export function CharacterBuilder(props: Props) {
         <div className={styles.page}>
           <p className={styles.lead}>O antecedente é o que você fazia antes da aventura: dá perícias, idiomas e um pouco de equipamento.</p>
           {result.backgroundOptions.length <= 1 && (
-            <p className={styles.muted}>O livro aberto (SRD 5.1) traz só o Acólito. Outros antecedentes do Livro do Jogador não estão no app; o mestre pode cadastrá-los na Biblioteca (aparecem como referência).</p>
+            <p className={styles.muted}>O SRD 5.1 traz só o Acólito. O mestre pode cadastrar ou importar antecedentes na Biblioteca; os compatíveis com as regras de 2014 e com dados completos podem ser usados aqui.</p>
           )}
           <OptionList label="Antecedentes" options={result.backgroundOptions} selected={d.backgroundId ? [d.backgroundId] : []} max={1}
             onChange={ids => change({ kind: 'background', id: ids[0] ?? null })} />
@@ -260,13 +261,18 @@ export function CharacterBuilder(props: Props) {
       body = req ? (
         <div className={styles.page}>
           <Explain {...req.explanation} />
+          {req.step === 'equipment' && (
+            <p className={styles.hintBox}><strong>Inclusos nos pacotes atuais:</strong>{' '}
+              {startingItems(d, content, true).map((i, n) => <span key={n}>{n > 0 ? ', ' : ''}{i.qty}× {i.name}</span>)}
+            </p>
+          )}
           {req.step === 'skills' && haveSkills.length > 0 && (
             <p className={`${styles.hintBox} ${styles.skillsHave}`}>
               <strong>Perícias que você já tem:</strong> {haveSkills.map(g => `${g.name} (${g.from})`).join(', ')}.
             </p>
           )}
           {req.status === 'invalid' && <p className={styles.issueError}>Máximo {req.max}: desmarque {req.selectedIds.length - req.max}.</p>}
-          <OptionList label={req.title} options={req.options} selected={req.selectedIds} max={Math.max(req.max, req.selectedIds.length)}
+          <OptionList key={req.id} label={req.title} options={req.options} selected={req.selectedIds} max={Math.max(req.max, req.selectedIds.length)}
             searchable={req.options.length > 12}
             medals={req.id === 'race:subrace' ? toMedals(result.subraceRanking) : req.id === 'race:abilities' ? abilityMedals : undefined}
             spellLookup={req.step === 'spells' ? spellLookup : undefined}

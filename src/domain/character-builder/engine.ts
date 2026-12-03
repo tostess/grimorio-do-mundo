@@ -1,3 +1,4 @@
+import { backgroundProblems } from '../../rules/backgroundCreation.ts';
 // Motor do guia de criação (nível 1). Determinístico e puro: mesma entrada, mesmo resultado.
 // Fonte única dos números: a calculadora da ficha (applyBuild/computeDerived), chamada via materialize.
 import {
@@ -22,7 +23,7 @@ import {
   type ChoiceRequirement, type Comparison, type EvaluateResult, type FinalizeResult, type FirstTurnEntry,
   type FutureGain, type Gain, type Impact, type Recommendation, type TablePolicy,
 } from './contract.ts';
-import { backgroundCoverage, catalogVersion, classCoverage, isSrd } from './catalog.ts';
+import { backgroundCoverage, catalogVersion, classCoverage, isSrd, LIBRARY_SOURCE } from './catalog.ts';
 import { materialize, equipmentGrants } from './materialize.ts';
 import { brief, buildRequirements, ex, fixedSkills, opt, skillLabel, type Ctx } from './requirements.ts';
 
@@ -241,12 +242,14 @@ function subclassOptions(ctx: Ctx): BuilderOption[] {
     .map(s => opt('subclass', s!.id, s!.name, ex(s!.description.slice(0, 200), s!.description), { srd: isSrd(s) }));
 }
 
-function backgroundOptions(content: Content): BuilderOption[] {
+function backgroundOptions(content: Content, policy: TablePolicy): BuilderOption[] {
   return content.backgrounds.map(b => {
     const coverage = backgroundCoverage(content, b.id);
     const skills = b.skillProfs.map(skillLabel).join(' e ');
+    const reasons = backgroundProblems(content, b);
+    if (!policy.allowedSources.includes(isSrd(b) ? 'srd-5.1' : LIBRARY_SOURCE)) reasons.push('A regra desta mesa não permite esta fonte. Peça ao mestre uma reserva com a Biblioteca liberada.');
     const o = opt('background', b.id, b.name, ex(BACKGROUND_GUIDE[b.id] ?? `Perícias: ${skills}.`, `${b.featureName}: ${b.featureDescription}`), {
-      srd: isSrd(b), available: coverage === 'validated',
+      srd: isSrd(b), available: coverage === 'validated' && reasons.length === 0, reasons,
     });
     o.coverage = coverage;
     return o;
@@ -472,9 +475,9 @@ export function evaluateBuilder(
   else if (!cOptions.find(o => o.ref.id === draft.classId)?.available) top('class:unavailable', 'class', 'Esta classe não pode ser concluída pelo guia.');
   if (!draft.raceId) top('race:missing', 'ancestry', 'Escolha uma raça.');
   else if (!isSrd(ctx.race)) top('race:unavailable', 'ancestry', 'Esta raça é só referência no guia.');
-  const bOptions = backgroundOptions(content);
+  const bOptions = backgroundOptions(content, policy);
   if (!draft.backgroundId) top('background:missing', 'background', 'Escolha um antecedente.');
-  else if (!bOptions.find(o => o.ref.id === draft.backgroundId)?.available) top('background:unavailable', 'background', 'Este antecedente é só referência no guia.');
+  else if (!bOptions.find(o => o.ref.id === draft.backgroundId)?.available) top('background:unavailable', 'background', bOptions.find(o => o.ref.id === draft.backgroundId)?.reasons.join(' ') || 'Antecedente não encontrado na Biblioteca.');
   issues.push(...abilityIssues(draft, policy), ...requirementIssues(requirements), ...hints(ctx, preview));
   const g = gains(ctx);
   const hasError = issues.some(i => i.severity === 'error');
@@ -582,8 +585,15 @@ function apply(draft: BuilderDraft, change: BuilderChoiceChange): BuilderDraft {
     case 'select': {
       // Escolha ativa do jogador: o que estava guardado para este requisito deixa de voltar sozinho
       const parked = { ...draft.parked };
+      const selections = { ...draft.selections };
+      const prefix = `${change.requirementId}:`;
+      if (change.requirementId.startsWith('equipment:') && (draft.selections[change.requirementId] ?? []).join() !== change.ids.join()) {
+        for (const key of new Set([...Object.keys(selections), ...Object.keys(parked)])) {
+          if (key.startsWith(prefix)) { delete selections[key]; delete parked[key]; }
+        }
+      }
       delete parked[change.requirementId];
-      return { ...draft, selections: { ...draft.selections, [change.requirementId]: unique(change.ids) }, parked };
+      return { ...draft, selections: { ...selections, [change.requirementId]: unique(change.ids) }, parked };
     }
   }
 }
@@ -611,8 +621,8 @@ export function finalizeBuilder(draft: BuilderDraft, policy: TablePolicy, conten
 }
 
 // Para a tela de revisão: itens do equipamento inicial com nome
-export function startingItems(draft: BuilderDraft, content: Content): { name: string; qty: number }[] {
-  return equipmentGrants(draft).grants.map(g => ({ name: getItem(content, g.itemId)?.name ?? g.itemId, qty: g.qty }));
+export function startingItems(draft: BuilderDraft, content: Content, includedOnly = false): { name: string; qty: number }[] {
+  return equipmentGrants(draft, content, !includedOnly).grants.map(g => ({ name: getItem(content, g.itemId)?.name ?? g.itemId, qty: g.qty }));
 }
 
 export const SKILL_NAMES = Object.fromEntries(SKILL_LIST.map(s => [s.id, s.label]));

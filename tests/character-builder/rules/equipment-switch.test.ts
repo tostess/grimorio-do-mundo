@@ -1,0 +1,43 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { changeBuilderChoice, createPolicy, evaluateBuilder, finalizeBuilder, startingItems } from '../../../src/domain/character-builder/engine.ts';
+import { saveBuilder, loadBuilder } from '../../../src/domain/character-builder/draftStore.ts';
+import { srdContent } from '../srdContent.ts';
+import { fighterDraft } from '../fixtures.ts';
+import type { BuilderDraft } from '../../../src/domain/character-builder/contract.ts';
+
+const c = srdContent(), p = createPolicy();
+const select = (d: BuilderDraft, requirementId: string, ...ids: string[]) => changeBuilderChoice(d, { kind: 'select', requirementId, ids }, p, c);
+
+test('troca arma/escudo → duas armas → volta limpa dependentes, mantém ordem e escolhas independentes', () => {
+  const original = fighterDraft();
+  const ready = finalizeBuilder(original, p, c);
+  assert.equal(ready.ok, true);
+  const inventory = ready.ok ? structuredClone(ready.character.inventory) : [];
+  const order = (d: BuilderDraft) => evaluateBuilder({ requestId: 'x', draft: d, policy: p }, c).requirements.find(r => r.id === 'equipment:weapons')!.options.map(o => o.ref.id);
+  const initialOrder = order(original);
+  original.parked['equipment:weapons:two-martial:w1'] = ['longsword'];
+  let r = select(original, 'equipment:weapons', 'two-martial');
+  for (const slot of ['w1', 'w2']) assert.deepEqual(r.requirements.find(x => x.id === `equipment:weapons:two-martial:${slot}`)!.selectedIds, []);
+  assert.deepEqual(order(r.draft), initialOrder);
+  assert.equal(r.preview!.inventory.some(i => i.itemId === 'shield'), false);
+  r = select(r.draft, 'equipment:weapons:two-martial:w1', 'longsword');
+  r = select(r.draft, 'equipment:weapons:two-martial:w2', 'longsword');
+  assert.equal(r.preview!.inventory.find(i => i.itemId === 'longsword')!.qty, 2);
+  const data = new Map<string, string>();
+  const store = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); }, removeItem: (k: string) => { data.delete(k); } };
+  saveBuilder(store, 'test', { draft: r.draft, submission: null });
+  const loaded = evaluateBuilder({ requestId: 'reload', draft: loadBuilder(store, 'test')!.draft, policy: p }, c);
+  assert.deepEqual(loaded.draft.selections, r.draft.selections);
+  r = select(loaded.draft, 'equipment:weapons', 'martial-shield');
+  assert.deepEqual(r.requirements.find(x => x.id === 'equipment:weapons:martial-shield:w1')!.selectedIds, []);
+  assert.ok(startingItems(r.draft, c, true).some(x => x.name === 'Escudo'));
+  assert.deepEqual(r.draft.selections['equipment:armor'], original.selections['equipment:armor']);
+  assert.deepEqual(r.draft.selections['equipment:bg:holy-symbol'], original.selections['equipment:bg:holy-symbol']);
+  r = select(r.draft, 'equipment:weapons', 'two-martial');
+  assert.deepEqual(r.requirements.find(x => x.id === 'equipment:weapons:two-martial:w1')!.selectedIds, []);
+  assert.deepEqual(r.requirements.find(x => x.id === 'equipment:weapons:two-martial:w2')!.selectedIds, []);
+  assert.deepEqual(order(r.draft), initialOrder);
+  assert.deepEqual(original.selections, fighterDraft().selections);
+  if (ready.ok) assert.deepEqual(ready.character.inventory, inventory);
+});
