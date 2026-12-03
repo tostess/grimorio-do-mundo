@@ -1,0 +1,85 @@
+.root {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dice { display: flex; gap: 0.15rem; flex-wrap: wrap; }
+
+.die {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 56px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--gold-light);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.65rem;
+  transition: background 150ms, border-color 150ms;
+}
+
+.die img { object-fit: contain; }
+.die:hover { background: var(--bg-hover); border-color: var(--border-gold); }
+.die:active { background: var(--gold-dark); }
+.die:focus-visible, .custom summary:focus-visible { outline: 2px solid var(--gold-light); outline-offset: 2px; }
+
+.custom { position: relative; }
+.custom summary {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  color: var(--gold);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+.custom summary::-webkit-details-marker { display: none; }
+.form {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(260px, calc(100vw - 48px));
+  padding: 0.75rem;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-gold);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--shadow);
+  color: var(--text);
+  font-size: 0.8rem;
+}
+.fields { display: flex; gap: 0.4rem; margin-top: 0.4rem; }
+.fields input {
+  min-width: 0;
+  width: 100%;
+  font-size: 16px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.4rem;
+}
+.fields button { min-height: 44px; }
+.result:empty { display: none; }
+.result { display: flex; align-items: center; gap: 0.4rem; max-width: 180px; color: var(--text-muted); font-size: 0.7rem; }
+.result strong { color: var(--gold-light); font-size: 1.3rem; }
+.result span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 640px) {
+  .root { width: 100%; }
+  .dice { gap: 0; }
+  .die { min-width: 44px; padding-inline: 2px; }
+  .custom { margin-left: auto; }
+  .result { max-width: 100%; }
+}

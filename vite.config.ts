@@ -28,7 +28,7 @@ export default defineConfig({
       workbox: {
         // Inclui os retratos de avatar (jpg) no precache — offline-first também para a
         // galeria de avatares; wa-sqlite.wasm (~560 KB) fica sob o limite de 2 MB do Workbox
-        globPatterns: ['**/*.{js,css,html,wasm,svg,jpg,jpeg,png}'],
+        globPatterns: ['**/*.{js,css,html,wasm,svg,jpg,jpeg,png,webp}'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         runtimeCaching: [
           {

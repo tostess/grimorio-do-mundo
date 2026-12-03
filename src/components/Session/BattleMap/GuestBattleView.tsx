@@ -6,6 +6,7 @@ import { useSessionStore } from '../../../store/sessionContext';
 import { getMapImageUrl } from '../../../utils/mapStorage';
 import { useBattleStage, GridShape, FogShapes, BattleTokenNode, MarkerNode, FrozenBattlePreview, clampCell } from './BattleCanvas';
 import { cellCenter, pointToCell, cellDistance } from '../../../utils/gridMath';
+import { DiceToolbar } from './DiceToolbar';
 import styles from './BattleMap.module.css';
 
 export function GuestBattleView() {
@@ -103,6 +104,7 @@ export function GuestBattleView() {
       <div className={styles.emptyState} style={{ height: '100%', minHeight: 300 }}>
         <span className={styles.emptyIcon}>⚔️</span>
         <span>O mestre ainda não ativou um grid de batalha.</span>
+        <DiceToolbar />
       </div>
     );
   }
@@ -134,6 +136,7 @@ export function GuestBattleView() {
         {myTokens.length > 0 && myTokens.every(t => t.locked) && (
           <span className={styles.transferHint}>🔒 Aguardando o mestre liberar seu token</span>
         )}
+        <DiceToolbar />
         <button
           className={`btn btn-sm ${styles.measureButton} ${measureMode ? styles.btnActive : ''}`}
           onClick={() => {
