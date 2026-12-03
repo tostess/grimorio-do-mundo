@@ -1,5 +1,10 @@
 # Criação Interativa de Personagem — relatório da branch (03/12/2026)
 
+> Atualização local posterior, a partir de `d627a4b`: [ajustes do guia, formato da Biblioteca e
+> resultados](AJUSTES-GUIA-BIBLIOTECA.md), branch isolada `fix/guia-biblioteca-equipamento`.
+> Habilita antecedentes estruturados da Biblioteca, padroniza Detalhes e corrige a troca
+> de pacote. As descrições de cobertura e recuperação abaixo registram a entrega anterior.
+
 Branch `feat/criacao-interativa-personagem`, a partir de `feat/jogador-mobile` em `559cfeb` (igual à `main` nesse commit).
 Tudo local. **Nada foi enviado (sem push, merge ou deploy).** Plano e decisões: `docs/superpowers/plans/2026-12-03-criacao-interativa.md`.
 
