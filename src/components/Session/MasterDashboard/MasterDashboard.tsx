@@ -16,6 +16,7 @@ import { TOKEN_COLORS, tokenInitials } from '../../../types/map';
 import { gridDims } from '../../../utils/gridMath';
 import { AudioMixer } from '../AudioMixer/AudioMixer';
 import { BattleMapView } from '../BattleMap/BattleMapView';
+import { DiceBar } from '../BattleMap/DiceToolbar';
 import { Bestiary } from '../Bestiary/Bestiary';
 import { CombatReport, type CombatReportData } from '../CombatReport/CombatReport';
 import styles from './MasterDashboard.module.css';
@@ -63,48 +64,6 @@ function HpBar({ hp, hpMax }: { hp: number; hpMax: number }) {
   );
 }
 
-// ── Dice Roller (shared) ──────────────────────────────────────────────────────
-
-function DiceRoller() {
-  const { rollDice } = useSessionStore();
-  const [notation, setNotation] = useState('');
-  const [lastResult, setLastResult] = useState<{ total: number; breakdown: string } | null>(null);
-  const [invalid, setInvalid] = useState(false);
-  const QUICK = ['d4', 'd6', 'd8', 'd10', 'd12', 'd20', 'd100'];
-
-  function handleRoll(n: string) {
-    const r = rollDice(n);
-    if (r) { setLastResult({ total: r.total, breakdown: r.breakdown }); setInvalid(false); }
-    else setInvalid(true);
-  }
-
-  return (
-    <div className={styles.diceRoller}>
-      <div className={styles.quickDice}>
-        {QUICK.map(d => (
-          <button key={d} className={`btn btn-sm ${styles.dieBadge}`}
-            onClick={() => { setNotation(d); handleRoll(d); }}>{d}</button>
-        ))}
-      </div>
-      <form className={styles.diceForm} onSubmit={e => { e.preventDefault(); if (notation.trim()) handleRoll(notation.trim()); }}>
-        <input
-          className={`${styles.diceInput} ${invalid ? styles.diceInputError : ''}`}
-          value={notation}
-          onChange={e => { setNotation(e.target.value); setInvalid(false); }}
-          placeholder="2d6+3"
-        />
-        <button className="btn btn-sm btn-primary" type="submit">🎲</button>
-      </form>
-      {lastResult && (
-        <div className={styles.diceResult}>
-          <span className={styles.diceTotal}>{lastResult.total}</span>
-          <span className={styles.diceBreak}>{lastResult.breakdown}</span>
-        </div>
-      )}
-    </div>
-  );
-}
-
 // ── Log Panel ─────────────────────────────────────────────────────────────────
 
 function LogPanel() {
@@ -136,7 +95,7 @@ function LogPanel() {
         )}
       </div>
       <div className={styles.diceSection}>
-        <DiceRoller />
+        <DiceBar />
       </div>
       <form className={styles.chatForm} onSubmit={sendChat}>
         <input

@@ -8,6 +8,7 @@ import { cellCenter, pointToCell, cellDistance, gridDims } from '../../../utils/
 import { addMapImageDB, getMapImageDB, getMapImageUrl, readFileAsArrayBuffer, getImageDimensions } from '../../../utils/mapStorage';
 import { useBattleStage, GridShape, FogShapes, BattleTokenNode, MarkerNode, FrozenBattlePreview, clampCell } from './BattleCanvas';
 import { MarkerModal } from './MarkerModal';
+import { DiceBar } from './DiceToolbar';
 import { CombatStrip } from '../Combat/CombatStrip';
 import { CombatControls } from '../Combat/CombatControls';
 import { EntryMenu } from '../Combat/EntryMenu';
@@ -619,6 +620,7 @@ export function BattleMapView({ onEndCombat, onCombatStarted }: {
         )}
 
         <div className={styles.spacer} />
+        <DiceBar />
         {transferPct !== null && <span className={styles.transferHint}>📤 Enviando mapa... {transferPct}%</span>}
         {map && <button className="btn btn-sm" onClick={stage.fitToScreen} title="Ajustar à tela">🔍</button>}
       </div>

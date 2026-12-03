@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useSessionStore } from '../../../store/sessionContext';
+import { DicePanel } from '../SessionGuestShell/DicePanel';
 import styles from './DiceToolbar.module.css';
 
 const DICE = [4, 6, 8, 10, 12, 20, 100];
@@ -9,6 +10,7 @@ export function DiceToolbar() {
   const [result, setResult] = useState<{ total: number; breakdown: string } | null>(null);
   const [notation, setNotation] = useState('');
   const [invalid, setInvalid] = useState(false);
+  const inputId = useId();
 
   function roll(value: string) {
     const rolled = rollDice(value);
@@ -31,9 +33,9 @@ export function DiceToolbar() {
       <details className={styles.custom}>
         <summary title="Rolar fórmula personalizada" aria-label="Fórmula personalizada">ƒx</summary>
         <form className={styles.form} onSubmit={e => { e.preventDefault(); roll(notation.trim()); }}>
-          <label htmlFor="map-dice-notation">Fórmula de dados</label>
+          <label htmlFor={inputId}>Fórmula de dados</label>
           <div className={styles.fields}>
-            <input id="map-dice-notation" value={notation} placeholder="2d6+3" maxLength={200}
+            <input id={inputId} value={notation} placeholder="2d6+3" maxLength={200}
               aria-invalid={invalid} onChange={e => { setNotation(e.target.value); setInvalid(false); }} />
             <button type="submit" className="btn btn-sm" disabled={!notation.trim()}>Rolar</button>
           </div>
@@ -44,5 +46,18 @@ export function DiceToolbar() {
         {result && <><strong>{result.total}</strong><span>{result.breakdown}</span></>}
       </output>
     </div>
+  );
+}
+
+/** Barra de dados + botão "🎲 Mais" (painel com vários dados e vantagem) — mesma do jogador, usada pelo mestre. */
+export function DiceBar() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <DiceToolbar />
+      <button type="button" className="btn btn-sm" onClick={() => setOpen(true)}
+        title="Painel de dados (vantagem, vários dados)" aria-label="Painel de dados">🎲 Mais</button>
+      {open && <DicePanel onClose={() => setOpen(false)} />}
+    </>
   );
 }
