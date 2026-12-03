@@ -15,8 +15,9 @@ import {
 } from '../../data/character-builder/abilityMethods.ts';
 import { BACKGROUND_GUIDE, CLASS_GUIDE, GOALS, RACE_GUIDE } from '../../data/character-builder/guide.ts';
 import { raceExtra, subclassExtra } from '../../data/character-builder/raceExtras.ts';
+import { rankRaces, rankSubraces } from './ranking.ts';
 import {
-  BUILDER_SCHEMA_VERSION, STEPS,
+  BUILDER_SCHEMA_VERSION, EMPTY_STORY, STEPS,
   type BuilderChange, type BuilderChoiceChange, type BuilderDraft, type BuilderIssue, type BuilderOption,
   type ChoiceRequirement, type Comparison, type EvaluateResult, type FinalizeResult, type FirstTurnEntry,
   type FutureGain, type Gain, type Impact, type Recommendation, type TablePolicy,
@@ -29,13 +30,15 @@ export { createPolicy, catalogVersion, parsePolicy } from './catalog.ts';
 
 const MAX_NAME = 80;
 const MAX_CONCEPT = 600;
+const MAX_STORY = 1000;
+const STORY_FIELDS = ['personality', 'ideals', 'bonds', 'flaws', 'appearance'] as const;
 
 export function newDraft(policy: TablePolicy, content: Content, draftId: string): BuilderDraft {
   return {
     schemaVersion: BUILDER_SCHEMA_VERSION, draftId, revision: 0, ruleset: 'dnd5e-2014',
     policyVersion: policy.policyVersion, catalogVersion: catalogVersion(content), currentStep: 'idea',
     name: '', goal: null, concept: '', classId: null, subclassId: null, raceId: null, subraceId: null,
-    backgroundId: null, baseAbilities: null, selections: {}, parked: {},
+    backgroundId: null, baseAbilities: null, selections: {}, parked: {}, story: { ...EMPTY_STORY },
   };
 }
 
@@ -484,6 +487,7 @@ export function evaluateBuilder(
     subraceOptions: subraceOptions(ctx), backgroundOptions: bOptions,
     requirements, automaticGains: g.automatic, futureGains: g.future,
     recommendations: recommend(draft, cOptions), comparisons: comparisons(cOptions),
+    raceRanking: rankRaces(content, draft.classId), subraceRanking: rankSubraces(content, draft.classId, draft.raceId),
     issues, changes, preview, impacts: [], firstTurn: firstTurn(preview),
     canSubmit: !hasError && policy.creationAllowed,
   };
@@ -515,6 +519,12 @@ function cleanText(v: unknown, max: number): string {
 
 function cleanId(v: unknown): string | null {
   return typeof v === 'string' && v.length > 0 && v.length <= 100 ? v : null;
+}
+
+function cleanStory(v: unknown): BuilderDraft['story'] {
+  const o = (typeof v === 'object' && v !== null && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
+  const t = (f: typeof STORY_FIELDS[number]) => cleanText(o[f], MAX_STORY);
+  return { personality: t('personality'), ideals: t('ideals'), bonds: t('bonds'), flaws: t('flaws'), appearance: t('appearance') };
 }
 
 // Rascunho vindo de armazenamento ou rede: só o formato conhecido entra (nada de números derivados)
@@ -551,6 +561,7 @@ export function sanitizeDraft(raw: unknown): BuilderDraft {
     baseAbilities: base,
     selections: record(r.selections),
     parked: record(r.parked),
+    story: cleanStory(r.story),
   };
 }
 
@@ -566,6 +577,8 @@ function apply(draft: BuilderDraft, change: BuilderChoiceChange): BuilderDraft {
     case 'background': return { ...draft, backgroundId: change.id };
     case 'abilities': return { ...draft, baseAbilities: change.value ? { ...change.value } : null };
     case 'step': return { ...draft, currentStep: change.value };
+    case 'story':
+      return STORY_FIELDS.includes(change.field) ? { ...draft, story: { ...draft.story, [change.field]: cleanText(change.value, MAX_STORY) } } : draft;
     case 'select': {
       // Escolha ativa do jogador: o que estava guardado para este requisito deixa de voltar sozinho
       const parked = { ...draft.parked };

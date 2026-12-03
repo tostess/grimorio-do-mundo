@@ -9,6 +9,7 @@ import type { PlayerSheet } from '../../../session/playerSheet';
 import { spellCastRolls, freeSlotLevels } from '../../../session/spellCast';
 import { SHEET_LOCKED_NOTICE } from '../../../session/sheetSync';
 import { SpellCardView } from '../../Characters/SpellCard/SpellCard';
+import { SpellName } from '../../Characters/SpellCard/RitualMark';
 import { AlertsBanner } from '../../Characters/CharacterSheet/AlertsBanner';
 import { CONTENT_UNAVAILABLE } from '../../Characters/CharacterSheet/TabEquipamento';
 import { useContent, useContentStatus } from '../../../rules/useContent';
@@ -441,7 +442,7 @@ export function PlayerSheetView() {
                         )}
                         <button type="button" className={styles.spellName} aria-expanded={openSpell === spell.id}
                           onClick={() => setOpenSpell(openSpell === spell.id ? null : spell.id)}>
-                          <strong>{spell.name}{spell.concentration ? ' ©' : ''}{spell.ritual ? ' ®' : ''}</strong>
+                          <strong><SpellName name={spell.name} ritual={spell.ritual} />{spell.concentration ? ' ©' : ''}</strong>
                           <span>{spell.school}</span>
                         </button>
                         {sheet && (

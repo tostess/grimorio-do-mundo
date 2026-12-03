@@ -29,7 +29,9 @@ test('mago completo: uma tela por requisito, todas feitas, magias depois de equi
   const steps = pages.map(p => p.step);
   assert.ok(steps.lastIndexOf('equipment') < steps.indexOf('spells'));
   assert.ok(pages.filter(p => p.kind === 'requirement').every(p => p.state === 'done'));
-  assert.ok(stepProgress(pages).filter(s => s.step !== 'idea').every(s => s.done));
+  assert.ok(stepProgress(pages).filter(s => s.step !== 'idea' && s.step !== 'first_turn').every(s => s.done));
+  // Ensaio do turno é opcional: não aparece como feito sem ter sido visitado
+  assert.equal(stepProgress(pages).find(s => s.step === 'first_turn')!.done, false);
 });
 
 test('trocar mago por guerreiro: a tela de magia some e a navegação cai na etapa mais próxima', () => {
@@ -38,7 +40,8 @@ test('trocar mago por guerreiro: a tela de magia some e a navegação cai na eta
   const pages = buildPages(fighter);
   assert.equal(pages.some(p => p.step === 'spells'), false);
   const i = resolvePageIndex(pages, 'req:spells:spellbook', 'spells');
-  assert.equal(pages[i].kind, 'review');
+  assert.equal(pages[i].step, 'details');
+  assert.equal(pages[i].requirementId, 'details:alignment');
   // Pendências novas do guerreiro aparecem como telas pendentes
   assert.ok(pages.some(p => p.requirementId === 'feature:fighter-fighting-style' && p.state === 'pending'));
 });
@@ -50,4 +53,13 @@ test('guerreiro completo pode enviar; avaliação velha é descartada', () => {
   assert.equal(isStale(b, a), true);
   assert.equal(isStale(a, b), false);
   assert.equal(isStale(null, a), false);
+});
+
+test('etapa Detalhes: alinhamento (obrigatório) e personalidade (opcional) antes da revisão', () => {
+  const r = evaluateBuilder({ requestId: '1', draft: fighterDraft(), policy }, content);
+  const pages = buildPages(r);
+  const steps = pages.map(p => p.step);
+  assert.ok(steps.lastIndexOf('details') < steps.indexOf('review'));
+  assert.equal(pages.find(p => p.requirementId === 'details:alignment')!.state, 'done');
+  assert.equal(pages.find(p => p.kind === 'story')!.state, 'optional');
 });

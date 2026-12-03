@@ -21,11 +21,9 @@
   margin: 0;
   padding: 0;
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
 }
-.progress::-webkit-scrollbar { display: none; }
 .progressItem { flex: 0 0 auto; }
 .progressBtn {
   min-height: 36px;
@@ -165,7 +163,7 @@
 }
 .abilityKey { border-color: var(--gold-dark); }
 .abilityName { flex: 1 1 180px; min-width: 0; }
-.abilityName span { color: var(--text-muted); font-size: 0.85rem; }
+.abilityLabel { color: var(--text-muted); font-size: 0.85rem; }
 .abilityControls { display: flex; align-items: center; gap: 10px; flex: 0 1 auto; }
 .abilityControls .select { width: 96px; }
 .stepper { display: flex; align-items: center; gap: 4px; }
@@ -267,3 +265,54 @@
   min-width: 0;
 }
 .compareLabel { margin: 6px 0 0; font-size: 0.8rem; color: var(--gold); text-transform: uppercase; letter-spacing: 0.03em; }
+
+/* Medalhas: ouro, prata e bronze */
+.medal {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 2px 8px 2px 2px;
+  border-radius: 999px;
+  white-space: nowrap;
+  border: 1px solid;
+}
+.medalIcon {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #1a1408;
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.25), 0 0 6px rgba(0, 0, 0, 0.4);
+}
+.medalGold { color: #f3d27a; border-color: #c9a84c; background: rgba(201, 168, 76, 0.14); }
+.medalGold .medalIcon { background: radial-gradient(circle at 35% 30%, #fff3c4, #e8c66e 45%, #8a6d2a); }
+.medalSilver { color: #dfe3ea; border-color: #9aa1ad; background: rgba(200, 205, 215, 0.1); }
+.medalSilver .medalIcon { background: radial-gradient(circle at 35% 30%, #ffffff, #c7ccd6 45%, #6d727d); }
+.medalBronze { color: #e9b07c; border-color: #a8693a; background: rgba(176, 108, 56, 0.14); }
+.medalBronze .medalIcon { background: radial-gradient(circle at 35% 30%, #ffd9b0, #c98a52 45%, #6e3f1c); }
+.medalWhy { margin: 0; font-size: 0.85rem; color: var(--gold-light); }
+
+.detailsBtn {
+  align-self: flex-start;
+  margin-top: 4px;
+  min-height: 36px;
+  padding: 4px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border-gold);
+  background: var(--bg-panel);
+  color: var(--gold-light);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  font-family: inherit;
+}
+.spellDetails { margin-top: 6px; cursor: auto; }
+
+.priorityRow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 2px; }
+.skillsHave { margin: 0; }

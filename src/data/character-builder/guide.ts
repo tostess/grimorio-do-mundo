@@ -216,3 +216,26 @@ export const ABILITY_EXPLAIN: Record<Ability5e, string> = {
   wis: 'Sabedoria: magia do clérigo e do druida, percepção e intuição.',
   cha: 'Carisma: magia de bardo, bruxo, feiticeiro e paladino; conversas.',
 };
+
+// Alinhamento: bússola moral do personagem (texto do app). O nome fica igual ao da ficha.
+export interface AlignmentDef { id: string; name: string; short: string }
+export const ALIGNMENTS: AlignmentDef[] = [
+  { id: 'lawful-good', name: 'Leal e Bom', short: 'Faz o certo seguindo regras, promessas e códigos de honra.' },
+  { id: 'neutral-good', name: 'Neutro e Bom', short: 'Ajuda os outros do jeito que der, sem se prender a leis.' },
+  { id: 'chaotic-good', name: 'Caótico e Bom', short: 'Tem bom coração e segue a própria consciência, mesmo contra as regras.' },
+  { id: 'lawful-neutral', name: 'Leal e Neutro', short: 'Valoriza ordem, tradição e palavra dada acima de bem ou mal.' },
+  { id: 'neutral', name: 'Neutro', short: 'Equilibrado ou prático: evita extremos. Boa escolha se estiver em dúvida.' },
+  { id: 'chaotic-neutral', name: 'Caótico e Neutro', short: 'Valoriza a própria liberdade acima de tudo; imprevisível.' },
+  { id: 'lawful-evil', name: 'Leal e Mau', short: 'Usa regras e hierarquia para conseguir o que quer. Combine com o mestre.' },
+  { id: 'neutral-evil', name: 'Neutro e Mau', short: 'Egoísta: faz o que for preciso em benefício próprio. Combine com o mestre.' },
+  { id: 'chaotic-evil', name: 'Caótico e Mau', short: 'Violento e sem freios. Muitas mesas não permitem. Combine com o mestre.' },
+];
+
+// Exemplos curtos (escritos para o app) que aparecem como placeholder na tela de Detalhes
+export const STORY_PROMPTS = {
+  personality: 'Ex.: falo pouco, mas nunca deixo um amigo para trás',
+  ideals: 'Ex.: todo mundo merece uma segunda chance',
+  bonds: 'Ex.: devo minha vida à velha que me criou no templo',
+  flaws: 'Ex.: não resisto a uma aposta',
+  appearance: 'Ex.: alta, cabelo raspado, cicatriz no queixo, capa remendada',
+} as const;

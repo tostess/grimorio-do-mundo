@@ -10,6 +10,7 @@ import {
 } from '../../rules/content.ts';
 import { raceAbilityChoiceRule } from '../../rules/engine.ts';
 import { LANGUAGES, languageIdFromName } from '../../data/character-builder/languages.ts';
+import { ALIGNMENTS } from '../../data/character-builder/guide.ts';
 import { CLASS_EXTRA_LANGUAGES, raceExtra, subclassExtra } from '../../data/character-builder/raceExtras.ts';
 import { BACKGROUND_EQUIPMENT, CLASS_EQUIPMENT, type PackageOption, type Pick } from '../../data/character-builder/startingEquipment.ts';
 import type { BuilderDraft, BuilderOption, ChoiceRequirement, ContentRefKind, Explanation, Step } from './contract.ts';
@@ -314,6 +315,11 @@ export function buildRequirements(ctx: Ctx): ChoiceRequirement[] {
     out.push(req('race:cantrip', 'spells', 'Truque da raça (lista de mago)', 1, 1, options, draft,
       ex('Seu sangue élfico dá um truque de mago. Ele usa Inteligência.', '', ['truque'])));
   }
+
+  // ── Detalhes: alinhamento (uma escolha, sempre)
+  out.push(req('details:alignment', 'details', 'Alinhamento', 1, 1,
+    ALIGNMENTS.map(a => opt('option', a.id, a.name, ex(a.short))), draft,
+    ex('A bússola moral do herói: como ele costuma agir.', 'Não é uma prisão: serve de guia para interpretar. Personagens mudam com a história. Na dúvida, Neutro ou um dos "Bons" combinam com a maioria das mesas.')));
 
   return out;
 }

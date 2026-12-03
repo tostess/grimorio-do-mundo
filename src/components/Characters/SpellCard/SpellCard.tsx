@@ -2,6 +2,7 @@ import {
   ABILITIES, ABILITY_LABELS, SPELL_SCHOOLS,
   type Spell, type SpellAttack, type Ability5e,
 } from '../../../types/character';
+import { SpellName } from './RitualMark';
 import styles from './SpellCard.module.css';
 
 const ATTACK_LABELS: Record<SpellAttack, string> = {
@@ -20,48 +21,52 @@ function paragraphs(text: string): string[] {
 
 // ── Leitura ───────────────────────────────────────────────────────────────────
 
+// Subtítulo do bloco: "1º círculo, Evocação (ritual)" ou "Truque de Evocação"
+export function spellStatLine(spell: Pick<Spell, 'level' | 'school' | 'ritual'>): string {
+  const base = spell.level === 0 ? `Truque de ${spell.school}` : `${spell.level}º círculo, ${spell.school}`;
+  return spell.ritual ? `${base} (ritual)` : base;
+}
+
+function durationText(spell: Spell): string {
+  const d = spell.duration.trim();
+  if (!spell.concentration || /concentra/i.test(d)) return d;
+  return d ? `Concentração, ${d.charAt(0).toLowerCase()}${d.slice(1)}` : 'Concentração';
+}
+
+// Bloco no formato clássico de referência de magias: nome, círculo/escola, propriedades, texto
 export function SpellCardView({ spell }: { spell: Spell }) {
-  const rows: [string, string][] = [
-    ['Tempo de conjuração', spell.castingTime],
+  const props: [string, string][] = [
+    ['Tempo de Conjuração', spell.castingTime],
     ['Alcance', spell.range],
     ['Alvo/Área', spell.target],
     ['Componentes', spell.components + (spell.material ? ` (${spell.material})` : '')],
-    ['Duração', spell.duration],
-    ['Ataque', spell.attack === 'none' ? '' : ATTACK_LABELS[spell.attack]],
-    ['Dano', [spell.damage, spell.damageType].filter(Boolean).join(' ')],
-    ['Resistência', spell.save
-      ? [ABILITY_LABELS[spell.save], spell.saveEffect].filter(Boolean).join(' — ')
-      : ''],
-    ['Cura', spell.healing],
+    ['Duração', durationText(spell)],
   ];
+  const mechanics = [
+    spell.attack === 'none' ? '' : `Ataque ${ATTACK_LABELS[spell.attack].toLowerCase()}`,
+    [spell.damage, spell.damageType].filter(Boolean).join(' ') ? `Dano ${[spell.damage, spell.damageType].filter(Boolean).join(' ')}` : '',
+    spell.save ? `Resistência de ${ABILITY_LABELS[spell.save]}${spell.saveEffect ? ` (${spell.saveEffect})` : ''}` : '',
+    spell.healing ? `Cura ${spell.healing}` : '',
+  ].filter(Boolean);
 
   return (
-    <div className={styles.card}>
-      <div className={styles.header}>
-        <h5 className={styles.title}>{spell.name}</h5>
-        <div className={styles.seals}>
-          {spell.concentration && <span className={styles.seal}>concentração</span>}
-          {spell.ritual && <span className={styles.seal}>ritual</span>}
-        </div>
-      </div>
-      <p className={styles.subtitle}>{spellLevelLabel(spell)}</p>
-
-      <dl className={styles.rows}>
-        {rows.filter(([, value]) => value.trim() !== '').map(([label, value]) => (
-          <div key={label} className={styles.row}>
-            <dt>{label}</dt>
-            <dd>{value}</dd>
-          </div>
+    <article className={styles.card} aria-label={`Magia ${spell.name}`}>
+      <h5 className={styles.title}><SpellName name={spell.name} ritual={spell.ritual} /></h5>
+      <p className={styles.subtitle}>{spellStatLine(spell)}</p>
+      <hr className={styles.rule} />
+      <div className={styles.props}>
+        {props.filter(([, v]) => v.trim() !== '').map(([label, value]) => (
+          <p key={label} className={styles.prop}><strong>{label}:</strong> {value}</p>
         ))}
-      </dl>
-
+      </div>
+      <hr className={styles.rule} />
       {paragraphs(spell.description).map((p, i) => <p key={i} className={styles.text}>{p}</p>)}
       {spell.higherLevels.trim() !== '' && (
-        <p className={styles.text}>
-          <strong>Em níveis superiores.</strong> {spell.higherLevels}
-        </p>
+        <p className={styles.text}><strong><em>Em Níveis Superiores.</em></strong> {spell.higherLevels}</p>
       )}
-    </div>
+      {spell.classes.length > 0 && <p className={styles.classes}><strong>Classes:</strong> {spell.classes.join(', ')}</p>}
+      {mechanics.length > 0 && <p className={styles.mechanics}>Rolagens no app: {mechanics.join(' · ')}</p>}
+    </article>
   );
 }
 

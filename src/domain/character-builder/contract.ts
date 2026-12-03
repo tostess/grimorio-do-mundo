@@ -19,7 +19,7 @@ export type Goal = 'protect' | 'magic' | 'investigate' | 'social' | 'unsure';
 
 export const STEPS = [
   'idea', 'class', 'ancestry', 'background', 'abilities',
-  'skills', 'equipment', 'spells', 'review', 'first_turn',
+  'skills', 'equipment', 'spells', 'details', 'review', 'first_turn',
 ] as const;
 export type Step = typeof STEPS[number];
 
@@ -59,7 +59,19 @@ export interface BuilderDraft {
   selections: Record<string, string[]>;
   // Escolhas que deixaram de valer depois de trocar algo anterior; voltam se a opção voltar a valer
   parked: Record<string, string[]>;
+  // Texto livre da etapa Detalhes (opcional); o alinhamento é um requisito ('details:alignment')
+  story: BuilderStory;
 }
+
+export interface BuilderStory {
+  personality: string;
+  ideals: string;
+  bonds: string;
+  flaws: string;
+  appearance: string;
+}
+export type StoryField = keyof BuilderStory;
+export const EMPTY_STORY: BuilderStory = { personality: '', ideals: '', bonds: '', flaws: '', appearance: '' };
 
 export interface Explanation {
   short: string;
@@ -117,6 +129,9 @@ export interface FutureGain { ref: ContentRef; name: string; level: number; expl
 
 export interface Recommendation { ref: ContentRef; rank: number; reasons: string[] }
 
+// Medalhas (1 = ouro, 2 = prata, 3 = bronze): melhor combinação de raça/sub-raça para a classe
+export interface Ranking { ref: ContentRef; rank: 1 | 2 | 3; reasons: string[] }
+
 export interface Comparison {
   ref: ContentRef;
   name: string;
@@ -162,6 +177,9 @@ export interface EvaluateResult {
   automaticGains: Gain[];
   futureGains: FutureGain[];
   recommendations: Recommendation[];
+  // Raças e sub-raças que melhor somam nos atributos prioritários da classe (vazio sem classe)
+  raceRanking: Ranking[];
+  subraceRanking: Ranking[];
   comparisons: Comparison[];
   issues: BuilderIssue[];
   changes: BuilderChange[];
@@ -184,6 +202,7 @@ export type BuilderChoiceChange =
   | { kind: 'background'; id: string | null }
   | { kind: 'abilities'; value: CharacterAbilities | null }
   | { kind: 'select'; requirementId: string; ids: string[] }
+  | { kind: 'story'; field: StoryField; value: string }
   | { kind: 'step'; value: Step };
 
 export type FinalizeResult =

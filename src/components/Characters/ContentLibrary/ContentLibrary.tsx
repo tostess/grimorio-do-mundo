@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { SpellName } from '../SpellCard/RitualMark';
 import { useWorldStore } from '../../../store/worldContext';
 import { useContent, useCustomLibrary } from '../../../rules/useContent';
 import { removeEntry, type RemovableKind } from '../../../rules/libraryOps';
@@ -22,7 +23,7 @@ const TABS: { kind: RemovableKind; label: string; singular: string }[] = [
   { kind: 'spells', label: 'Magias', singular: 'magia' },
 ];
 
-interface Row { id: string; name: string; sub: string }
+interface Row { id: string; name: string; sub: string; ritual?: boolean }
 
 function rowsFor(kind: RemovableKind, lib: ContentData, content: Content | null): Row[] {
   const skillLabel = (id: string) => SKILL_LIST.find(s => s.id === id)?.label ?? id;
@@ -50,7 +51,7 @@ function rowsFor(kind: RemovableKind, lib: ContentData, content: Content | null)
       }));
     case 'spells':
       return lib.spells.map(s => ({
-        id: s.id, name: s.name,
+        id: s.id, name: s.name, ritual: s.ritual,
         sub: `${s.level === 0 ? 'Truque' : `${s.level}º círculo`} · ${s.school}`,
       }));
   }
@@ -156,7 +157,7 @@ export function ContentLibrary() {
         {rows.map(row => (
           <div key={row.id} className={styles.row}>
             <div className={styles.rowMain}>
-              <div className={styles.rowName}>{row.name}<span className={styles.badge}>Próprio</span></div>
+              <div className={styles.rowName}><SpellName name={row.name} ritual={row.ritual === true} /><span className={styles.badge}>Próprio</span></div>
               {row.sub && <div className={styles.rowSub}>{row.sub}</div>}
             </div>
             <div className={styles.rowActions}>

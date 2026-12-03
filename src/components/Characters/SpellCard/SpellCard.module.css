@@ -56,6 +56,21 @@
 
 .text strong { color: var(--gold-light); }
 
+/* Bloco clássico de magia */
+.title { font-size: 1.15rem; font-family: Georgia, 'Times New Roman', serif; display: flex; align-items: center; flex-wrap: wrap; }
+.rule {
+  border: none;
+  height: 2px;
+  margin: 0.25rem 0;
+  background: linear-gradient(90deg, var(--gold-dark), transparent);
+}
+.props { display: flex; flex-direction: column; gap: 0.15rem; }
+.prop { margin: 0; font-size: 0.875rem; line-height: 1.4; color: var(--text); }
+.prop strong { color: var(--gold); }
+.classes { margin: 0.35rem 0 0; font-size: 0.82rem; color: var(--text-muted); }
+.classes strong { color: var(--gold); }
+.mechanics { margin: 0.2rem 0 0; font-size: 0.75rem; color: var(--text-dim); }
+
 /* ── Formulário ────────────────────────────────────────────────────────────── */
 
 .editor { display: flex; flex-direction: column; gap: 0.7rem; }

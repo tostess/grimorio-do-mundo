@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ABILITIES, ABILITY_SHORT, abilityMod, formatMod, SKILL_LIST } from '../../../types/character';
+import { ABILITIES, ABILITY_SHORT, abilityMod, formatMod, SKILL_LIST, type Spell } from '../../../types/character';
+import { SpellName } from '../SpellCard/RitualMark';
 import type { Content } from '../../../rules/content';
 import type { EvaluateResult, Step } from '../../../domain/character-builder/contract';
 import { startingItems } from '../../../domain/character-builder/engine';
@@ -7,6 +8,13 @@ import { parseDiceRoll } from '../../../session/dice';
 import { Explain } from './OptionList';
 import { STEP_LABELS } from './pages';
 import styles from './CharacterBuilder.module.css';
+
+function SpellList({ spells }: { spells: Spell[] }) {
+  if (spells.length === 0) return <>—</>;
+  return <>{spells.map((s, n) => (
+    <span key={s.id}>{n > 0 && ', '}<SpellName name={s.name} ritual={s.ritual} />{s.prepared ? '' : ' (não preparada)'}</span>
+  ))}</>;
+}
 
 const meters = (feet: number) => `${String(Math.round(feet * 0.3 * 10) / 10).replace('.', ',')} m`;
 
@@ -73,14 +81,23 @@ export function ReviewPage({ result, content, onGoTo }: ReviewProps) {
             </section>
           )}
           <section>
+            <h4 className={styles.h4}>Alinhamento e personalidade</h4>
+            <p><strong>Alinhamento:</strong> {p.alignment || '—'}</p>
+            {p.personality && <p><strong>Personalidade:</strong> {p.personality}</p>}
+            {p.ideals && <p><strong>Ideais:</strong> {p.ideals}</p>}
+            {p.bonds && <p><strong>Vínculos:</strong> {p.bonds}</p>}
+            {p.flaws && <p><strong>Defeitos:</strong> {p.flaws}</p>}
+            {p.appearance && <p><strong>Aparência:</strong> {p.appearance}</p>}
+          </section>
+          <section>
             <h4 className={styles.h4}>Perícias treinadas</h4>
             <p>{skills.join(', ') || '—'}</p>
           </section>
           {p.spells.length > 0 && (
             <section>
               <h4 className={styles.h4}>Magias</h4>
-              <p><strong>Truques:</strong> {p.spells.filter(s => s.level === 0).map(s => s.name).join(', ') || '—'}</p>
-              <p><strong>1º círculo:</strong> {p.spells.filter(s => s.level === 1).map(s => `${s.name}${s.prepared ? '' : ' (não preparada)'}`).join(', ') || '—'}</p>
+              <p><strong>Truques:</strong> <SpellList spells={p.spells.filter(s => s.level === 0)} /></p>
+              <p><strong>1º círculo:</strong> <SpellList spells={p.spells.filter(s => s.level === 1)} /></p>
               <p><strong>Espaços de 1º círculo:</strong> {p.spellSlots[1].max}</p>
             </section>
           )}
@@ -97,7 +114,7 @@ export function ReviewPage({ result, content, onGoTo }: ReviewProps) {
         <h4 className={styles.h4}>Automático (já vem com a escolha)</h4>
         <ul className={styles.gainList}>
           {result.automaticGains.map((g, n) => (
-            <li key={`${g.ref.id}-${n}`}><strong>{g.name}</strong> <span className={styles.muted}>({g.from})</span><Explain {...g.explanation} /></li>
+            <li key={`${g.ref.id}-${n}`}><strong>{g.ref.kind === 'spell' ? <SpellName name={g.name} ritual={content.spells.some(x => x.id === g.ref.id && x.ritual)} /> : g.name}</strong> <span className={styles.muted}>({g.from})</span><Explain {...g.explanation} /></li>
           ))}
         </ul>
       </section>

@@ -7,7 +7,9 @@ import { pointBuyCost, suggestedAbilities } from '../../../domain/character-buil
 import {
   POINT_BUY_BUDGET, POINT_BUY_MAX, POINT_BUY_MIN, STANDARD_ARRAY,
 } from '../../../data/character-builder/abilityMethods';
-import { ABILITY_EXPLAIN, CLASS_GUIDE } from '../../../data/character-builder/guide';
+import { ABILITY_EXPLAIN } from '../../../data/character-builder/guide';
+import { abilityPriorities } from '../../../domain/character-builder/ranking';
+import { MedalBadge } from './OptionList';
 import styles from './CharacterBuilder.module.css';
 
 interface Props {
@@ -21,7 +23,8 @@ const EMPTY_POINT_BUY: CharacterAbilities = { str: 8, dex: 8, con: 8, int: 8, wi
 export function AbilitiesPage({ result, policy, onChange }: Props) {
   const base = result.draft.baseAbilities;
   const final = result.preview?.abilities ?? null;
-  const key = result.draft.classId ? CLASS_GUIDE[result.draft.classId]?.keyAbilities ?? [] : [];
+  const priorities = abilityPriorities(result.draft.classId);
+  const className = result.preview?.class ?? '';
   const suggestion = suggestedAbilities(result.draft.classId);
   const isArray = policy.abilityMethod === 'standard_array';
   const errors = result.issues.filter(i => i.step === 'abilities' && i.requirementId === null);
@@ -54,6 +57,22 @@ export function AbilitiesPage({ result, policy, onChange }: Props) {
           : `Compra de pontos: cada atributo começa em 8 e você tem ${POINT_BUY_BUDGET} pontos. Valores altos custam mais.`}
       </p>
       <p className={styles.muted}>Método definido pela mesa. {isArray ? 'Compra de pontos' : 'Conjunto padrão'} e rolagem de dados não estão disponíveis nesta mesa.</p>
+      {priorities.length > 0 && (
+        <div className={styles.hintBox}>
+          <strong>Onde colocar os valores altos{className ? ` (${className})` : ''}:</strong>
+          <div className={styles.priorityRow}>
+            {priorities.map((ab, i) => (
+              <MedalBadge key={ab} rank={(i + 1) as 1 | 2 | 3} text={`${i + 1}ª ${ABILITY_LABELS[ab]}`} />
+            ))}
+          </div>
+          <p className={styles.muted}>
+            {isArray
+              ? `Coloque o 15 em ${ABILITY_SHORT[priorities[0]]}, o 14 em ${ABILITY_SHORT[priorities[1]]} e o 13 em ${ABILITY_SHORT[priorities[2]]}.`
+              : `Gaste mais pontos em ${ABILITY_SHORT[priorities[0]]}, depois ${ABILITY_SHORT[priorities[1]]} e ${ABILITY_SHORT[priorities[2]]}.`}
+            {' '}Ou toque em "Sugerir pela classe" para preencher tudo de uma vez.
+          </p>
+        </div>
+      )}
       {suggestion && (
         <button type="button" className={styles.secondaryBtn} onClick={() => onChange(suggestion)}>
           ✨ Sugerir pela classe
@@ -65,11 +84,12 @@ export function AbilitiesPage({ result, policy, onChange }: Props) {
           const value = base?.[ab] ?? 0;
           const total = final?.[ab] ?? null;
           const bonus = total !== null && base ? total - base[ab] : 0;
+          const prio = priorities.indexOf(ab);
           return (
-            <div key={ab} className={`${styles.abilityRow} ${key.includes(ab) ? styles.abilityKey : ''}`}>
+            <div key={ab} className={`${styles.abilityRow} ${prio >= 0 ? styles.abilityKey : ''}`}>
               <div className={styles.abilityName}>
-                <strong>{ABILITY_SHORT[ab]}</strong> <span>{ABILITY_LABELS[ab]}</span>
-                {key[0] === ab && <span className={styles.badgeRec}>Principal</span>}
+                <strong>{ABILITY_SHORT[ab]}</strong> <span className={styles.abilityLabel}>{ABILITY_LABELS[ab]}</span>
+                {prio >= 0 && <> <MedalBadge rank={(prio + 1) as 1 | 2 | 3} text={`${prio + 1}ª prioridade`} /></>}
                 <p className={styles.optShort}>{ABILITY_EXPLAIN[ab]}</p>
               </div>
               <div className={styles.abilityControls}>

@@ -158,3 +158,16 @@ Um alarme falso durante a verificação: um seletor do teste pegou "Bárbaro" (c
 - O aviso de troca diz "aparecem como pendências" mesmo quando a escolha saiu por já vir da raça (ex.: Élfico do meio-elfo), caso em que não há pendência. Ajustar o texto é um detalhe.
 - Fora do escopo desta entrega: níveis acima do 1º, multiclasse, ouro inicial, rolagem de atributos e talentos de nível 1 (humano variante não é SRD).
 - Acessibilidade: as opções são `div` com `role=radio/checkbox` e navegação por teclado. Não houve auditoria com leitor de tela.
+
+## Rodada 2 (03/12/2026) — pedidos do usuário
+
+- **Raça com medalhas** 🥇🥈🥉 (ouro/prata/bronze): as 3 raças cujos bônus mais somam nos atributos prioritários da classe (peso 4/2/1; desempate pelo bônus no atributo principal). Também nas sub-raças e na escolha de +1 do meio-elfo. Regra pura em `src/domain/character-builder/ranking.ts`. Com o SRD: guerreiro → Meio-Orc, Draconato, Humano; mago → Gnomo, Elfo, Humano.
+- **Atributos com 1ª, 2ª e 3ª prioridade** (mesma ordem da sugestão da classe, que continua no botão "Sugerir pela classe").
+- **Magias: botão DETALHES** no lugar de "Explica melhor", abrindo o bloco clássico (nome, círculo/escola, Tempo de Conjuração, Alcance, Componentes, Duração, texto, Em Níveis Superiores, Classes). O `SpellCardView` do app inteiro passou a usar esse formato.
+- **Marca de ritual** (R dentro de um pentagrama) na frente do nome em todas as listas de magia: guia, revisão, ficha do mestre, ficha do jogador, compêndio e biblioteca.
+- **Barra de etapas** quebra linha em vez de cortar (PC e celular).
+- **Etapa nova "Detalhes"**: Alinhamento (obrigatório, 9 opções explicadas) e Personalidade e aparência (opcional: traços, ideais, vínculos, defeitos, aparência) — vão para a ficha. Rascunhos antigos sem esses campos continuam abrindo.
+- **Perícias**: a tela mostra as perícias que já vêm prontas da raça/antecedente.
+- Verificado: `npm test` 407/407, `tsc`, build, navegador em 1400, 1024 e 390 px (sem rolagem lateral, barra inteira, sem erros de console) e os fluxos anteriores (mestre, jogador no celular, 360 px, regressão).
+- O "dndtools" citado não foi encontrado para 5e; o formato segue o bloco clássico usado por referências como o 5etools.
+- O Codex não está instalado neste PC; tudo foi feito pelo Claude.

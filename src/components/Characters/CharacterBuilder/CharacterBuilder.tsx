@@ -3,10 +3,12 @@ import type { Content } from '../../../rules/content';
 import type {
   BuilderDraft, EvaluateResult, Step, TablePolicy,
 } from '../../../domain/character-builder/contract';
-import { GOALS } from '../../../data/character-builder/guide';
+import { GOALS, STORY_PROMPTS } from '../../../data/character-builder/guide';
+import type { Ranking, StoryField } from '../../../domain/character-builder/contract';
+import { abilityPriorities } from '../../../domain/character-builder/ranking';
 import { Dialog } from '../CharacterSheet/Dialog';
 import { AbilitiesPage } from './AbilitiesPage';
-import { Explain, OptionList } from './OptionList';
+import { Explain, OptionList, type Medal } from './OptionList';
 import { buildPages, resolvePageIndex, stepProgress, type Page } from './pages';
 import { FirstTurnPage, PreviewSummary, ReviewPage } from './ReviewPages';
 import { useBuilder, type LastChange } from './useBuilder';
@@ -33,6 +35,20 @@ interface Props {
   onExit?: () => void;
   unavailableText?: string;
 }
+
+const toMedals = (rs: Ranking[]): Record<string, Medal> =>
+  Object.fromEntries(rs.map(r => [r.ref.id, { rank: r.rank, reason: r.reasons.join(' ') }]));
+
+const STORY_LABELS: Record<StoryField, string> = {
+  personality: 'Traços de personalidade', ideals: 'Ideais', bonds: 'Vínculos', flaws: 'Defeitos', appearance: 'Aparência',
+};
+const STORY_HELP: Record<StoryField, string> = {
+  personality: 'Como o herói age e fala no dia a dia.',
+  ideals: 'No que ele acredita; o que o move.',
+  bonds: 'Pessoas, lugares ou promessas que importam para ele.',
+  flaws: 'Um ponto fraco que rende boas cenas.',
+  appearance: 'Como os outros o veem.',
+};
 
 function ChangeNotice({ last, onDismiss }: { last: LastChange; onDismiss: () => void }) {
   const removed = last.changes.filter(c => c.removedIds.length > 0);
@@ -129,6 +145,14 @@ export function CharacterBuilder(props: Props) {
   const d = result.draft;
   const recommended = Object.fromEntries(result.recommendations.map(r => [r.ref.id, r.reasons.join(' ')]));
   const req = page.requirementId ? result.requirements.find(r => r.id === page.requirementId) : undefined;
+  const haveSkills = result.automaticGains.filter(g => g.ref.kind === 'skill');
+  const spellLookup = (id: string) => content.spells.find(s => s.id === id);
+  const abilityMedals: Record<string, Medal> = Object.fromEntries(
+    abilityPriorities(d.classId)
+      .filter(ab => req?.options.some(o => o.ref.id === ab && o.available))
+      .slice(0, 3)
+      .map((ab, i) => [ab, { rank: (i + 1) as 1 | 2 | 3, reason: 'Atributo importante para a sua classe.' }]),
+  );
   const isLast = index === pages.length - 1;
   const sending = submit.status === 'sending';
   const submitLabel = mode === 'master' ? 'Criar ficha' : 'Enviar ao mestre';
@@ -188,7 +212,11 @@ export function CharacterBuilder(props: Props) {
       body = (
         <div className={styles.page}>
           <p className={styles.lead}>A raça dá bônus de atributo e traços. Nenhuma é errada: escolha pela história que quer contar.</p>
+          {result.raceRanking.length > 0 && (
+            <p className={styles.muted}>As medalhas de ouro, prata e bronze marcam as raças cujos bônus mais ajudam nos atributos importantes de {result.preview?.class ?? 'sua classe'}.</p>
+          )}
           <OptionList label="Raças" options={result.raceOptions} selected={d.raceId ? [d.raceId] : []} max={1}
+            medals={toMedals(result.raceRanking)}
             onChange={ids => change({ kind: 'race', id: ids[0] ?? null })} />
         </div>
       );
@@ -208,6 +236,20 @@ export function CharacterBuilder(props: Props) {
     case 'abilities':
       body = <AbilitiesPage result={result} policy={policy} onChange={value => change({ kind: 'abilities', value })} />;
       break;
+    case 'story':
+      body = (
+        <div className={styles.page}>
+          <p className={styles.lead}>Opcional: algumas frases ajudam a interpretar o herói na mesa. Tudo vai para a ficha e pode ser mudado depois.</p>
+          {(Object.keys(STORY_LABELS) as StoryField[]).map(f => (
+            <label key={f} className={styles.field}>
+              <span>{STORY_LABELS[f]} <small>— {STORY_HELP[f]}</small></span>
+              <textarea className={styles.textarea} rows={2} maxLength={1000} value={d.story[f]} placeholder={STORY_PROMPTS[f]}
+                onChange={e => change({ kind: 'story', field: f, value: e.target.value })} />
+            </label>
+          ))}
+        </div>
+      );
+      break;
     case 'review':
       body = <ReviewPage result={result} content={content} onGoTo={goTo} />;
       break;
@@ -218,9 +260,16 @@ export function CharacterBuilder(props: Props) {
       body = req ? (
         <div className={styles.page}>
           <Explain {...req.explanation} />
+          {req.step === 'skills' && haveSkills.length > 0 && (
+            <p className={`${styles.hintBox} ${styles.skillsHave}`}>
+              <strong>Perícias que você já tem:</strong> {haveSkills.map(g => `${g.name} (${g.from})`).join(', ')}.
+            </p>
+          )}
           {req.status === 'invalid' && <p className={styles.issueError}>Máximo {req.max}: desmarque {req.selectedIds.length - req.max}.</p>}
           <OptionList label={req.title} options={req.options} selected={req.selectedIds} max={Math.max(req.max, req.selectedIds.length)}
             searchable={req.options.length > 12}
+            medals={req.id === 'race:subrace' ? toMedals(result.subraceRanking) : req.id === 'race:abilities' ? abilityMedals : undefined}
+            spellLookup={req.step === 'spells' ? spellLookup : undefined}
             onChange={ids => change(req.id === 'class:subclass' ? { kind: 'subclass', id: ids[0] ?? null }
               : req.id === 'race:subrace' ? { kind: 'subrace', id: ids[0] ?? null }
               : { kind: 'select', requirementId: req.id, ids })} />

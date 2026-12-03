@@ -5,6 +5,7 @@ import {
   loadSrdSpells, normalizeSpellName, srdToSpell, SRD_ATTRIBUTION, type SrdSpell,
 } from '../../../data/srdSpells';
 import { SpellCardView } from '../SpellCard/SpellCard';
+import { SpellName } from '../SpellCard/RitualMark';
 import styles from './SpellCompendium.module.css';
 
 const SRD_CLASSES = ['Bardo', 'Bruxo', 'Clérigo', 'Druida', 'Feiticeiro', 'Mago', 'Paladino', 'Patrulheiro'] as const;
@@ -119,7 +120,7 @@ export function SpellCompendium({ owned, onAdd, onAddBlank, onClose }: Props) {
                 <div className={styles.row}>
                   <button type="button" className={styles.nameBtn} aria-expanded={isOpen}
                     onClick={() => setExpanded(isOpen ? null : s.srdIndex)}>
-                    <span className={styles.name}>{s.name}</span>
+                    <span className={styles.name}><SpellName name={s.name} ritual={s.ritual} /></span>
                     <span className={styles.meta}>
                       {s.level === 0 ? 'Truque' : `${s.level}º`} · {s.school}
                     </span>

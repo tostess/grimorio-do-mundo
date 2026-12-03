@@ -17,6 +17,7 @@ import { applyBuild, computeDerived, readOverrideField } from '../../../rules/en
 import { commitOverride, keep, overrideLabel, recalc, sheetAlerts } from '../../../rules/overrides';
 import { migrateToBuild } from '../../../rules/migrate';
 import { SpellCardView, SpellEditor } from '../SpellCard/SpellCard';
+import { SpellName } from '../SpellCard/RitualMark';
 import { SpellCompendium } from '../SpellCompendium/SpellCompendium';
 import { OverrideContext, OverrideField, overrideFieldId, type OverrideApi } from './OverrideField';
 import { AdjustDialog, AlertsBanner } from './AlertsBanner';
@@ -774,10 +775,9 @@ function TabMagias({ char, update, bounds }: TabProps) {
                       <button type="button" className={styles.spellNameBtn}
                         aria-expanded={view === 'card'}
                         onClick={() => setSpellView(sp.id, view === 'card' ? null : 'card')}>
-                        {sp.name || 'Sem nome'}
+                        <SpellName name={sp.name || 'Sem nome'} ritual={sp.ritual} />
                       </button>
                       {sp.concentration && <span className={styles.spellSeal} title="Concentração">C</span>}
-                      {sp.ritual && <span className={styles.spellSeal} title="Ritual">R</span>}
                       <button type="button" className={styles.iconBtn} title="Editar magia"
                         aria-label={`Editar ${sp.name}`}
                         onClick={() => setSpellView(sp.id, view === 'edit' ? null : 'edit')}>✏️</button>

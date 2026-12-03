@@ -7,6 +7,7 @@ import {
 import { getItem, getTrait, type Content } from '../../rules/content.ts';
 import { applyBuild } from '../../rules/engine.ts';
 import { languageName } from '../../data/character-builder/languages.ts';
+import { ALIGNMENTS } from '../../data/character-builder/guide.ts';
 import { BACKGROUND_EQUIPMENT, CLASS_EQUIPMENT, type Grant } from '../../data/character-builder/startingEquipment.ts';
 import { raceExtra, subclassExtra } from '../../data/character-builder/raceExtras.ts';
 import type { BuilderDraft } from './contract.ts';
@@ -137,8 +138,13 @@ export function materialize(ctx: Ctx, base?: Character): Character {
     ...blank,
     id: seed.id, worldId: seed.worldId, pin: seed.pin, notes: seed.notes, avatarId: seed.avatarId,
     playerName: seed.playerName, createdAt: seed.createdAt, updatedAt: seed.updatedAt,
-    personality: seed.personality, ideals: seed.ideals, bonds: seed.bonds, flaws: seed.flaws,
-    appearance: seed.appearance, backstory: seed.backstory || draft.concept,
+    personality: draft.story.personality.trim() || seed.personality,
+    ideals: draft.story.ideals.trim() || seed.ideals,
+    bonds: draft.story.bonds.trim() || seed.bonds,
+    flaws: draft.story.flaws.trim() || seed.flaws,
+    appearance: draft.story.appearance.trim() || seed.appearance,
+    backstory: seed.backstory || draft.concept,
+    alignment: ALIGNMENTS.find(a => sel(draft, 'details:alignment').includes(a.id))?.name ?? seed.alignment,
     name: draft.name.trim() || seed.name,
     level: 1, experience: 0,
     build, skills,

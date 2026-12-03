@@ -2,7 +2,7 @@
 // Puro: a interface não inventa requisitos, só ordena os que o motor devolveu.
 import type { EvaluateResult, Step } from '../../../domain/character-builder/contract.ts';
 
-export type PageKind = 'goal' | 'name' | 'class' | 'race' | 'background' | 'abilities' | 'requirement' | 'review' | 'first_turn';
+export type PageKind = 'goal' | 'name' | 'class' | 'race' | 'background' | 'abilities' | 'story' | 'requirement' | 'review' | 'first_turn';
 
 export interface Page {
   key: string;
@@ -16,10 +16,10 @@ export interface Page {
 
 export const STEP_LABELS: Record<Step, string> = {
   idea: 'Ideia', class: 'Classe', ancestry: 'Raça', background: 'Antecedente', abilities: 'Atributos',
-  skills: 'Perícias', equipment: 'Equipamento', spells: 'Magias', review: 'Revisão', first_turn: 'Primeiro turno',
+  skills: 'Perícias', equipment: 'Equipamento', spells: 'Magias', details: 'Detalhes', review: 'Revisão', first_turn: 'Primeiro turno',
 };
 
-const ORDER: Step[] = ['idea', 'class', 'ancestry', 'background', 'abilities', 'skills', 'equipment', 'spells', 'review', 'first_turn'];
+const ORDER: Step[] = ['idea', 'class', 'ancestry', 'background', 'abilities', 'skills', 'equipment', 'spells', 'details', 'review', 'first_turn'];
 
 export function buildPages(r: EvaluateResult): Page[] {
   const d = r.draft;
@@ -51,6 +51,10 @@ export function buildPages(r: EvaluateResult): Page[] {
         pages.push({ key: 'abilities', kind: 'abilities', step, requirementId: null, title: 'Atributos', state: d.baseAbilities && !abilityError ? 'done' : 'pending' });
         reqPages(step);
         break;
+      case 'details':
+        reqPages(step);
+        pages.push({ key: 'story', kind: 'story', step, requirementId: null, title: 'Personalidade e aparência', state: 'optional' });
+        break;
       case 'review':
         pages.push({ key: 'review', kind: 'review', step, requirementId: null, title: 'Revisão', state: r.canSubmit ? 'done' : 'pending' });
         break;
@@ -79,7 +83,9 @@ export function stepProgress(pages: Page[]): { step: Step; label: string; done: 
   const steps = [...new Set(pages.map(p => p.step))];
   return steps.map(step => ({
     step, label: STEP_LABELS[step],
-    done: pages.filter(p => p.step === step).every(p => p.state !== 'pending'),
+    // Etapa só com telas opcionais (ensaio do turno) não ganha ✓ sozinha
+    done: pages.filter(p => p.step === step).every(p => p.state !== 'pending')
+      && pages.some(p => p.step === step && p.state === 'done'),
   }));
 }
 
