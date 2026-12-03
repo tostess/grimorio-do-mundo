@@ -1,6 +1,7 @@
 .shell {
   min-height: 100vh;
   height: 100vh;
+  height: 100dvh;
   background: var(--bg);
   display: flex;
   flex-direction: column;
@@ -318,14 +319,27 @@
 }
 
 .statGrid > div,
+.statGrid > button,
 .panel {
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 8px;
 }
 
-.statGrid > div {
+.statGrid > div,
+.statGrid > button {
   padding: 0.65rem;
+}
+
+.statGrid > button {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.statGrid > button:hover {
+  border-color: var(--border-gold);
 }
 
 .statGrid span,
@@ -591,6 +605,63 @@
 
 .logText { flex: 1; }
 
+.rollEntry {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.45rem 0.1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.rollTotal {
+  flex-shrink: 0;
+  min-width: 2.6rem;
+  text-align: center;
+  font-size: 1.6rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--gold-light);
+}
+
+.rollBody {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.rollHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.rollWho {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rollLabel {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--gold-light);
+  overflow-wrap: anywhere;
+}
+
+.rollNotation {
+  font-size: 0.78rem;
+  color: var(--gold);
+}
+
+.rollBreakdown {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
 .chatForm {
   display: flex;
   gap: 0.4rem;
@@ -692,4 +763,67 @@
   justify-content: center;
   padding: 0.25rem 0 0.5rem;
   flex-shrink: 0;
+}
+
+/* ── Reconexão e tela acesa (Fase 15) ─────────────────────────────────────── */
+.dotWarn {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--gold-light);
+  box-shadow: 0 0 5px var(--gold-light);
+}
+
+.dotIdle {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+
+.dotFail {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--red-light);
+  box-shadow: 0 0 5px var(--red-light);
+}
+
+.wakeBtn {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  min-width: 44px;
+  min-height: 44px;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.reconnectBar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.4rem 1rem;
+  background: rgba(201, 168, 76, 0.14);
+  border-bottom: 1px solid var(--border-gold);
+  color: var(--gold-light);
+  font-size: 0.85rem;
+  flex-shrink: 0;
+}
+
+.reconnectSpinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgba(232, 198, 110, 0.3);
+  border-top-color: var(--gold-light);
+  border-radius: 50%;
+  animation: connect-spin 0.8s linear infinite;
+}
+
+@media (max-width: 767px) {
+  .shell input,
+  .shell textarea {
+    font-size: 16px;
+  }
 }

@@ -4,10 +4,11 @@ import {
 } from 'react';
 import type {
   SessionState, SessionRole, PeerInfo, SessionSnapshot, LogEntry,
-  CombatState, InitiativeEntry, AssignedCharacter, SessionRecord, SessionNpc, MapBreadcrumbItem,
+  CombatState, InitiativeEntry, AdvantageSide, AssignedCharacter, SessionRecord, SessionNpc, MapBreadcrumbItem,
+  RosterEntry, JoinError, NotebookEntry,
 } from '../types/session';
 import type { SessionMessage } from '../net/protocol';
-import { CONDITION_LABELS } from '../types/character';
+import { CONDITION_LABELS, type Character } from '../types/character';
 import type { BattleMap, BattleMapRecord, MapToken, FogCell } from '../types/map';
 import { DEFAULT_MAP_CATEGORIES } from '../types/map';
 import { SessionHost } from '../net/SessionHost';
@@ -17,7 +18,48 @@ import { INITIAL_SESSION_STATE } from '../types/session';
 import { audioManager, type PlayOptions } from '../utils/audio';
 import { addAudioDB, type AudioMeta } from '../utils/audioStorage';
 import { addMapImageDB, getMapImageDB } from '../utils/mapStorage';
-import { upsertSessionDB } from '../utils/storageDB';
+import {
+  upsertSessionDB, loadCharactersDB, loadNotebooksDB, upsertNotebookDB, loadCharacterDB, patchCharacterDB,
+  addSheetChangeEntryDB,
+} from '../utils/storageDB';
+import { emitSheetChange } from '../utils/sheetChangeEvents';
+import { diffSheets, type SheetChangeEntry } from '../rules/sheetDiff';
+import { emitCharacterSaved, onCharacterSaved } from '../utils/characterEvents';
+import { onCustomContentChanged } from '../utils/customContentEvents';
+import { getCustomLibrary } from '../utils/customContentStore';
+import { parseContentLibrary } from '../session/contentLibrary';
+import { emptyContent, type Content, type ContentData } from '../rules/content';
+import { loadAvatars, makeAvatarThumb, type AvatarEntry } from '../utils/avatarStorage';
+import { toAssignedCharacter } from '../utils/assignedCharacter';
+import { createPinGuard } from '../session/pin';
+import { buildRoster, decideJoin, createSerialQueue } from '../session/join';
+import { applyPlayerSheetUpdate, playerSheetDiffers } from '../session/sheetPolicy';
+import { applyBuild } from '../rules/engine';
+import { loadMasterContent } from '../rules/masterContent';
+import { newSheetEpoch, sheetVersionOf, shouldSendAvatar } from '../session/sheetVersion';
+import {
+  INITIAL_SHEET_SYNC, sheetOnRemote, sheetOnEdit, sheetTakeSend, sheetOnSaved, sheetOnReconnect, sheetOnLock,
+  sheetDisplayed, isSheetPending, type SheetSync,
+} from '../session/sheetSync';
+import { sameJson } from '../session/sameJson';
+import { acceptNotebookSave, notebookOnJoin, notebookOnEdit, notebookOnAck, type NotebookLocal } from '../session/notebook';
+import { pickSnapshot } from '../session/snapshot';
+import { stampSender } from '../session/sender';
+import { isValidDiceRoll, diceLogText, diceLogExtra, MAX_ROLL_LABEL_LEN } from '../session/diceRoll';
+import { toPlayerSheet, type PlayerSheet } from '../session/playerSheet';
+import { normalizePlayerSheet } from '../session/normalizeCharacter';
+import {
+  loadCredentials, saveCredentials, clearCredentials, getDeviceId,
+  loadNotebookDraft, saveNotebookDraft, clearNotebookDraft,
+  saveSessionCode, forgetCharacter,
+} from '../session/guestCredentials';
+import { guestStorage, isPlayerMode } from '../session/playerDevice';
+import { parseDiceRoll, type DiceResult } from '../session/dice';
+import * as combatRules from '../session/combat';
+import { nextReconnectAction, MAX_RECONNECT_ATTEMPTS, RECONNECT_DELAY_MS } from '../session/reconnect';
+
+// Quem importa do store continua funcionando; a regra vive em session/dice (testável sem React)
+export { parseDiceRoll, type DiceResult };
 
 // Cadeia de ancestrais (id+nome) do mapId até a raiz, na ordem raiz → atual (Fase 13)
 export function computeBreadcrumb(records: BattleMapRecord[], mapId: string | null): MapBreadcrumbItem[] {
@@ -32,36 +74,6 @@ export function computeBreadcrumb(records: BattleMapRecord[], mapId: string | nu
     cur = cur.parentMapId ? byId.get(cur.parentMapId) : undefined;
   }
   return chain;
-}
-
-// ── Dice parser ───────────────────────────────────────────────────────────────
-
-export interface DiceResult {
-  notation: string;
-  rolls: number[];
-  modifier: number;
-  total: number;
-  breakdown: string;
-}
-
-export function parseDiceRoll(notation: string): DiceResult | null {
-  const m = notation.trim().toLowerCase().match(/^(\d*)d(\d+)([+-]\d+)?$/);
-  if (!m) return null;
-
-  const count = Math.min(parseInt(m[1] || '1', 10), 100);
-  const sides = parseInt(m[2], 10);
-  const modifier = parseInt(m[3] ?? '0', 10);
-
-  if (count < 1 || sides < 2 || sides > 10000) return null;
-
-  const rolls = Array.from({ length: count }, () => Math.floor(Math.random() * sides) + 1);
-  const sum = rolls.reduce((a, b) => a + b, 0);
-  const total = sum + modifier;
-  const modStr = modifier > 0 ? ` + ${modifier}` : modifier < 0 ? ` - ${Math.abs(modifier)}` : '';
-  const rollsStr = count > 1 ? `[${rolls.join(', ')}]` : `${rolls[0]}`;
-  const breakdown = count > 1 || modifier !== 0 ? `${rollsStr}${modStr} = ${total}` : `${rolls[0]}`;
-
-  return { notation: notation.trim().toLowerCase(), rolls, modifier, total, breakdown };
 }
 
 // ── Base64 helper (guest-side: reconstruct ArrayBuffer from chunks) ──────────
@@ -79,8 +91,20 @@ function base64ToArrayBuffer(base64: string): ArrayBuffer {
 
 type SessionAction =
   | { type: 'OPEN'; code: string }
-  | { type: 'JOIN'; hostPeerId: string; myPeerId: string; playerName: string }
+  | { type: 'JOIN_STARTED'; hostPeerId: string }
+  | { type: 'JOIN'; hostPeerId: string; myPeerId: string; reconnecting: boolean }
   | { type: 'CONNECT_TIMEOUT' }
+  | { type: 'SET_ROSTER'; roster: RosterEntry[] }
+  | { type: 'JOIN_REJECTED'; error: JoinError }
+  | { type: 'CLEAR_JOIN_ERROR' }
+  | { type: 'SET_CONNECTION_STATUS'; status: SessionState['connectionStatus'] }
+  | { type: 'SET_NOTEBOOKS'; entries: NotebookEntry[] }
+  | { type: 'UPSERT_NOTEBOOK'; entry: NotebookEntry }
+  | { type: 'SET_NOTEBOOK_LOCAL'; local: NotebookLocal | null }
+  | { type: 'SET_SHEET_SYNC'; mySheet: PlayerSheet | null; notice: string | null }
+  | { type: 'SET_MY_SHEET_UNLOCKED'; unlocked: boolean }
+  | { type: 'SET_CUSTOM_CONTENT'; data: ContentData }
+  | { type: 'SET_SHEET_UNLOCKED'; characterId: string; unlocked: boolean }
   | { type: 'SET_MY_PEER_ID'; peerId: string }
   | { type: 'SET_PEERS'; peers: PeerInfo[] }
   | { type: 'APPLY_SNAPSHOT'; snapshot: SessionSnapshot }
@@ -89,10 +113,9 @@ type SessionAction =
   | { type: 'SET_ROLE'; role: SessionRole }
   | { type: 'SET_COMBAT'; combat: CombatState }
   | { type: 'UPDATE_ENTRY'; entryId: string; patch: Partial<InitiativeEntry> }
-  | { type: 'ADVANCE_TURN'; currentTurnIndex: number; round: number }
   | { type: 'SET_AUDIO_TRACK'; trackId: string; state: { playing: boolean; volume: number; loop: boolean } }
   | { type: 'CLEAR_AUDIO_TRACK'; trackId: string }
-  | { type: 'RESTORE_SESSION'; battleMaps: BattleMapRecord[]; activeBattleMapId: string | null; log: LogEntry[]; npcs: SessionNpc[]; mapCategories: string[] }
+  | { type: 'RESTORE_SESSION'; battleMaps: BattleMapRecord[]; activeBattleMapId: string | null; log: LogEntry[]; npcs: SessionNpc[]; mapCategories: string[]; sheetUnlocked: Record<string, boolean> }
   | { type: 'ADD_BATTLE_MAP'; record: BattleMapRecord }
   | { type: 'DELETE_BATTLE_MAP'; mapId: string }
   | { type: 'SET_ACTIVE_BATTLE_MAP'; mapId: string | null }
@@ -224,31 +247,69 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
   switch (action.type) {
     case 'OPEN':
       return { ...INITIAL_SESSION_STATE, role: 'host', myPeerId: action.code, hostPeerId: action.code };
+    case 'JOIN_STARTED':
+      // Antes do peer abrir no broker: já mostra "Conectando…" e dá ao CONNECT_TIMEOUT onde cair
+      return { ...INITIAL_SESSION_STATE, role: 'guest', hostPeerId: action.hostPeerId, connectionStatus: 'connecting' };
     case 'JOIN':
+      // Reconexão mantém mapa/ficha/log na tela; só troca o peerId e sinaliza o estado
+      if (action.reconnecting && state.role === 'guest') {
+        return { ...state, hostPeerId: action.hostPeerId, myPeerId: action.myPeerId, connectionStatus: 'reconnecting' };
+      }
       return {
         ...INITIAL_SESSION_STATE,
         role: 'guest',
         hostPeerId: action.hostPeerId,
         myPeerId: action.myPeerId,
-        myPlayerName: action.playerName,
         connectionStatus: 'connecting',
       };
+    case 'SET_ROSTER':
+      return { ...state, roster: action.roster, connectionStatus: 'choosing' };
+    case 'JOIN_REJECTED':
+      return {
+        ...state,
+        joinError: action.error,
+        connectionStatus: action.error.reason === 'full' ? 'failed' : 'choosing',
+      };
+    case 'CLEAR_JOIN_ERROR':
+      return { ...state, joinError: null };
+    case 'SET_NOTEBOOKS':
+      return { ...state, notebooks: Object.fromEntries(action.entries.map(e => [e.characterId, e])) };
+    case 'UPSERT_NOTEBOOK':
+      return { ...state, notebooks: { ...state.notebooks, [action.entry.characterId]: action.entry } };
+    case 'SET_NOTEBOOK_LOCAL':
+      return { ...state, notebook: action.local };
+    case 'SET_SHEET_SYNC':
+      return { ...state, mySheet: action.mySheet, sheetNotice: action.notice };
+    case 'SET_CUSTOM_CONTENT':
+      return { ...state, customContent: action.data };
+    case 'SET_MY_SHEET_UNLOCKED':
+      return { ...state, mySheetUnlocked: action.unlocked };
+    case 'SET_SHEET_UNLOCKED':
+      return { ...state, sheetUnlocked: { ...state.sheetUnlocked, [action.characterId]: action.unlocked } };
+    case 'SET_CONNECTION_STATUS':
+      return state.role === 'guest' ? { ...state, connectionStatus: action.status } : state;
     case 'CONNECT_TIMEOUT':
       // Só rebaixa para 'failed' se ainda não tiver conectado — evita corrida com um
       // JOIN_ACCEPTED que chegue bem na hora em que o timeout dispara
-      return state.connectionStatus === 'connected' ? state : { ...state, connectionStatus: 'failed' };
+      return state.connectionStatus === 'connected' || state.connectionStatus === 'choosing'
+        ? state
+        : { ...state, connectionStatus: 'failed' };
     case 'SET_MY_PEER_ID':
       return { ...state, myPeerId: action.peerId };
     case 'SET_PEERS':
       return { ...state, peers: action.peers };
     case 'APPLY_SNAPSHOT': {
-      const { battle, breadcrumb, ...rest } = action.snapshot;
+      // Só os campos públicos — nunca deixar um snapshot sobrescrever papel, peerId ou estado local
+      const { battle, breadcrumb, ...rest } = pickSnapshot(action.snapshot);
       const myPeerId = state.myPeerId;
       const myPeer = myPeerId ? action.snapshot.peers.find(p => p.peerId === myPeerId) : undefined;
       return {
         ...state,
         ...rest,
+        combat: combatRules.normalizeCombat(rest.combat),
         connectionStatus: 'connected',
+        joinError: null,
+        myPlayerName: myPeer?.playerName ?? state.myPlayerName,
         battleMaps: battle ? [battle] : [],
         activeBattleMapId: battle?.map.id ?? null,
         breadcrumb: breadcrumb ?? [],
@@ -269,6 +330,7 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
         assignedCharacters,
         myCharacterId: action.peerId === state.myPeerId ? action.characterId : state.myCharacterId,
         myCharacter: action.peerId === state.myPeerId ? action.character : state.myCharacter,
+        myPlayerName: action.peerId === state.myPeerId && action.character ? action.character.name : state.myPlayerName,
       };
     }
     case 'ADD_LOG':
@@ -281,8 +343,6 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
       const { combat, assignedCharacters, myCharacter } = computeEntryOrPeerPatch(state, action.entryId, action.patch);
       return { ...state, combat, assignedCharacters, myCharacter };
     }
-    case 'ADVANCE_TURN':
-      return { ...state, combat: { ...state.combat, currentTurnIndex: action.currentTurnIndex, round: action.round } };
     case 'SET_AUDIO_TRACK':
       return {
         ...state,
@@ -301,6 +361,7 @@ function sessionReducer(state: SessionState, action: SessionAction): SessionStat
         log: [...action.log].slice(0, 200),
         npcs: action.npcs,
         mapCategories: action.mapCategories,
+        sheetUnlocked: action.sheetUnlocked,
       };
     case 'ADD_BATTLE_MAP':
       return {
@@ -398,17 +459,41 @@ interface SessionContextType {
   mapTransferProgress: Record<string, number>;
   activeSessionName: string | null;
   openSession: (options?: OpenSessionOptions) => string;
-  joinSession: (hostId: string, playerName: string) => void;
+  // auto: credenciais salvas (reconexão / F5) — entra direto sem mostrar a lista
+  joinSession: (hostId: string, auto?: { characterId: string; pin: string }) => void;
+  chooseCharacter: (characterId: string, pin: string) => void;
   closeSession: () => void;
   sendMessage: (msg: SessionMessage) => void;
   broadcastFromHost: (msg: SessionMessage, excludePeer?: string) => void;
-  rollDice: (notation: string) => DiceResult | null;
+  rollDice: (notation: string, label?: string) => DiceResult | null;
   sendChatMessage: (text: string) => void;
   sendPlayerAction: (text: string) => void;
+  // Caderno do jogador (guest → host); rev volta no NOTEBOOK_SAVED
+  editNotebook: (text: string) => void;
+  // Ficha do jogador (guest → host): envio ~800 ms após a última edição, um envio em voo por vez.
+  // session.mySheet já mostra a edição local; session.mySheetUnlocked/sheetNotice vêm do host
+  editMySheet: (sheet: PlayerSheet) => void;
+  dismissSheetNotice: () => void;
+  // Edição da ficha ainda não confirmada pelo host
+  sheetSaving: boolean;
+  // Cadeado da ficha (host): liberada = o jogador edita tudo menos o que o mestre controla
+  setSheetUnlocked: (characterId: string, unlocked: boolean) => void;
   // Combat (host only)
-  startCombat: (entries: InitiativeEntry[]) => void;
+  // Combate por turnos (host): toda ação passa por src/session/combat.ts e vai inteira em COMBAT_STATE
+  combatSetup: (entries: InitiativeEntry[], side: AdvantageSide | null) => void;
+  combatEndAdvantage: () => void;
+  combatRollNpcs: () => void;
+  combatSetInitiative: (entryId: string, total: number | null) => void;
+  combatBegin: () => void;
+  combatNext: () => void;
+  combatMove: (entryId: string, toIndex: number) => void;
+  combatRemove: (entryId: string) => void;
+  combatAddLate: (entry: InitiativeEntry) => void;
   endCombat: () => void;
-  advanceTurn: () => void;
+  // Mestre marca/desmarca o pronto de um jogador; com combate em andamento, pronto = entra no fim da fila
+  setPeerReadyAsMaster: (peerId: string, ready: boolean) => void;
+  // Jogador envia a própria iniciativa (fase rolling)
+  sendInitiativeRoll: (total: number) => void;
   applyHp: (entryId: string, hp: number) => void;
   applyConditions: (entryId: string, conditions: string[]) => void;
   assignCharacter: (peerId: string, characterId: string | null, character: AssignedCharacter | null) => void;
@@ -467,6 +552,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // mesma imagem repetidamente ao navegar entre mapas já vistos; perdido ao recarregar a
   // página do host (aceitável: pior caso é reenviar, nunca falhar em enviar)
   const sentImageRefIdsRef = useRef<Map<string, Set<string>>>(new Map());
+  // _commitCombat é definida depois de openSession — ref para o handler de INITIATIVE_ROLL
+  const commitCombatRef = useRef<((next: CombatState, logText?: string) => void) | null>(null);
   // _ensureImageSent é definida depois de openSession — ref para uso no onPeersChange
   const ensureImageSentRef = useRef<((imageRefId: string) => Promise<void>) | null>(null);
 
@@ -476,16 +563,59 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const reconnectAttemptsRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // joinSession é definida mais abaixo — ref para poder chamá-la de dentro do próprio onDisconnect
-  const joinSessionRef = useRef<((hostId: string, playerName: string) => void) | null>(null);
-  const MAX_RECONNECT_ATTEMPTS = 5;
+  const joinSessionRef = useRef<((hostId: string, auto?: { characterId: string; pin: string }) => void) | null>(null);
+  // Personagem+PIN da tentativa em andamento — vira credencial salva quando o host aceita
+  const pendingChoiceRef = useRef<{ characterId: string; pin: string; auto: boolean } | null>(null);
+  const reconnectNowRef = useRef<((hostId: string) => void) | null>(null);
+  // Fonte da verdade do caderno do guest (o estado React pode estar um render atrás entre teclas)
+  const notebookRef = useRef<NotebookLocal | null>(null);
+  const notebookTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const setNotebookLocal = useCallback((local: NotebookLocal | null) => {
+    notebookRef.current = local;
+    dispatch({ type: 'SET_NOTEBOOK_LOCAL', local });
+  }, []);
+  // Ficha do guest: mesma ideia do caderno — a ref é a fonte da verdade entre renders
+  const sheetSyncRef = useRef<SheetSync>(INITIAL_SHEET_SYNC);
+  const sheetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [sheetSaving, setSheetSaving] = useState(false);
+  const setSheetSync = useCallback((next: SheetSync) => {
+    sheetSyncRef.current = next;
+    dispatch({ type: 'SET_SHEET_SYNC', mySheet: sheetDisplayed(next), notice: next.notice });
+    setSheetSaving(isSheetPending(next));
+  }, []);
+  const resetSheetSync = useCallback(() => {
+    if (sheetTimerRef.current) { clearTimeout(sheetTimerRef.current); sheetTimerRef.current = null; }
+    setSheetSync(INITIAL_SHEET_SYNC);
+  }, [setSheetSync]);
+  // Envia a edição pendente se nada estiver em voo; a imagem do avatar não volta ao host
+  const sendPendingSheet = useCallback(() => {
+    const guest = guestRef.current;
+    if (!guest?.isOpen()) return;
+    const { state, msg } = sheetTakeSend(sheetSyncRef.current);
+    if (!msg) return;
+    setSheetSync(state);
+    const { avatarDataUrl: _avatar, ...sheet } = msg.sheet;
+    guest.send({ type: 'SHEET_UPDATE', sheet, baseVersion: msg.baseVersion, rev: msg.rev });
+  }, [setSheetSync]);
 
   // ── Sessão retomável (Fase 9.5) — só existe quando o host abriu com worldId ──
   const sessionMetaRef = useRef<{ id: string; worldId: string; name: string; code: string; createdAt: string } | null>(null);
-  // playerName lowercase → ficha; fonte da verdade dos vínculos persistidos
-  const assignmentsRef = useRef<Record<string, AssignedCharacter>>({});
-  // peers já processados pela auto-reatribuição (evita loop de re-assign)
-  const autoAssignAttemptedRef = useRef<Set<string>>(new Set());
-  // assignCharacter é definido depois de openSession — ref para uso no onPeersChange
+  // Entrada por personagem + PIN (Fase 15) — estado só do host, em memória
+  const pinGuardRef = useRef(createPinGuard());
+  const thumbCacheRef = useRef<Map<string, string>>(new Map());
+  // Ficha aceita no JOIN_REQUEST, consumida pelo onJoined logo depois (evita reler o SQLite)
+  const acceptedCharsRef = useRef<Map<string, Character>>(new Map());
+  // Ficha do jogador (host): versão por characterId (sobe a cada gravação do mestre ou do jogador;
+  // começa da época desta abertura — ver sheetVersion.ts), avatarId já mandado a cada ficha,
+  // cadeado espelhado em ref (o SHEET_UPDATE não pode ler um estado um render atrás) e fila própria
+  const sheetVersionsRef = useRef<Map<string, number>>(new Map());
+  const sheetEpochRef = useRef(newSheetEpoch());
+  const sentAvatarRef = useRef<Map<string, string | null>>(new Map());
+  const sheetUnlockedRef = useRef<Record<string, boolean>>({});
+  const sheetQueueRef = useRef(createSerialQueue());
+  const masterSheetTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const hostWorldIdRef = useRef<string | null>(null);
+  // assignCharacter é definido depois de openSession — ref para uso no onJoined
   const assignCharacterRef = useRef<((peerId: string, characterId: string | null, character: AssignedCharacter | null) => void) | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [activeSessionName, setActiveSessionName] = useState<string | null>(null);
@@ -505,9 +635,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         battleMaps: cur.battleMaps,
         activeBattleMapId: cur.activeBattleMapId,
         mapCategories: cur.mapCategories,
-        assignmentsByPlayer: assignmentsRef.current,
         log: cur.log.slice(0, 100),
         npcs: cur.npcs,
+        sheetUnlocked: cur.sheetUnlocked,
       },
     };
     upsertSessionDB(record).catch(console.warn);
@@ -533,6 +663,159 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
     });
   }, []);
+
+  // Definido antes dos helpers de ficha, que montam o snapshot ao atualizar o resumo
+  const _getSnapshot = useCallback((): SessionSnapshot => {
+    const { peers, assignedCharacters, combat, audioState, battleMaps, activeBattleMapId } = sessionRef.current;
+    const battle = activeBattleMapId ? battleMaps.find(b => b.map.id === activeBattleMapId) ?? null : null;
+    const breadcrumb = computeBreadcrumb(battleMaps, activeBattleMapId);
+    return { peers, assignedCharacters, combat, audioState, battle, breadcrumb };
+  }, []);
+
+  // Host → dono: ficha completa (sem notas do mestre/PIN) na versão atual. A imagem do avatar só
+  // vai na entrada (join) ou quando o avatar mudou desde o último envio
+  const _sendMySheet = useCallback(async (
+    peerId: string,
+    char: Character,
+    opts: { avatars?: AvatarEntry[]; join?: boolean; reason?: 'refused' } = {},
+  ): Promise<void> => {
+    const withAvatar = shouldSendAvatar({
+      join: opts.join ?? false,
+      lastSent: sentAvatarRef.current.get(char.id),
+      avatarId: char.avatarId,
+    });
+    let avatarDataUrl: string | undefined;
+    if (withAvatar && char.avatarId) {
+      const list = opts.avatars ?? await loadAvatars().catch((): AvatarEntry[] => []);
+      avatarDataUrl = list.find(a => a.id === char.avatarId)?.dataUrl;
+    }
+    const version = sheetVersionOf(sheetVersionsRef.current, char.id, sheetEpochRef.current);
+    sheetVersionsRef.current.set(char.id, version);
+    if (withAvatar) sentAvatarRef.current.set(char.id, char.avatarId ?? null);
+    hostRef.current?.sendTo(peerId, {
+      type: 'MY_SHEET',
+      sheet: toPlayerSheet(char, avatarDataUrl),
+      version,
+      ...(withAvatar ? {} : { avatarOmitted: true }),
+      ...(opts.reason ? { reason: opts.reason } : {}),
+    });
+  }, []);
+
+  // Resumo público da ficha (assignedCharacters) atualizado sem a linha "vinculada" no log.
+  // Só vai a todos quando o resumo mudou: texto de história, características ou descrição de magia
+  // não entram nele, e o resumo carrega o avatar inteiro
+  const _refreshAssigned = useCallback((char: Character, avatars: AvatarEntry[]) => {
+    const peerId = hostRef.current?.peerForCharacter(char.id);
+    if (!peerId) return;
+    const character = toAssignedCharacter(char, avatars);
+    const current = sessionRef.current.assignedCharacters[peerId];
+    if (current && sameJson(current, character)) return;
+    dispatch({ type: 'ASSIGN_CHARACTER', peerId, characterId: char.id, character });
+    const snapshot = _getSnapshot();
+    hostRef.current?.updateSnapshot({ ...snapshot, assignedCharacters: { ...snapshot.assignedCharacters, [peerId]: character } });
+    hostRef.current?.broadcast({ type: 'ASSIGN_CHARACTER', peerId, characterId: char.id, character });
+  }, [_getSnapshot]);
+
+  // Registro de alterações (só o mestre vê): nunca vai ao snapshot nem a outro aparelho.
+  // Falha aqui não pode derrubar o salvamento da ficha, por isso não propaga.
+  const _recordSheetChanges = useCallback((worldId: string, before: Character, after: Character, content: Content | null) => {
+    try {
+      const changes = diffSheets(before, after, content);
+      if (changes.length === 0) return;
+      const entry: SheetChangeEntry = {
+        id: `chg_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`,
+        characterId: after.id,
+        characterName: after.name,
+        ts: new Date().toISOString(),
+        changes,
+        undone: [],
+      };
+      addSheetChangeEntryDB(worldId, entry).catch(console.warn);
+      emitSheetChange(worldId, entry);
+    } catch (err) {
+      console.warn('[Ficha] falha ao registrar a alteração:', err);
+    }
+  }, []);
+
+  // SHEET_UPDATE (host): o personagem é sempre o do remetente; a política decide o que entra.
+  // Toda mensagem tem resposta (SHEET_SAVED ou MY_SHEET), senão o "Salvando…" do celular não sai
+  const _handleSheetUpdate = useCallback((
+    from: string,
+    msg: Extract<SessionMessage, { type: 'SHEET_UPDATE' }>,
+    worldId: string | null,
+  ): Promise<void> => sheetQueueRef.current(async () => {
+    const peer = hostRef.current?.getPeerInfo(from);
+    if (!peer || !peer.characterId) {
+      console.warn('[Ficha] SHEET_UPDATE de quem não tem personagem:', from);
+      return;
+    }
+    const characterId = peer.characterId;
+    const versions = sheetVersionsRef.current;
+    const versionNow = () => sheetVersionOf(versions, characterId, sheetEpochRef.current);
+    // Depois de um await o jogador pode ter reconectado com outro peerId
+    const target = () => hostRef.current?.peerForCharacter(characterId) ?? from;
+    const resendStored = async (reason?: 'refused') => {
+      const stored = await loadCharacterDB(characterId);
+      if (!stored) {
+        console.warn('[Ficha] personagem não encontrado para responder ao jogador:', characterId);
+        return;
+      }
+      await _sendMySheet(target(), stored, { reason });
+    };
+    // Recusa: a versão sobe para o celular descartar a edição (na mesma versão ele a reenviaria).
+    // 'refused' = dados inválidos (o celular mostra o aviso próprio, não o de "o mestre atualizou")
+    const refuse = async (reason?: 'refused') => {
+      versions.set(characterId, versionNow() + 1);
+      await resendStored(reason);
+    };
+    try {
+      if (typeof msg.rev !== 'number' || !Number.isFinite(msg.rev)) {
+        await refuse('refused');
+        return;
+      }
+      if (!peer.connected || !worldId) {
+        await refuse();
+        return;
+      }
+      const current = versionNow();
+      // Edição feita sobre uma versão velha: o mestre prevalece, o celular volta à guardada
+      if (msg.baseVersion !== current) { await resendStored(); return; }
+      // Conteúdo do livro para recalcular (CA e ataques do que foi equipado). Sem ele, a calculadora
+      // não roda: com conteúdo parcial ela apagaria os itens automáticos. O celular já recalculou antes de mandar.
+      const content = await loadMasterContent(worldId);
+      let stale = false;
+      let invalid = false;
+      // A ficha guardada antes desta gravação: base do registro de alterações
+      const captured: { before: Character | null } = { before: null };
+      const saved = await patchCharacterDB(characterId, stored => {
+        if (stored.worldId !== worldId) return null;
+        // O mestre gravou enquanto este pedido esperava a fila (a versão já mudou)
+        if (versionNow() !== current) { stale = true; return null; }
+        // Lido aqui dentro: o mestre pode ter mexido no cadeado enquanto este pedido esperava
+        const next = applyPlayerSheetUpdate(stored, msg.sheet, sheetUnlockedRef.current[characterId] ?? false);
+        if (!next) { invalid = true; return null; }
+        captured.before = structuredClone(stored);
+        return content && next.build ? applyBuild(next, content) : next;
+      });
+      if (!saved) {
+        if (stale) await resendStored();
+        else await refuse(invalid ? 'refused' : undefined);
+        return;
+      }
+      const version = versionNow() + 1;
+      versions.set(characterId, version);
+      hostRef.current?.sendTo(from, { type: 'SHEET_SAVED', rev: msg.rev, version });
+      const avatars = await loadAvatars().catch((): AvatarEntry[] => []);
+      // A política cortou, limitou ou ignorou algo: o celular recebe a gravada
+      if (playerSheetDiffers(saved, msg.sheet)) await _sendMySheet(target(), saved, { avatars });
+      _refreshAssigned(saved, avatars);
+      emitCharacterSaved(saved, 'player');
+      if (captured.before) _recordSheetChanges(worldId, captured.before, saved, content);
+    } catch (err) {
+      console.warn('[Ficha] falha ao gravar a ficha do jogador:', err);
+      await refuse();
+    }
+  }), [_sendMySheet, _refreshAssigned, _recordSheetChanges]);
 
   const openSession = useCallback((options: OpenSessionOptions = {}): string => {
     hostRef.current?.destroy();
@@ -561,8 +844,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       sessionMetaRef.current = null;
       setActiveSessionName(null);
     }
-    assignmentsRef.current = resume ? { ...resume.data.assignmentsByPlayer } : {};
-    autoAssignAttemptedRef.current = new Set();
+    pinGuardRef.current = createPinGuard();
+    thumbCacheRef.current = new Map();
+    acceptedCharsRef.current = new Map();
+    sheetVersionsRef.current = new Map();
+    sheetEpochRef.current = newSheetEpoch();
+    sentAvatarRef.current = new Map();
+    sheetUnlockedRef.current = { ...(resume?.data.sheetUnlocked ?? {}) };
+    sheetQueueRef.current = createSerialQueue();
+    for (const t of masterSheetTimersRef.current.values()) clearTimeout(t);
+    masterSheetTimersRef.current = new Map();
+    hostWorldIdRef.current = worldId;
 
     const normalizedBattleMaps = resume ? normalizeBattleMaps(resume.data.battleMaps) : [];
     const resumedBattle = resume?.data.activeBattleMapId
@@ -572,7 +864,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const initialSnapshot: SessionSnapshot = {
       peers: [],
       assignedCharacters: {},
-      combat: { active: false, round: 0, currentTurnIndex: 0, entries: [] },
+      combat: combatRules.IDLE_COMBAT,
       audioState: { active: {} },
       battle: resumedBattle,
       breadcrumb: computeBreadcrumb(normalizedBattleMaps, resumedBattle?.map.id ?? null),
@@ -583,15 +875,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       initialSnapshot,
       peers => {
         dispatch({ type: 'SET_PEERS', peers });
-        // Auto-reatribuição por nome de jogador (sessão retomada / reconexão)
-        for (const peer of peers) {
-          if (!peer.connected || peer.characterId) continue;
-          if (autoAssignAttemptedRef.current.has(peer.peerId)) continue;
-          const char = assignmentsRef.current[peer.playerName.trim().toLowerCase()];
-          if (!char) continue;
-          autoAssignAttemptedRef.current.add(peer.peerId);
-          setTimeout(() => assignCharacterRef.current?.(peer.peerId, char.id, char), 0);
-        }
         // Sala de espera / reconexão: qualquer mudança na lista de peers (entrar, sair,
         // marcar pronto, reconectar) empurra um snapshot completo para todo mundo —
         // sem isso, guests já conectados nunca veem quem mais entrou (syncAll nunca era chamado)
@@ -605,13 +888,31 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (activeImageRefId) void ensureImageSentRef.current?.(activeImageRefId);
       },
       (from, msg) => {
+        if (msg.type === 'INITIATIVE_ROLL') {
+          // A entrada é resolvida pela conexão; repetido, fora da fase ou inválido é descartado
+          const cur = sessionRef.current.combat;
+          const entry = cur.entries.find(e => e.peerId === from);
+          if (!entry) return;
+          const next = combatRules.recordInitiative(cur, entry.id, msg.total);
+          if (next === cur) return;
+          commitCombatRef.current?.(next, `${entry.name} rolou iniciativa ${msg.total}.`);
+          return;
+        }
         if (msg.type === 'DICE_ROLL' || msg.type === 'CHAT_MESSAGE' || msg.type === 'PLAYER_ACTION') {
+          // Campos da rolagem vão direto para a tela de todos: descarta sem repassar nem logar
+          if (msg.type === 'DICE_ROLL' && !isValidDiceRoll(msg)) return;
+          const stamped = stampSender(msg, hostRef.current?.getPeerInfo(from));
+          if (!stamped) return;
+          msg = stamped;
           hostRef.current?.broadcast(msg, from);
           const logType = msg.type === 'DICE_ROLL' ? 'dice' : msg.type === 'CHAT_MESSAGE' ? 'chat' : 'action';
           const logText = msg.type === 'DICE_ROLL'
-            ? `${msg.playerName} rolou ${msg.notation}: ${msg.total} (${msg.breakdown})`
+            ? diceLogText(msg.playerName, msg.notation, msg.total, msg.breakdown, msg.label)
             : `${msg.playerName}: ${msg.text}`;
-          _addLog(msg.peerId, msg.playerName, logType, logText);
+          const diceExtra = msg.type === 'DICE_ROLL'
+            ? diceLogExtra(msg.notation, msg.total, msg.breakdown, msg.label)
+            : undefined;
+          _addLog(msg.peerId, msg.playerName, logType, logText, diceExtra);
         }
         if (msg.type === 'AUDIO_ASSET_ACK') {
           setAudioTransferProgress(prev => {
@@ -628,6 +929,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           });
         }
         // Host autoritativo: guest só move o próprio token (peerId do dono), e só se destravado
+        if (msg.type === 'NOTEBOOK_SAVE' && worldId) {
+          const accepted = acceptNotebookSave(hostRef.current?.getPeerInfo(from), msg.text);
+          if (accepted) {
+            const entry: NotebookEntry = { worldId, ...accepted, updatedAt: new Date().toISOString() };
+            void upsertNotebookDB(entry)
+              .then(() => {
+                dispatch({ type: 'UPSERT_NOTEBOOK', entry });
+                hostRef.current?.sendTo(from, { type: 'NOTEBOOK_SAVED', rev: msg.rev, updatedAt: entry.updatedAt });
+              })
+              .catch(console.warn);
+          }
+        }
+        if (msg.type === 'SHEET_UPDATE') {
+          void _handleSheetUpdate(from, msg, worldId).catch(console.warn);
+        }
         if (msg.type === 'TOKEN_MOVE') {
           const cur = sessionRef.current;
           const rec = cur.activeBattleMapId ? cur.battleMaps.find(b => b.map.id === cur.activeBattleMapId) : null;
@@ -637,14 +953,59 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             hostRef.current?.broadcast(msg, from);
             const movedTokens = rec.tokens.map(t => t.id === msg.tokenId ? { ...t, x: msg.x, y: msg.y } : t);
             hostRef.current?.updateSnapshot({
-              ...sessionRef.current,
+              ...pickSnapshot({ ...cur, battle: null }),
               battle: { ...rec, tokens: movedTokens },
-            } as SessionSnapshot);
+            });
             _addLog('host', 'Sistema', 'action', `${token.name} moveu para a célula (${msg.x + 1}, ${msg.y + 1})`);
           }
         }
       },
-      (oldPeerId, newPeerId) => {
+      {
+        onRosterRequest: async () => {
+          if (!worldId) return [];
+          const [chars, avatars] = await Promise.all([loadCharactersDB(worldId), loadAvatars()]);
+          const thumbs: Record<string, string | undefined> = {};
+          for (const c of chars) {
+            const avatar = c.avatarId ? avatars.find(a => a.id === c.avatarId) : undefined;
+            if (!avatar) continue;
+            let thumb = thumbCacheRef.current.get(avatar.id);
+            if (!thumb) {
+              thumb = await makeAvatarThumb(avatar.dataUrl).catch(() => undefined);
+              if (thumb) thumbCacheRef.current.set(avatar.id, thumb);
+            }
+            thumbs[c.id] = thumb;
+          }
+          const now = Date.now();
+          return buildRoster(chars, sessionRef.current.peers, id => pinGuardRef.current.status(id, now).locked, thumbs);
+        },
+        onJoinRequest: async (req, ctx) => {
+          if (!worldId) return { kind: 'reject', reason: 'unknown_character' };
+          // Lido na hora: PIN trocado pelo mestre durante a sessão vale imediatamente
+          const character = (await loadCharactersDB(worldId)).find(c => c.id === req.characterId);
+          const now = Date.now();
+          const lock = pinGuardRef.current.status(req.characterId, now);
+          const decision = decideJoin({
+            character, pin: req.pin, deviceId: req.deviceId, locked: lock.locked, bound: ctx.bound, connectedCount: ctx.connectedCount,
+          });
+          if (decision.kind === 'accept' && character) {
+            pinGuardRef.current.succeed(req.characterId);
+            acceptedCharsRef.current.set(req.peerId, character);
+            return { kind: 'accept', replacePeerId: decision.replacePeerId, playerName: character.name };
+          }
+          if (decision.kind === 'reject' && decision.reason === 'wrong_pin') {
+            const fail = pinGuardRef.current.fail(req.characterId, now);
+            return fail.retryInSec !== undefined
+              ? { kind: 'reject', reason: 'locked', retryInSec: fail.retryInSec }
+              : { kind: 'reject', reason: 'wrong_pin', attemptsLeft: fail.attemptsLeft };
+          }
+          if (decision.kind === 'reject' && decision.reason === 'locked' && lock.locked) {
+            return { kind: 'reject', reason: 'locked', retryInSec: lock.retryInSec };
+          }
+          return decision.kind === 'reject'
+            ? { kind: 'reject', reason: decision.reason }
+            : { kind: 'reject', reason: 'unknown_character' };
+        },
+        onReturningPeer: (oldPeerId, newPeerId) => {
         const cur = sessionRef.current;
         const { assignedCharacters, combat, battleMaps } = migratePeerId(cur, oldPeerId, newPeerId);
         dispatch({ type: 'MIGRATE_PEER', oldPeerId, newPeerId });
@@ -655,10 +1016,47 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         hostRef.current?.updateSnapshot({ peers: cur.peers, assignedCharacters, combat, audioState: cur.audioState, battle, breadcrumb });
         const playerName = cur.peers.find(p => p.peerId === oldPeerId)?.playerName ?? 'Jogador';
         _addLog('system', 'Sistema', 'system', `${playerName} reconectou-se à sessão.`);
+        },
+        onJoined: (peerId, characterId) => {
+          const character = acceptedCharsRef.current.get(peerId);
+          acceptedCharsRef.current.delete(peerId);
+          if (!character || character.id !== characterId) return;
+          if (worldId) {
+            void loadNotebooksDB(worldId)
+              .then(entries => {
+                const nb = entries.find(e => e.characterId === characterId);
+                hostRef.current?.sendTo(peerId, { type: 'NOTEBOOK', characterId, text: nb?.text ?? '', updatedAt: nb?.updatedAt ?? null });
+              })
+              .catch(console.warn);
+          }
+          // A biblioteca vai ANTES da ficha: o canal é ordenado, então o jogador nunca recebe a ficha
+          // sem ela (conteúdo parcial faria o applyBuild descartar itens/habilidades próprios).
+          // Se a leitura falhar, vai vazia — melhor que deixar o jogador sem conteúdo nenhum.
+          void (worldId ? getCustomLibrary(worldId) : Promise.resolve(emptyContent()))
+            .catch((err: unknown) => {
+              console.warn('Biblioteca de conteúdo não carregou; enviando vazia:', err);
+              return emptyContent();
+            })
+            .then(data => {
+              hostRef.current?.sendTo(peerId, { type: 'CONTENT_LIBRARY', data });
+              return loadAvatars().catch((): AvatarEntry[] => []);
+            })
+            .then(avatars => {
+              assignCharacterRef.current?.(peerId, character.id, toAssignedCharacter(character, avatars));
+              return _sendMySheet(peerId, character, { avatars, join: true });
+            })
+            .then(() => {
+              hostRef.current?.sendTo(peerId, { type: 'SHEET_LOCK', unlocked: sheetUnlockedRef.current[character.id] ?? false });
+            })
+            .catch(console.warn);
+        },
       },
     );
 
     dispatch({ type: 'OPEN', code });
+    if (worldId) {
+      loadNotebooksDB(worldId).then(entries => dispatch({ type: 'SET_NOTEBOOKS', entries })).catch(console.warn);
+    }
     if (resume) {
       dispatch({
         type: 'RESTORE_SESSION',
@@ -667,62 +1065,188 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         log: resume.data.log,
         npcs: resume.data.npcs ?? [],
         mapCategories: resume.data.mapCategories ?? [],
+        sheetUnlocked: { ...sheetUnlockedRef.current },
       });
       _addLog('host', 'Sistema', 'system', `Sessão "${resume.name}" retomada com código: ${code}`);
     } else {
       _addLog('host', 'Sistema', 'system', `Sessão aberta com código: ${code}`);
     }
     return code;
-  }, [_addLog]);
+  }, [_addLog, _sendMySheet, _handleSheetUpdate]);
 
-  const joinSession = useCallback((hostId: string, playerName: string) => {
-    hostRef.current?.destroy();
-    guestRef.current?.destroy();
+  const joinSession = useCallback((hostId: string, auto?: { characterId: string; pin: string }) => {
+    // Solta as refs ANTES de destruir: o 'close' da conexão antiga não pode ser tratado como queda da nova
+    const oldHost = hostRef.current;
+    const oldGuest = guestRef.current;
     hostRef.current = null;
     guestRef.current = null;
-
-    // Persist host+name so the page refresh can auto-reconnect
-    sessionStorage.setItem('grimorio_join_host', hostId);
-    sessionStorage.setItem('grimorio_join_name', playerName);
+    oldHost?.destroy();
+    oldGuest?.destroy();
+    // Entrar nunca é uma saída intencional (a flag pode ter sobrado do cleanup do StrictMode)
+    intentionalDisconnectRef.current = false;
+    pendingChoiceRef.current = auto ? { ...auto, auto: true } : null;
+    const reconnecting = reconnectAttemptsRef.current > 0;
+    if (!reconnecting) notebookRef.current = null;
+    // Reconexão: a resposta do envio em voo não vem mais — a edição pendente fica e vai de novo
+    // (ou é descartada) conforme a versão do MY_SHEET que chegar. "Tentar novamente" depois de
+    // esgotar as tentativas também volta ao mesmo personagem — vale a mesma regra
+    const sameSheet = sessionRef.current.hostPeerId === hostId
+      && auto !== undefined && sheetSyncRef.current.base?.id === auto.characterId;
+    if (reconnecting || sameSheet) setSheetSync(sheetOnReconnect(sheetSyncRef.current));
+    else resetSheetSync();
 
     // Guarda de identidade: se este guest for substituído por uma tentativa mais nova
     // (nova chamada a joinSession) antes de seu próprio onDisconnect dispersar, o handler
     // percebe que não é mais o guest ativo e não agenda uma reconexão duplicada
     let thisGuest: SessionGuest | null = null;
+    // Queda e timeout da mesma tentativa chegam os dois — só o primeiro conta
+    let lostHandled = false;
+    // Mesa cheia: o host fecha a conexão junto com a recusa — isso não é queda a reconectar
+    let refused = false;
 
-    const guest = new SessionGuest(hostId, playerName, null, {
+    const handleConnectionLost = () => {
+      if (guestRef.current !== thisGuest || lostHandled) return;
+      lostHandled = true;
+      const intentional = intentionalDisconnectRef.current;
+      intentionalDisconnectRef.current = false;
+      const action = nextReconnectAction({
+        intentional,
+        hidden: document.visibilityState === 'hidden',
+        attempts: reconnectAttemptsRef.current,
+        refused,
+      });
+
+      if (action === 'refused') return;
+
+      if (action === 'stop') {
+        _addLog('system', 'Sistema', 'system', 'Desconectado do mestre.');
+        clearCredentials(guestStorage());
+        reconnectAttemptsRef.current = 0;
+        audioManager.stopAll();
+        dispatch({ type: 'RESET' });
+        return;
+      }
+      if (action === 'give-up') {
+        // Mantém as credenciais: "Tentar novamente" volta ao mesmo personagem sem pedir PIN
+        _addLog('system', 'Sistema', 'system', 'Não foi possível reconectar ao mestre. Verifique sua rede e tente novamente.');
+        reconnectAttemptsRef.current = 0;
+        dispatch({ type: 'SET_CONNECTION_STATUS', status: 'failed' });
+        return;
+      }
+      dispatch({ type: 'SET_CONNECTION_STATUS', status: 'reconnecting' });
+      if (action === 'wait-visible') {
+        // Sem timer: o listener de visibilitychange reconecta quando o jogador voltar
+        if (reconnectAttemptsRef.current === 0) reconnectAttemptsRef.current = 1;
+        _addLog('system', 'Sistema', 'system', 'Conexão perdida. Reconectando quando você voltar ao app...');
+        return;
+      }
+      // Queda de rede com o app aberto: o host (reconexão graciosa) devolve ficha/combate/token intactos
+      reconnectAttemptsRef.current += 1;
+      _addLog('system', 'Sistema', 'system', `Conexão perdida. Tentando reconectar (${reconnectAttemptsRef.current}/${MAX_RECONNECT_ATTEMPTS})...`);
+      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = setTimeout(() => {
+        reconnectTimerRef.current = null;
+        reconnectNowRef.current?.(hostId);
+      }, RECONNECT_DELAY_MS);
+    };
+
+    // Código guardado já na entrada: quem fechar o app na lista de personagens volta a ela
+    saveSessionCode(guestStorage(), hostId);
+    if (!reconnecting) dispatch({ type: 'JOIN_STARTED', hostPeerId: hostId });
+
+    const guest = new SessionGuest(hostId, getDeviceId(guestStorage()), auto ?? null, {
       onPeerIdReady: peerId => {
-        dispatch({ type: 'JOIN', hostPeerId: hostId, myPeerId: peerId, playerName });
+        dispatch({ type: 'JOIN', hostPeerId: hostId, myPeerId: peerId, reconnecting });
       },
       onConnectTimeout: () => {
         if (guestRef.current !== thisGuest) return; // guest antigo, já substituído — ignora
+        if (reconnecting) { handleConnectionLost(); return; }
+        lostHandled = true; // o destroy() do timeout também dispara close — não reconectar por ele
         dispatch({ type: 'CONNECT_TIMEOUT' });
+      },
+      onRoster: roster => {
+        if (guestRef.current !== thisGuest) return;
+        dispatch({ type: 'SET_ROSTER', roster });
       },
       onAccepted: snapshot => {
         const wasReconnecting = reconnectAttemptsRef.current > 0;
         reconnectAttemptsRef.current = 0;
+        const choice = pendingChoiceRef.current;
+        if (choice) saveCredentials(guestStorage(), { hostId, characterId: choice.characterId, pin: choice.pin });
+        pendingChoiceRef.current = null;
         dispatch({ type: 'APPLY_SNAPSHOT', snapshot });
         _addLog('system', 'Sistema', 'system', wasReconnecting ? 'Reconectado! Estado restaurado.' : 'Conectado à sessão do mestre.');
         // Carrega cache de metadados do IDB para o AudioManager
         audioManager.refreshMeta().catch(() => { /* non-fatal */ });
       },
-      onRejected: reason => {
-        const msg = reason === 'full' ? 'Sessão lotada (máx. 6 jogadores).' : `Rejeitado: ${reason}`;
-        _addLog('system', 'Sistema', 'system', msg);
-        guestRef.current?.destroy();
-        guestRef.current = null;
-        dispatch({ type: 'RESET' });
+      onJoinRejected: (reason, attemptsLeft, retryInSec) => {
+        if (guestRef.current !== thisGuest) return;
+        const wasAuto = pendingChoiceRef.current?.auto ?? false;
+        pendingChoiceRef.current = null;
+        reconnectAttemptsRef.current = 0;
+        if (reason === 'full') refused = true;
+        dispatch({ type: 'JOIN_REJECTED', error: { reason, attemptsLeft, retryInSec } });
+        // Credencial salva deixou de valer (ex.: mestre trocou o PIN) — esquece e mostra a lista
+        if (wasAuto && reason !== 'full') {
+          forgetCharacter(guestStorage());
+          guest.requestRoster();
+        }
       },
       onSync: snapshot => dispatch({ type: 'APPLY_SNAPSHOT', snapshot }),
       onMessage: msg => {
-        if (msg.type === 'PEER_JOINED') {
+        if (msg.type === 'MY_SHEET') {
+          let sheet: PlayerSheet;
+          try {
+            sheet = normalizePlayerSheet(msg.sheet);
+          } catch (err) {
+            console.warn('Ficha recebida ilegível:', err);
+            return;
+          }
+          const version = typeof msg.version === 'number' && Number.isFinite(msg.version) ? msg.version : 0;
+          // Outro personagem (não deveria acontecer): começa do zero, sem herdar edição pendente
+          const prev = sheetSyncRef.current.base && sheetSyncRef.current.base.id !== sheet.id
+            ? INITIAL_SHEET_SYNC
+            : sheetSyncRef.current;
+          const r = sheetOnRemote(prev, sheet, version, {
+            refused: msg.reason === 'refused',
+            keepAvatar: msg.avatarOmitted === true,
+          });
+          setSheetSync(r.state);
+          if (r.resend) sendPendingSheet();
+        } else if (msg.type === 'SHEET_SAVED') {
+          setSheetSync(sheetOnSaved(sheetSyncRef.current, msg.rev, msg.version));
+          // Com o jogador ainda digitando, o timer do editMySheet manda o resto
+          if (!sheetTimerRef.current) sendPendingSheet();
+        } else if (msg.type === 'CONTENT_LIBRARY') {
+          // Malformada: fica a biblioteca anterior (nada de aplicar pela metade)
+          const data = parseContentLibrary(msg.data);
+          if (data) dispatch({ type: 'SET_CUSTOM_CONTENT', data });
+          else console.warn('Biblioteca de conteúdo recebida é inválida; mantendo a anterior.');
+        } else if (msg.type === 'SHEET_LOCK') {
+          const unlocked = msg.unlocked === true;
+          dispatch({ type: 'SET_MY_SHEET_UNLOCKED', unlocked });
+          setSheetSync(sheetOnLock(sheetSyncRef.current, unlocked));
+        } else if (msg.type === 'NOTEBOOK') {
+          const draft = loadNotebookDraft(guestStorage(), msg.characterId);
+          const joined = notebookOnJoin(notebookRef.current, msg.text, draft, msg.characterId);
+          setNotebookLocal(joined.local);
+          if (joined.resend) guestRef.current?.send({ type: 'NOTEBOOK_SAVE', text: joined.local.text, rev: joined.local.rev });
+        } else if (msg.type === 'NOTEBOOK_SAVED') {
+          const cur = notebookRef.current;
+          if (cur) {
+            const acked = notebookOnAck(cur, msg.rev);
+            setNotebookLocal(acked.local);
+            if (acked.clearDraft) clearNotebookDraft(guestStorage(), cur.characterId);
+          }
+        } else if (msg.type === 'PEER_JOINED') {
           _addLog('system', 'Sistema', 'system', `${msg.peer.playerName} entrou na sessão.`);
         } else if (msg.type === 'PEER_LEFT') {
           _addLog('system', 'Sistema', 'system', `Um jogador saiu da sessão.`);
-        } else if (msg.type === 'DICE_ROLL') {
+        } else if (msg.type === 'DICE_ROLL' && isValidDiceRoll(msg)) {
           _addLog(
             msg.peerId, msg.playerName, 'dice',
-            `${msg.playerName} rolou ${msg.notation}: ${msg.total} (${msg.breakdown})`,
+            diceLogText(msg.playerName, msg.notation, msg.total, msg.breakdown, msg.label),
+            diceLogExtra(msg.notation, msg.total, msg.breakdown, msg.label),
           );
         } else if (msg.type === 'CHAT_MESSAGE') {
           _addLog(msg.peerId, msg.playerName, 'chat', `${msg.playerName}: ${msg.text}`);
@@ -746,14 +1270,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
               msg.character ? `Ficha atribuida: ${msg.character.name}.` : 'Sua ficha foi desvinculada.',
             );
           }
-        } else if (msg.type === 'COMBAT_START') {
-          dispatch({ type: 'SET_COMBAT', combat: { active: true, round: 1, currentTurnIndex: 0, entries: msg.entries } });
-          _addLog('system', 'Sistema', 'system', 'Combate iniciado!');
-        } else if (msg.type === 'COMBAT_END') {
-          dispatch({ type: 'SET_COMBAT', combat: INITIAL_SESSION_STATE.combat });
-          _addLog('system', 'Sistema', 'system', 'Combate encerrado.');
-        } else if (msg.type === 'TURN_ADVANCE') {
-          dispatch({ type: 'ADVANCE_TURN', currentTurnIndex: msg.currentTurnIndex, round: msg.round });
+        } else if (msg.type === 'COMBAT_STATE') {
+          dispatch({ type: 'SET_COMBAT', combat: combatRules.normalizeCombat(msg.combat) });
         } else if (msg.type === 'HP_UPDATE') {
           const name = resolveEntryName(sessionRef.current, msg.targetId);
           dispatch({ type: 'UPDATE_ENTRY', entryId: msg.targetId, patch: { hp: msg.hp } });
@@ -892,61 +1410,104 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           if (amid) dispatch({ type: 'SET_FOG', mapId: amid, revealed: msg.revealed });
         }
       },
-      onDisconnect: () => {
-        if (guestRef.current !== thisGuest) return; // guest antigo, já substituído — ignora
-
-        const intentional = intentionalDisconnectRef.current;
-        intentionalDisconnectRef.current = false;
-
-        if (intentional || reconnectAttemptsRef.current >= MAX_RECONNECT_ATTEMPTS) {
-          if (!intentional) {
-            _addLog('system', 'Sistema', 'system', 'Não foi possível reconectar ao mestre. Verifique sua rede e entre novamente.');
-          } else {
-            _addLog('system', 'Sistema', 'system', 'Desconectado do mestre.');
-          }
-          sessionStorage.removeItem('grimorio_join_host');
-          sessionStorage.removeItem('grimorio_join_name');
-          reconnectAttemptsRef.current = 0;
-          audioManager.stopAll();
-          dispatch({ type: 'RESET' });
-          return;
-        }
-
-        // Queda de rede inesperada: tenta reconectar sozinho em vez de encerrar a sessão —
-        // ao aceitar de volta, o host (reconexão graciosa) devolve ficha/combate/token intactos
-        reconnectAttemptsRef.current += 1;
-        _addLog('system', 'Sistema', 'system', `Conexão perdida. Tentando reconectar (${reconnectAttemptsRef.current}/${MAX_RECONNECT_ATTEMPTS})...`);
-        if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-        reconnectTimerRef.current = setTimeout(() => {
-          reconnectTimerRef.current = null;
-          joinSessionRef.current?.(hostId, playerName);
-        }, 2000);
-      },
+      onDisconnect: () => handleConnectionLost(),
     });
 
     thisGuest = guest;
     guestRef.current = guest;
-  }, [_addLog]);
+  }, [_addLog, setSheetSync, resetSheetSync, sendPendingSheet]);
   joinSessionRef.current = joinSession;
+
+  // Reconecta com as credenciais salvas (mesmo personagem, sem pedir PIN); sem elas, volta à lista
+  const reconnectNow = useCallback((hostId: string) => {
+    const saved = loadCredentials(guestStorage());
+    joinSessionRef.current?.(hostId, saved?.hostId === hostId ? saved : undefined);
+  }, []);
+  reconnectNowRef.current = reconnectNow;
+
+  // Celular volta do bloqueio / de outro app: reconecta na hora, com a contagem zerada
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      const cur = sessionRef.current;
+      if (cur.role !== 'guest' || !cur.hostPeerId) return;
+      const dead = cur.connectionStatus === 'reconnecting'
+        || (cur.connectionStatus === 'connected' && !guestRef.current?.isOpen());
+      if (!dead) return;
+      if (reconnectTimerRef.current) { clearTimeout(reconnectTimerRef.current); reconnectTimerRef.current = null; }
+      reconnectAttemptsRef.current = 1;
+      reconnectNow(cur.hostPeerId);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [reconnectNow]);
+
+  // Edição da ficha (guest): aparece na hora (session.mySheet) e vai ao host ~800 ms depois
+  const editMySheet = useCallback((sheet: PlayerSheet) => {
+    if (sessionRef.current.role !== 'guest' || !sheetSyncRef.current.base) return;
+    setSheetSync(sheetOnEdit(sheetSyncRef.current, sheet));
+    if (sheetTimerRef.current) clearTimeout(sheetTimerRef.current);
+    sheetTimerRef.current = setTimeout(() => {
+      sheetTimerRef.current = null;
+      sendPendingSheet();
+    }, 800);
+  }, [setSheetSync, sendPendingSheet]);
+
+  const dismissSheetNotice = useCallback(() => {
+    if (!sheetSyncRef.current.notice) return;
+    setSheetSync({ ...sheetSyncRef.current, notice: null });
+  }, [setSheetSync]);
+
+  // Edição do caderno (guest): rascunho imediato no aparelho, envio ~1s após parar de digitar
+  const editNotebook = useCallback((text: string) => {
+    const cur = notebookRef.current;
+    if (!cur) return;
+    const next = notebookOnEdit(cur, text);
+    setNotebookLocal(next);
+    saveNotebookDraft(guestStorage(), { characterId: next.characterId, text: next.text, rev: next.rev });
+    if (notebookTimerRef.current) clearTimeout(notebookTimerRef.current);
+    notebookTimerRef.current = setTimeout(() => {
+      notebookTimerRef.current = null;
+      const latest = notebookRef.current;
+      if (latest) guestRef.current?.send({ type: 'NOTEBOOK_SAVE', text: latest.text, rev: latest.rev });
+    }, 1000);
+  }, [setNotebookLocal]);
+
+  const chooseCharacter = useCallback((characterId: string, pin: string) => {
+    pendingChoiceRef.current = { characterId, pin, auto: false };
+    dispatch({ type: 'CLEAR_JOIN_ERROR' });
+    guestRef.current?.requestJoin(characterId, pin);
+  }, []);
 
   const closeSession = useCallback(() => {
     intentionalDisconnectRef.current = true;
     if (reconnectTimerRef.current) { clearTimeout(reconnectTimerRef.current); reconnectTimerRef.current = null; }
     reconnectAttemptsRef.current = 0;
-    sessionStorage.removeItem('grimorio_join_host');
-    sessionStorage.removeItem('grimorio_join_name');
+    clearCredentials(guestStorage());
+    // Sem o código no endereço o jogador não reentra sozinho: no PC o JoinForm remonta após o RESET e
+    // entraria de novo pelo ?join=; tem que sair antes do RESET porque App.tsx lê o ?join= no render
+    if (sessionRef.current.role === 'guest' || isPlayerMode()) {
+      const params = new URLSearchParams(location.search);
+      params.delete('join');
+      const query = params.toString();
+      history.replaceState(null, '', location.pathname + (query ? `?${query}` : '') + location.hash);
+    }
     // Flush final da sessão retomável antes de derrubar o host
     if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
     _persistSessionNow();
     sessionMetaRef.current = null;
     setActiveSessionName(null);
+    resetSheetSync();
+    for (const t of masterSheetTimersRef.current.values()) clearTimeout(t);
+    masterSheetTimersRef.current = new Map();
+    hostWorldIdRef.current = null;
     audioManager.stopAll();
     hostRef.current?.destroy();
     guestRef.current?.destroy();
     hostRef.current = null;
     guestRef.current = null;
     dispatch({ type: 'RESET' });
-  }, [_persistSessionNow]);
+  }, [_persistSessionNow, resetSheetSync]);
 
   const sendMessage = useCallback((msg: SessionMessage) => {
     guestRef.current?.send(msg);
@@ -956,7 +1517,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     hostRef.current?.broadcast(msg, excludePeer);
   }, []);
 
-  const rollDice = useCallback((notation: string): DiceResult | null => {
+  const rollDice = useCallback((notation: string, label?: string): DiceResult | null => {
     const result = parseDiceRoll(notation);
     if (!result) return null;
 
@@ -964,6 +1525,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const peerId = cur.myPeerId ?? 'host';
     const playerName = cur.role === 'host' ? 'Mestre' : cur.myPlayerName;
 
+    const cleanLabel = label?.trim().slice(0, MAX_ROLL_LABEL_LEN) || undefined;
     const msg: SessionMessage = {
       type: 'DICE_ROLL',
       peerId,
@@ -972,15 +1534,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       total: result.total,
       rolls: result.rolls,
       breakdown: result.breakdown,
+      ...(cleanLabel ? { label: cleanLabel } : {}),
     };
 
-    const logText = `${playerName} rolou ${result.notation}: **${result.total}** (${result.breakdown})`;
+    const logText = diceLogText(playerName, result.notation, result.total, result.breakdown, cleanLabel);
+    const diceExtra = diceLogExtra(result.notation, result.total, result.breakdown, cleanLabel);
 
     if (cur.role === 'host') {
-      _addLog(peerId, playerName, 'dice', logText);
+      _addLog(peerId, playerName, 'dice', logText, diceExtra);
       hostRef.current?.broadcast(msg);
     } else if (cur.role === 'guest') {
-      _addLog(peerId, playerName, 'dice', logText);
+      _addLog(peerId, playerName, 'dice', logText, diceExtra);
       guestRef.current?.send(msg);
     }
 
@@ -1016,50 +1580,88 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   // ── Combat helpers (host only) ──────────────────────────────────────────────
 
-  const _getSnapshot = useCallback((): SessionSnapshot => {
-    const { peers, assignedCharacters, combat, audioState, battleMaps, activeBattleMapId } = sessionRef.current;
-    const battle = activeBattleMapId ? battleMaps.find(b => b.map.id === activeBattleMapId) ?? null : null;
-    const breadcrumb = computeBreadcrumb(battleMaps, activeBattleMapId);
-    return { peers, assignedCharacters, combat, audioState, battle, breadcrumb };
-  }, []);
 
-  const startCombat = useCallback((entries: InitiativeEntry[]) => {
-    const sorted = [...entries].sort((a, b) => b.initiative - a.initiative);
-    const combat: CombatState = { active: true, round: 1, currentTurnIndex: 0, entries: sorted };
-    dispatch({ type: 'SET_COMBAT', combat });
-    const msg: SessionMessage = { type: 'COMBAT_START', entries: sorted };
-    hostRef.current?.broadcast(msg);
-    hostRef.current?.updateSnapshot({ ..._getSnapshot(), combat });
-    _addLog('system', 'Sistema', 'system', `Combate iniciado! ${sorted.length} participantes.`);
+  const _commitCombat = useCallback((next: CombatState, logText?: string) => {
+    if (next === sessionRef.current.combat) return;
+    dispatch({ type: 'SET_COMBAT', combat: next });
+    sessionRef.current = { ...sessionRef.current, combat: next };
+    hostRef.current?.broadcast({ type: 'COMBAT_STATE', combat: next });
+    hostRef.current?.updateSnapshot({ ..._getSnapshot(), combat: next });
+    if (logText) _addLog('system', 'Sistema', 'system', logText);
   }, [_addLog, _getSnapshot]);
+  commitCombatRef.current = _commitCombat;
+
+  const turnLog = (c: CombatState) => {
+    const who = c.entries[c.currentTurnIndex]?.name ?? '';
+    return `Rodada ${c.round} — vez de ${who}.`;
+  };
+
+  const combatSetup = useCallback((entries: InitiativeEntry[], side: AdvantageSide | null) => {
+    const next = combatRules.setupCombat(entries, side);
+    _commitCombat(next, side
+      ? `Combate iniciado! Turno de Vantagem — ${side === 'players' ? 'Jogadores' : 'Inimigos'}.`
+      : `Combate iniciado! ${entries.length} participantes — rolem a iniciativa.`);
+  }, [_commitCombat]);
+
+  const combatEndAdvantage = useCallback(() => {
+    _commitCombat(combatRules.endAdvantage(sessionRef.current.combat), 'Fim do Turno de Vantagem — rolem a iniciativa.');
+  }, [_commitCombat]);
+
+  const combatRollNpcs = useCallback(() => {
+    _commitCombat(
+      combatRules.rollNpcInitiatives(sessionRef.current.combat, () => Math.floor(Math.random() * 20) + 1),
+      'Iniciativa dos NPCs rolada.',
+    );
+  }, [_commitCombat]);
+
+  const combatSetInitiative = useCallback((entryId: string, total: number | null) => {
+    _commitCombat(combatRules.setInitiative(sessionRef.current.combat, entryId, total));
+  }, [_commitCombat]);
+
+  const combatBegin = useCallback(() => {
+    const next = combatRules.beginRounds(sessionRef.current.combat);
+    if (next.phase === 'running') _commitCombat(next, turnLog(next));
+  }, [_commitCombat]);
+
+  const combatNext = useCallback(() => {
+    const next = combatRules.nextTurn(sessionRef.current.combat);
+    _commitCombat(next, turnLog(next));
+  }, [_commitCombat]);
+
+  const combatMove = useCallback((entryId: string, toIndex: number) => {
+    _commitCombat(combatRules.moveEntry(sessionRef.current.combat, entryId, toIndex));
+  }, [_commitCombat]);
+
+  const combatRemove = useCallback((entryId: string) => {
+    const name = sessionRef.current.combat.entries.find(e => e.id === entryId)?.name;
+    _commitCombat(combatRules.removeEntry(sessionRef.current.combat, entryId), name ? `${name} saiu da ordem.` : undefined);
+  }, [_commitCombat]);
+
+  const combatAddLate = useCallback((entry: InitiativeEntry) => {
+    const cur = sessionRef.current.combat;
+    _commitCombat(combatRules.addLateEntry(cur, entry),
+      cur.phase === 'running' ? `${entry.name} entrou no combate (fim da fila).` : `${entry.name} entrou no combate.`);
+  }, [_commitCombat]);
 
   const endCombat = useCallback(() => {
-    const combat = INITIAL_SESSION_STATE.combat;
-    dispatch({ type: 'SET_COMBAT', combat });
-    hostRef.current?.broadcast({ type: 'COMBAT_END' });
-    hostRef.current?.updateSnapshot({ ..._getSnapshot(), combat });
-    _addLog('system', 'Sistema', 'system', 'Combate encerrado.');
-  }, [_addLog, _getSnapshot]);
+    _commitCombat(combatRules.IDLE_COMBAT, 'Combate encerrado.');
+    // Pronto vale para um combate só
+    hostRef.current?.resetAllReady();
+  }, [_commitCombat]);
 
-  const advanceTurn = useCallback(() => {
-    const { entries, currentTurnIndex, round } = sessionRef.current.combat;
-    if (!entries.length) return;
-    const nextIndex = (currentTurnIndex + 1) % entries.length;
-    const nextRound = nextIndex === 0 ? round + 1 : round;
-    dispatch({ type: 'ADVANCE_TURN', currentTurnIndex: nextIndex, round: nextRound });
-    const msg: SessionMessage = { type: 'TURN_ADVANCE', currentTurnIndex: nextIndex, round: nextRound };
-    hostRef.current?.broadcast(msg);
-    hostRef.current?.updateSnapshot({
-      ..._getSnapshot(),
-      combat: { ...sessionRef.current.combat, currentTurnIndex: nextIndex, round: nextRound },
-    });
-    const nextName = entries[nextIndex]?.name ?? '';
-    _addLog('system', 'Sistema', 'system',
-      nextIndex === 0
-        ? `Round ${nextRound} — turno de ${nextName}`
-        : `Turno de ${nextName}`,
-    );
-  }, [_addLog, _getSnapshot]);
+  const setPeerReadyAsMaster = useCallback((peerId: string, ready: boolean) => {
+    hostRef.current?.setPeerReady(peerId, ready);
+    const cur = sessionRef.current;
+    if (!ready || cur.combat.phase === 'idle') return;
+    const peer = cur.peers.find(p => p.peerId === peerId);
+    if (!peer) return;
+    combatAddLate(combatRules.playerEntry(peerId, peer.playerName, cur.assignedCharacters[peerId]));
+  }, [combatAddLate]);
+
+  const sendInitiativeRoll = useCallback((total: number) => {
+    if (sessionRef.current.role !== 'guest') return;
+    guestRef.current?.send({ type: 'INITIATIVE_ROLL', total } satisfies SessionMessage);
+  }, []);
 
   const applyHp = useCallback((entryId: string, hp: number) => {
     const name = resolveEntryName(sessionRef.current, entryId);
@@ -1088,13 +1690,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   ) => {
     hostRef.current?.assignCharacter(peerId, characterId);
     dispatch({ type: 'ASSIGN_CHARACTER', peerId, characterId, character });
-    // Registra o vínculo por nome de jogador para a sessão retomável (Fase 9.5)
-    const peer = sessionRef.current.peers.find(p => p.peerId === peerId);
-    if (peer) {
-      const key = peer.playerName.trim().toLowerCase();
-      if (character) assignmentsRef.current[key] = character;
-      else delete assignmentsRef.current[key];
-    }
     const nextSnapshot = _getSnapshot();
     nextSnapshot.peers = nextSnapshot.peers.map(p =>
       p.peerId === peerId ? { ...p, characterId } : p,
@@ -1127,6 +1722,51 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const removePeer = useCallback((peerId: string): void => {
     hostRef.current?.forgetPeer(peerId);
   }, []);
+
+  const setSheetUnlocked = useCallback((characterId: string, unlocked: boolean): void => {
+    if (sessionRef.current.role !== 'host') return;
+    sheetUnlockedRef.current = { ...sheetUnlockedRef.current, [characterId]: unlocked };
+    dispatch({ type: 'SET_SHEET_UNLOCKED', characterId, unlocked });
+    const cur = sessionRef.current;
+    const peer = cur.peers.find(p => p.characterId === characterId && p.connected);
+    if (peer) hostRef.current?.sendTo(peer.peerId, { type: 'SHEET_LOCK', unlocked });
+    const name = Object.values(cur.assignedCharacters).find(c => c.id === characterId)?.name
+      ?? cur.peers.find(p => p.characterId === characterId)?.playerName
+      ?? 'personagem';
+    _addLog('system', 'Sistema', 'system', unlocked ? `Ficha de ${name} liberada para edição.` : `Ficha de ${name} travada.`);
+  }, [_addLog]);
+
+  // Biblioteca de conteúdo editada no PC do mestre: todos os jogadores conectados recebem a nova
+  useEffect(() => onCustomContentChanged((worldId, data) => {
+    if (sessionRef.current.role !== 'host' || worldId !== hostWorldIdRef.current) return;
+    hostRef.current?.broadcast({ type: 'CONTENT_LIBRARY', data });
+  }), []);
+
+  // Ficha editada no PC do mestre: a versão sobe na hora (uma edição do jogador baseada na anterior
+  // passa a ser recusada) e o dono recebe a ficha nova ~800 ms depois da última alteração
+  useEffect(() => onCharacterSaved((char, source) => {
+    if (source !== 'master' || sessionRef.current.role !== 'host') return;
+    if (!hostWorldIdRef.current || char.worldId !== hostWorldIdRef.current) return;
+    const versions = sheetVersionsRef.current;
+    if (versions.has(char.id)) versions.set(char.id, sheetVersionOf(versions, char.id, sheetEpochRef.current) + 1);
+    const timers = masterSheetTimersRef.current;
+    const pending = timers.get(char.id);
+    if (pending) clearTimeout(pending);
+    timers.set(char.id, setTimeout(() => {
+      timers.delete(char.id);
+      if (!hostRef.current?.peerForCharacter(char.id)) return;
+      void (async () => {
+        const stored = await loadCharacterDB(char.id);
+        if (!stored) return;
+        const avatars = await loadAvatars().catch((): AvatarEntry[] => []);
+        // Resolvido depois dos awaits: o jogador pode ter reconectado com outro peerId
+        const peerId = hostRef.current?.peerForCharacter(char.id);
+        if (!peerId) return;
+        await _sendMySheet(peerId, stored, { avatars });
+        _refreshAssigned(stored, avatars);
+      })().catch(console.warn);
+    }, 800));
+  }), [_sendMySheet, _refreshAssigned]);
 
   // ── Battle map helpers (Fase 9) ─────────────────────────────────────────────
 
@@ -1393,13 +2033,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => {
       if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
     };
-  }, [session.role, session.battleMaps, session.activeBattleMapId, session.assignedCharacters, session.log, session.npcs, _persistSessionNow]);
+  }, [session.role, session.battleMaps, session.activeBattleMapId, session.assignedCharacters, session.log, session.npcs, session.sheetUnlocked, _persistSessionNow]);
 
   // Cleanup on unmount
   useEffect(() => {
+    intentionalDisconnectRef.current = false;
     return () => {
       intentionalDisconnectRef.current = true;
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+      if (sheetTimerRef.current) clearTimeout(sheetTimerRef.current);
+      for (const t of masterSheetTimersRef.current.values()) clearTimeout(t);
       audioManager.stopAll();
       hostRef.current?.destroy();
       guestRef.current?.destroy();
@@ -1415,15 +2058,30 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       activeSessionName,
       openSession,
       joinSession,
+      chooseCharacter,
       closeSession,
       sendMessage,
       broadcastFromHost,
       rollDice,
       sendChatMessage,
       sendPlayerAction,
-      startCombat,
+      editNotebook,
+      editMySheet,
+      dismissSheetNotice,
+      sheetSaving,
+      setSheetUnlocked,
+      combatSetup,
+      combatEndAdvantage,
+      combatRollNpcs,
+      combatSetInitiative,
+      combatBegin,
+      combatNext,
+      combatMove,
+      combatRemove,
+      combatAddLate,
       endCombat,
-      advanceTurn,
+      setPeerReadyAsMaster,
+      sendInitiativeRoll,
       applyHp,
       applyConditions,
       assignCharacter,

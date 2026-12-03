@@ -19,7 +19,7 @@ function rollHp(formula: string, fallback: number): number {
 }
 
 function MonsterCard({ monster }: { monster: MonsterStat }) {
-  const { session, startCombat, setBattleTokens, addNpc } = useSessionStore();
+  const { session, combatAddLate, setBattleTokens, addNpc } = useSessionStore();
   const [expanded, setExpanded] = useState(false);
 
   const activeRecord = session.activeBattleMapId
@@ -29,13 +29,12 @@ function MonsterCard({ monster }: { monster: MonsterStat }) {
   function addToInitiative() {
     if (!session.combat.active) return;
     const hp = rollHp(monster.hpFormula, monster.hp);
-    const initiative = Math.floor(Math.random() * 20) + 1 + abilityMod(monster.abilities.dex);
     const entry: InitiativeEntry = {
       id: 'mon_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-      name: monster.name, initiative, hp, hpMax: hp, ac: monster.ac, isNPC: true, conditions: [],
+      name: monster.name, initiative: null, initBonus: abilityMod(monster.abilities.dex),
+      hp, hpMax: hp, ac: monster.ac, isNPC: true, conditions: [],
     };
-    const entries = [...session.combat.entries, entry].sort((a, b) => b.initiative - a.initiative);
-    startCombat(entries);
+    combatAddLate(entry);
   }
 
   function placeOnMap() {

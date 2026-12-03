@@ -1,4 +1,7 @@
 import type { BattleMapRecord } from './map';
+import type { PlayerSheet } from '../session/playerSheet';
+import type { NotebookLocal } from '../session/notebook';
+import type { ContentData } from '../rules/content';
 
 export type SessionRole = 'host' | 'guest' | 'offline';
 
@@ -15,6 +18,19 @@ export interface PeerInfo {
   connected: boolean;
   // Sala de espera: jogador sinaliza que está pronto antes do mestre iniciar o combate
   ready: boolean;
+}
+
+export type JoinRejectReason = 'full' | 'banned' | 'wrong_pin' | 'locked' | 'in_use' | 'unknown_character';
+
+// Personagem selecionável na tela de entrada — nunca carrega o PIN
+export interface RosterEntry {
+  id: string;
+  name: string;
+  race: string;
+  class: string;
+  level: number;
+  avatarThumb?: string;
+  status: 'free' | 'in_use' | 'locked';
 }
 
 export interface AssignedCharacter {
@@ -39,10 +55,17 @@ export interface AssignedCharacter {
   classResources: Array<{ id: string; name: string; current: number; max: number; rechargeOn: string }>;
 }
 
+export type CombatPhase = 'idle' | 'advantage' | 'rolling' | 'running';
+export type AdvantageSide = 'players' | 'enemies';
+
 export interface InitiativeEntry {
   id: string;
   name: string;
-  initiative: number;
+  // null = ainda não rolou (fase rolling) ou entrou atrasado
+  initiative: number | null;
+  initBonus: number;
+  // NPC: cor do retrato de iniciais
+  color?: string;
   hp: number;
   hpMax: number;
   ac: number;
@@ -54,6 +77,8 @@ export interface InitiativeEntry {
 
 export interface CombatState {
   active: boolean;
+  phase: CombatPhase;
+  advantageSide: AdvantageSide | null;
   round: number;
   currentTurnIndex: number;
   entries: InitiativeEntry[];
@@ -84,6 +109,7 @@ export interface LogEntry {
   diceNotation?: string;
   diceTotal?: number;
   diceBreakdown?: string;
+  diceLabel?: string;
 }
 
 export interface SessionSnapshot {
@@ -100,7 +126,14 @@ export interface SessionSnapshot {
 // Guest: 'connecting' (peer registrado no broker, aguardando handshake P2P com o host),
 // 'connected' (JOIN_ACCEPTED recebido), 'failed' (handshake não completou a tempo — ver
 // SessionGuest.onConnectTimeout). Host/offline sempre 'connected' (irrelevante nesses papéis).
-export type ConnectionStatus = 'connecting' | 'connected' | 'failed';
+export type ConnectionStatus = 'connecting' | 'choosing' | 'connected' | 'reconnecting' | 'failed';
+
+// Erro da última tentativa de entrar com um personagem (mostrado na tela de escolha)
+export interface JoinError {
+  reason: JoinRejectReason;
+  attemptsLeft?: number;
+  retryInSec?: number;
+}
 
 export interface SessionState {
   role: SessionRole;
@@ -110,6 +143,22 @@ export interface SessionState {
   myCharacter: AssignedCharacter | null;
   myPlayerName: string;
   connectionStatus: ConnectionStatus;
+  // Guest: personagens disponíveis para escolher e o erro da última tentativa (Fase 15)
+  roster: RosterEntry[];
+  joinError: JoinError | null;
+  // Caderno (Fase 15) — guest: o próprio, recebido do host; host: todos do mundo, por characterId
+  notebook: NotebookLocal | null;
+  notebooks: Record<string, NotebookEntry>;
+  // Guest: ficha completa recebida só por ele (o resumo público continua em assignedCharacters).
+  // Com edição pendente, é a versão local (ver session/sheetSync)
+  mySheet: PlayerSheet | null;
+  // Guest: cadeado da própria ficha e aviso de edição descartada
+  mySheetUnlocked: boolean;
+  // Guest: biblioteca de conteúdo próprio do mestre (CONTENT_LIBRARY). Fora do snapshot — vai à parte, validada.
+  customContent: ContentData | null;
+  sheetNotice: string | null;
+  // Host: cadeado por characterId (ausente = travada)
+  sheetUnlocked: Record<string, boolean>;
   peers: PeerInfo[];
   assignedCharacters: Record<string, AssignedCharacter>;
   combat: CombatState;
@@ -134,9 +183,18 @@ export const INITIAL_SESSION_STATE: SessionState = {
   myCharacter: null,
   myPlayerName: '',
   connectionStatus: 'connected',
+  roster: [],
+  joinError: null,
+  notebook: null,
+  notebooks: {},
+  mySheet: null,
+  mySheetUnlocked: false,
+  customContent: null,
+  sheetNotice: null,
+  sheetUnlocked: {},
   peers: [],
   assignedCharacters: {},
-  combat: { active: false, round: 0, currentTurnIndex: 0, entries: [] },
+  combat: { active: false, phase: 'idle', advantageSide: null, round: 0, currentTurnIndex: 0, entries: [] },
   audioState: { active: {} },
   battleMaps: [],
   activeBattleMapId: null,
@@ -157,10 +215,20 @@ export interface PersistedSessionData {
   activeBattleMapId: string | null;
   // Categorias de mapa customizadas pelo mestre (Fase 13)
   mapCategories?: string[];
-  // key: playerName em lowercase — permite reatribuição automática na reconexão
-  assignmentsByPlayer: Record<string, AssignedCharacter>;
+  // Legado (até a Fase 14): vínculo por nome de jogador. Não é mais escrito; a identidade agora é o personagem
+  assignmentsByPlayer?: Record<string, AssignedCharacter>;
   log: LogEntry[];
   npcs: SessionNpc[];
+  // Cadeado das fichas (characterId → liberada); vale até o mestre trocar
+  sheetUnlocked?: Record<string, boolean>;
+}
+
+// Caderno de um personagem, persistido no PC do mestre (tabela notebooks)
+export interface NotebookEntry {
+  worldId: string;
+  characterId: string;
+  text: string;
+  updatedAt: string;
 }
 
 export interface SessionRecord {

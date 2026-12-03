@@ -1,8 +1,9 @@
 import Peer, { type DataConnection } from 'peerjs';
-import type { PeerInfo, SessionSnapshot } from '../types/session';
+import type { PeerInfo, SessionSnapshot, RosterEntry, JoinRejectReason } from '../types/session';
 import type { SessionMessage } from './protocol';
-
-const MAX_PEERS = 6;
+import { createSerialQueue, type BoundPeer } from '../session/join';
+import { HEARTBEAT_INTERVAL_MS, isConnectionStale } from '../session/reconnect';
+import { pickSnapshot } from '../session/snapshot';
 const CHUNK_SIZE = 64 * 1024; // 64 KB por chunk
 
 function _toBase64Chunk(buffer: ArrayBuffer, start: number, end: number): string {
@@ -17,97 +18,155 @@ function _toBase64Chunk(buffer: ArrayBuffer, start: number, end: number): string
 // Acima disso, avisa no console — SessionSnapshot deve ficar bem abaixo (nunca inclui o AppState do grimório)
 const SNAPSHOT_SIZE_WARNING_BYTES = 50 * 1024;
 
+export type JoinVerdict =
+  | { kind: 'accept'; replacePeerId: string | null; playerName: string }
+  | { kind: 'reject'; reason: JoinRejectReason; attemptsLeft?: number; retryInSec?: number };
+
+export interface HostHooks {
+  onRosterRequest(): Promise<RosterEntry[]>;
+  onJoinRequest(
+    req: { peerId: string; characterId: string; pin: string; deviceId: string },
+    ctx: { bound: BoundPeer | null; connectedCount: number },
+  ): Promise<JoinVerdict>;
+  // Mesmo personagem voltando (aparelho caiu ou retomada pelo mesmo aparelho): o chamador migra
+  // ficha/combate/tokens do peerId antigo para o novo antes do snapshot de JOIN_ACCEPTED
+  onReturningPeer(oldPeerId: string, newPeerId: string): void;
+  // Depois do JOIN_ACCEPTED: ponto para vincular a ficha e mandar mensagens privadas ao dono
+  onJoined(peerId: string, characterId: string): void;
+}
+
 export class SessionHost {
   private peer: Peer;
+  // Só conexões que passaram pelo JOIN_REQUEST — as demais não contam no limite nem recebem broadcast
   private connections = new Map<string, DataConnection>();
   private peerInfos = new Map<string, PeerInfo>();
+  // Privado do host: nunca vai em PeerInfo (que é público para a mesa)
+  private deviceIds = new Map<string, string>();
+  private runJoin = createSerialQueue();
+  // Última notícia de cada guest aceito — o 'close' do PeerJS não é confiável quando o aparelho some
+  private lastSeen = new Map<string, number>();
+  private liveness: ReturnType<typeof setInterval>;
   private _snapshot: SessionSnapshot;
 
   readonly code: string;
   onPeersChange: (peers: PeerInfo[]) => void;
   onGuestMessage: (from: string, msg: SessionMessage) => void;
-  // Reconexão graciosa: dispara quando um JOIN_REQUEST casa por nome com um peer
-  // desconectado — o chamador (sessionContext) migra personagem/combate/tokens
-  // do peerId antigo para o novo antes que o snapshot de JOIN_ACCEPTED seja montado
-  onReturningPeer?: (oldPeerId: string, newPeerId: string) => void;
+  private hooks: HostHooks;
 
   constructor(
     code: string,
     initialSnapshot: SessionSnapshot,
     onPeersChange: (peers: PeerInfo[]) => void,
     onGuestMessage: (from: string, msg: SessionMessage) => void,
-    onReturningPeer?: (oldPeerId: string, newPeerId: string) => void,
+    hooks: HostHooks,
   ) {
     this.code = code;
     this._snapshot = initialSnapshot;
     this.onPeersChange = onPeersChange;
     this.onGuestMessage = onGuestMessage;
-    this.onReturningPeer = onReturningPeer;
+    this.hooks = hooks;
 
     this.peer = new Peer(code);
     this.peer.on('connection', conn => this._accept(conn));
     this.peer.on('error', err => console.error('[SessionHost]', err));
+    this.liveness = setInterval(() => {
+      const now = Date.now();
+      for (const [pid, conn] of this.connections) {
+        if (isConnectionStale(this.lastSeen.get(pid) ?? now, now)) this._markGone(pid, conn);
+      }
+    }, HEARTBEAT_INTERVAL_MS);
+  }
+
+  private _markGone(pid: string, conn: DataConnection) {
+    if (this.connections.get(pid) !== conn) return;
+    this.connections.delete(pid);
+    this.lastSeen.delete(pid);
+    const info = this.peerInfos.get(pid);
+    if (info) this.peerInfos.set(pid, { ...info, connected: false, ready: false });
+    conn.close();
+    this.broadcast({ type: 'PEER_LEFT', peerId: pid } satisfies SessionMessage);
+    this.onPeersChange([...this.peerInfos.values()]);
   }
 
   private _accept(conn: DataConnection) {
-    if (this.connections.size >= MAX_PEERS) {
-      conn.on('open', () => {
-        conn.send({ type: 'JOIN_REJECTED', reason: 'full' } satisfies SessionMessage);
-        conn.close();
-      });
-      return;
-    }
-
     conn.on('data', (raw: unknown) => {
       const msg = raw as SessionMessage;
-      if (msg.type === 'JOIN_REQUEST') {
-        // Reconexão graciosa: PeerJS gera um peerId novo a cada conexão do guest,
-        // então a única forma de reconhecer "é o mesmo jogador voltando" é pelo nome —
-        // procura um peer que caiu (connected:false) e ainda não foi removido
-        const nameKey = msg.playerName.trim().toLowerCase();
-        const stale = [...this.peerInfos.values()].find(
-          p => !p.connected && p.playerName.trim().toLowerCase() === nameKey,
-        );
-        if (stale && stale.peerId !== msg.peerId) {
-          this.peerInfos.delete(stale.peerId);
-          this.onReturningPeer?.(stale.peerId, msg.peerId);
-        }
-
-        const info: PeerInfo = {
-          peerId: msg.peerId,
-          playerName: msg.playerName,
-          characterId: stale?.characterId ?? msg.characterId,
-          connected: true,
-          ready: false,
-        };
-        this.connections.set(msg.peerId, conn);
-        this.peerInfos.set(msg.peerId, info);
-
-        const snapshot = this._currentSnapshot();
-        const accepted: SessionMessage = { type: 'JOIN_ACCEPTED', peerId: msg.peerId, snapshot };
-        this._checkPayloadSize(accepted);
-        conn.send(accepted);
-        this.broadcast({ type: 'PEER_JOINED', peer: info } satisfies SessionMessage, msg.peerId);
-        this.onPeersChange([...this.peerInfos.values()]);
-      } else if (msg.type === 'PLAYER_READY') {
-        this.setPeerReady(msg.peerId, msg.ready);
-      } else {
-        this.onGuestMessage(conn.peer, msg);
+      if (msg.type === 'ROSTER_REQUEST') {
+        void this.hooks.onRosterRequest()
+          .then(characters => { if (conn.open) conn.send({ type: 'ROSTER', characters } satisfies SessionMessage); })
+          .catch(err => console.warn('[SessionHost] roster', err));
+      } else if (msg.type === 'JOIN_REQUEST') {
+        void this.runJoin(() => this._handleJoin(conn, msg)).catch(err => console.warn('[SessionHost] join', err));
+      } else if (this.connections.get(conn.peer) === conn) {
+        // Conexão aceita e ainda vigente — as não aceitas ou já substituídas só falam roster/join
+        this.lastSeen.set(conn.peer, Date.now());
+        if (msg.type === 'PING') conn.send({ type: 'PONG' } satisfies SessionMessage);
+        else if (msg.type === 'PLAYER_READY') this.setPeerReady(conn.peer, msg.ready);
+        else this.onGuestMessage(conn.peer, msg);
       }
     });
 
-    conn.on('close', () => {
-      const pid = conn.peer;
-      this.connections.delete(pid);
-      // Mantém o registro (connected:false) em vez de apagar — permite que o mesmo
-      // jogador (por nome) seja reconhecido ao reconectar; ver reconexão graciosa acima
-      const info = this.peerInfos.get(pid);
-      if (info) this.peerInfos.set(pid, { ...info, connected: false, ready: false });
-      this.broadcast({ type: 'PEER_LEFT', peerId: pid } satisfies SessionMessage);
-      this.onPeersChange([...this.peerInfos.values()]);
-    });
+    // Conexão substituída por uma retomada não mexe no registro (que já pertence a outro peerId)
+    conn.on('close', () => this._markGone(conn.peer, conn));
 
     conn.on('error', err => console.warn('[SessionHost] conn error', err));
+  }
+
+  private async _handleJoin(
+    conn: DataConnection,
+    msg: Extract<SessionMessage, { type: 'JOIN_REQUEST' }>,
+  ) {
+    // O peerId que vale é o da conexão; o da mensagem poderia ser o de outro jogador da mesa
+    const pid = conn.peer;
+    const boundInfo = [...this.peerInfos.values()].find(p => p.characterId === msg.characterId) ?? null;
+    const bound: BoundPeer | null = boundInfo
+      ? { peerId: boundInfo.peerId, connected: boundInfo.connected, deviceId: this.deviceIds.get(boundInfo.peerId) ?? null }
+      : null;
+    const connectedCount = [...this.peerInfos.values()].filter(p => p.connected).length;
+
+    const verdict = await this.hooks.onJoinRequest(
+      { peerId: pid, characterId: msg.characterId, pin: msg.pin, deviceId: msg.deviceId },
+      { bound, connectedCount },
+    );
+    if (!conn.open) return;
+
+    if (verdict.kind === 'reject') {
+      conn.send({
+        type: 'JOIN_REJECTED', reason: verdict.reason, attemptsLeft: verdict.attemptsLeft, retryInSec: verdict.retryInSec,
+      } satisfies SessionMessage);
+      if (verdict.reason === 'full') conn.close();
+      return;
+    }
+
+    const oldId = verdict.replacePeerId;
+    if (oldId && oldId !== pid) {
+      const oldConn = this.connections.get(oldId);
+      this.connections.delete(oldId);
+      this.peerInfos.delete(oldId);
+      this.deviceIds.delete(oldId);
+      oldConn?.close();
+      this.lastSeen.delete(oldId);
+      this.hooks.onReturningPeer(oldId, pid);
+    }
+
+    const info: PeerInfo = {
+      peerId: pid,
+      playerName: verdict.playerName,
+      characterId: msg.characterId,
+      connected: true,
+      ready: false,
+    };
+    this.connections.set(pid, conn);
+    this.lastSeen.set(pid, Date.now());
+    this.peerInfos.set(pid, info);
+    this.deviceIds.set(pid, msg.deviceId);
+
+    const accepted: SessionMessage = { type: 'JOIN_ACCEPTED', peerId: pid, snapshot: this._currentSnapshot() };
+    this._checkPayloadSize(accepted);
+    conn.send(accepted);
+    this.broadcast({ type: 'PEER_JOINED', peer: info } satisfies SessionMessage, pid);
+    this.onPeersChange([...this.peerInfos.values()]);
+    this.hooks.onJoined(pid, msg.characterId);
   }
 
   broadcast(msg: SessionMessage, excludePeerId?: string) {
@@ -131,6 +190,15 @@ export class SessionHost {
     this.onPeersChange([...this.peerInfos.values()]);
   }
 
+  // Pronto vale para um combate só: o fim do combate zera todos
+  resetAllReady() {
+    let changed = false;
+    for (const [id, info] of this.peerInfos) {
+      if (info.ready) { this.peerInfos.set(id, { ...info, ready: false }); changed = true; }
+    }
+    if (changed) this.onPeersChange([...this.peerInfos.values()]);
+  }
+
   setPeerReady(peerId: string, ready: boolean) {
     const info = this.peerInfos.get(peerId);
     if (!info) return;
@@ -140,15 +208,28 @@ export class SessionHost {
 
   // Remove definitivamente um peer que não vai voltar (ex: jogador saiu da mesa) —
   // ao contrário do close() normal, isso apaga o registro em vez de marcar connected:false
+  getPeerInfo(peerId: string): PeerInfo | undefined {
+    return this.peerInfos.get(peerId);
+  }
+
+  // Conexão atual do personagem — o peerId muda a cada reconexão
+  peerForCharacter(characterId: string): string | null {
+    for (const info of this.peerInfos.values()) {
+      if (info.connected && info.characterId === characterId) return info.peerId;
+    }
+    return null;
+  }
+
   forgetPeer(peerId: string) {
     this.connections.get(peerId)?.close();
     this.connections.delete(peerId);
     this.peerInfos.delete(peerId);
+    this.deviceIds.delete(peerId);
     this.onPeersChange([...this.peerInfos.values()]);
   }
 
   updateSnapshot(snapshot: SessionSnapshot) {
-    this._snapshot = snapshot;
+    this._snapshot = pickSnapshot(snapshot);
   }
 
   private _checkPayloadSize(msg: SessionMessage) {
@@ -246,6 +327,7 @@ export class SessionHost {
   }
 
   destroy() {
+    clearInterval(this.liveness);
     this.peer.destroy();
   }
 }

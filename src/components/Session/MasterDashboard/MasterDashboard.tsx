@@ -1,13 +1,17 @@
 import { useState, useEffect, useRef } from 'react';
 import { useSessionStore } from '../../../store/sessionContext';
 import { useWorldStore } from '../../../store/worldContext';
-import { loadCharactersDB, upsertCharacterDB } from '../../../utils/storageDB';
+import { loadCharactersDB, patchCharacterDB } from '../../../utils/storageDB';
+import { emitCharacterSaved, onCharacterSaved } from '../../../utils/characterEvents';
 import { loadAvatars, type AvatarEntry } from '../../../utils/avatarStorage';
 import { buildSessionUrl, generateQRDataUrl } from '../../../net/qr';
-import type { AssignedCharacter, InitiativeEntry, SessionNpc } from '../../../types/session';
+import type { InitiativeEntry, SessionNpc } from '../../../types/session';
 import type { Character, Condition5e } from '../../../types/character';
 import { CONDITIONS, CONDITION_LABELS, CONDITION_DESCRIPTIONS } from '../../../types/character';
 import type { MapToken } from '../../../types/map';
+import { PinsSection } from './PinsSection';
+import { NotebooksPanel } from './NotebooksPanel';
+import { ChangesPanel } from './ChangesPanel';
 import { TOKEN_COLORS, tokenInitials } from '../../../types/map';
 import { gridDims } from '../../../utils/gridMath';
 import { AudioMixer } from '../AudioMixer/AudioMixer';
@@ -15,6 +19,10 @@ import { BattleMapView } from '../BattleMap/BattleMapView';
 import { Bestiary } from '../Bestiary/Bestiary';
 import { CombatReport, type CombatReportData } from '../CombatReport/CombatReport';
 import styles from './MasterDashboard.module.css';
+import { CombatControls } from '../Combat/CombatControls';
+import { CombatStrip } from '../Combat/CombatStrip';
+import { EntryMenu } from '../Combat/EntryMenu';
+import { isDown } from '../../../session/combat';
 
 function initials(name: string): string {
   return name
@@ -23,38 +31,6 @@ function initials(name: string): string {
     .slice(0, 2)
     .map(part => part[0]?.toUpperCase() ?? '')
     .join('') || '?';
-}
-
-function toAssignedCharacter(char: Character, avatars: AvatarEntry[]): AssignedCharacter {
-  const avatar = char.avatarId ? avatars.find(a => a.id === char.avatarId) : undefined;
-  return {
-    id: char.id,
-    playerName: char.playerName,
-    avatarId: char.avatarId,
-    avatarDataUrl: avatar?.dataUrl,
-    name: char.name,
-    race: char.race,
-    class: char.class,
-    subclass: char.subclass,
-    level: char.level,
-    hpCurrent: char.hpCurrent,
-    hpMax: char.hpMax,
-    hpTemp: char.hpTemp,
-    armorClass: char.armorClass,
-    initiative: char.initiative,
-    speed: char.speed,
-    conditions: char.conditions,
-    attacks: char.attacks,
-    spells: char.spells.map(spell => ({
-      id: spell.id,
-      name: spell.name,
-      level: spell.level,
-      school: spell.school,
-      prepared: spell.prepared,
-      description: spell.description,
-    })),
-    classResources: char.classResources,
-  };
 }
 
 function CharacterPortrait({
@@ -184,7 +160,7 @@ function PeersPanel({
   avatars: AvatarEntry[];
   onPersistCharacterUpdate: (characterId: string, patch: Partial<Character>) => void;
 }) {
-  const { session, applyHp, applyConditions, assignCharacter, removePeer } = useSessionStore();
+  const { session, applyHp, applyConditions, removePeer, setSheetUnlocked, setPeerReadyAsMaster } = useSessionStore();
   const [dmgTarget, setDmgTarget] = useState<string | null>(null);
   const [dmgValue, setDmgValue] = useState('');
   const [condTarget, setCondTarget] = useState<string | null>(null);
@@ -248,6 +224,22 @@ function PeersPanel({
                   <span className={styles.peerDot} />
                   <span className={styles.peerCardName}>{peer.playerName}</span>
                   {curAc !== undefined && <span className={styles.acBadge}>CA {curAc}</span>}
+                  {peer.characterId && (() => {
+                    const characterId = peer.characterId;
+                    const unlocked = session.sheetUnlocked[characterId] ?? false;
+                    return (
+                      <button
+                        type="button"
+                        className={`${styles.lockBtn} ${unlocked ? styles.lockBtnOpen : ''}`}
+                        title={unlocked ? 'Ficha liberada para edição — clique para travar' : 'Ficha travada — clique para liberar edição'}
+                        aria-label={unlocked ? 'Ficha liberada para edição — clique para travar' : 'Ficha travada — clique para liberar edição'}
+                        aria-pressed={unlocked}
+                        onClick={() => setSheetUnlocked(characterId, !unlocked)}
+                      >
+                        {unlocked ? '🔓' : '🔒'}
+                      </button>
+                    );
+                  })()}
                   {char && !canEdit && (
                     <span className={styles.charHint}>{char.name} - lv{char.level}</span>
                   )}
@@ -264,31 +256,26 @@ function PeersPanel({
                       Remover
                     </button>
                   </div>
-                ) : !session.combat.active && (
-                  <span className={peer.ready ? styles.readyTag : styles.notReadyTag}>
-                    {peer.ready ? '✅ Pronto' : '⏳ Aguardando'}
-                  </span>
-                )}
-
-                <label className={styles.assignRow}>
-                  <span>Ficha</span>
-                  <select
-                    className={styles.charSelect}
-                    value={peer.characterId ?? ''}
-                    onChange={e => {
-                      const nextId = e.target.value || null;
-                      const nextChar = nextId ? characters.find(c => c.id === nextId) ?? null : null;
-                      assignCharacter(peer.peerId, nextId, nextChar ? toAssignedCharacter(nextChar, avatars) : null);
-                    }}
+                ) : !session.combat.active ? (
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${peer.ready ? styles.readyTag : styles.notReadyTag}`}
+                    onClick={() => setPeerReadyAsMaster(peer.peerId, !peer.ready)}
+                    aria-pressed={peer.ready}
+                    title="Marcar ou desmarcar o pronto deste jogador"
                   >
-                    <option value="">Sem ficha vinculada</option>
-                    {characters.map(c => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.playerName || 'sem jogador'})
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    {peer.ready ? '✅ Pronto' : '⏳ Aguardando'}
+                  </button>
+                ) : !getEntry(peer.peerId) && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setPeerReadyAsMaster(peer.peerId, true)}
+                    title="Entra no fim da fila, sem rolar iniciativa"
+                  >
+                    ⚔️ Pôr no combate
+                  </button>
+                )}
 
                 {canEdit && curHp !== undefined && curHpMax !== undefined ? (
                   <>
@@ -382,7 +369,7 @@ function PeersPanel({
 // ── NPC Section ──────────────────────────────────────────────────────────────
 
 function NpcSection() {
-  const { session, addNpc, updateNpc, deleteNpc, startCombat, setBattleTokens } = useSessionStore();
+  const { session, addNpc, updateNpc, deleteNpc, combatAddLate, setBattleTokens } = useSessionStore();
   const [collapsed, setCollapsed] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState('');
@@ -404,11 +391,10 @@ function NpcSection() {
 
   function addToInitiative(npc: SessionNpc) {
     if (!session.combat.active || session.combat.entries.some(e => e.id === npc.id)) return;
-    const entries = [...session.combat.entries, {
-      id: npc.id, name: npc.name, initiative: 0, hp: npc.hp, hpMax: npc.hpMax,
-      ac: npc.ac, isNPC: true, conditions: npc.conditions,
-    }].sort((a, b) => b.initiative - a.initiative);
-    startCombat(entries);
+    combatAddLate({
+      id: npc.id, name: npc.name, initiative: null, initBonus: 0, hp: npc.hp, hpMax: npc.hpMax,
+      ac: npc.ac, isNPC: true, conditions: npc.conditions, color: npc.color,
+    });
   }
 
   function placeOnMap(npc: SessionNpc) {
@@ -544,18 +530,6 @@ function NpcSection() {
 
 // ── Initiative Tracker ────────────────────────────────────────────────────────
 
-interface SetupRow {
-  id: string;
-  name: string;
-  initiative: string;
-  hp: string;
-  hpMax: string;
-  ac: string;
-  isNPC: boolean;
-  peerId?: string;
-  characterId?: string;
-}
-
 function InitiativeTracker({
   characters,
   avatars,
@@ -567,217 +541,54 @@ function InitiativeTracker({
   onEndCombat: () => void;
   onCombatStart: (entries: InitiativeEntry[]) => void;
 }) {
-  const { session, startCombat, advanceTurn, applyHp } = useSessionStore();
-  const [showSetup, setShowSetup] = useState(false);
-  const [rows, setRows] = useState<SetupRow[]>([]);
-  const [showAddNpc, setShowAddNpc] = useState(false);
-  const [npcName, setNpcName] = useState('');
-  const [npcHp, setNpcHp] = useState('10');
-  const [npcAc, setNpcAc] = useState('10');
-  const [npcIni, setNpcIni] = useState('');
-  const [inlineTarget, setInlineTarget] = useState<string | null>(null);
-  const [inlineDmg, setInlineDmg] = useState('');
+  const { session } = useSessionStore();
+  const [menuEntryId, setMenuEntryId] = useState<string | null>(null);
+  const { combat } = session;
+  const current = combat.phase === 'running' ? combat.entries[combat.currentTurnIndex] : undefined;
 
-  const { combat, peers } = session;
-
-  function openSetup() {
-    const initial: SetupRow[] = peers.map(peer => {
-      const char = peer.characterId
-        ? characters.find(c => c.id === peer.characterId)
-        : characters.find(c => c.playerName.toLowerCase() === peer.playerName.toLowerCase());
-      return {
-        id: peer.peerId,
-        name: peer.playerName,
-        initiative: '',
-        hp: char ? String(char.hpCurrent) : '10',
-        hpMax: char ? String(char.hpMax) : '10',
-        ac: char ? String(char.armorClass) : '10',
-        isNPC: false,
-        peerId: peer.peerId,
-        characterId: char?.id,
-      };
-    });
-    setRows(initial);
-    setShowSetup(true);
-    setShowAddNpc(false);
-  }
-
-  function addNpc() {
-    if (!npcName.trim()) return;
-    const id = 'npc_' + Date.now().toString(36);
-    setRows(prev => [...prev, {
-      id,
-      name: npcName.trim(),
-      initiative: npcIni,
-      hp: npcHp,
-      hpMax: npcHp,
-      ac: npcAc,
-      isNPC: true,
-    }]);
-    setNpcName(''); setNpcHp('10'); setNpcAc('10'); setNpcIni('');
-    setShowAddNpc(false);
-  }
-
-  function updateRow(i: number, patch: Partial<SetupRow>) {
-    setRows(prev => prev.map((r, j) => j === i ? { ...r, ...patch } : r));
-  }
-
-  function handleStart() {
-    const entries: InitiativeEntry[] = rows
-      .filter(r => r.name.trim())
-      .map(r => ({
-        id: r.id,
-        name: r.name.trim(),
-        initiative: parseInt(r.initiative, 10) || 0,
-        hp: parseInt(r.hp, 10) || 10,
-        hpMax: parseInt(r.hpMax, 10) || parseInt(r.hp, 10) || 10,
-        ac: parseInt(r.ac, 10) || 10,
-        isNPC: r.isNPC,
-        peerId: r.peerId,
-        characterId: r.characterId,
-        conditions: [],
-      }));
-    onCombatStart(entries);
-    startCombat(entries);
-    setShowSetup(false);
-  }
-
-  function handleInlineDmgHeal(entryId: string, isDamage: boolean) {
-    const entry = combat.entries.find(e => e.id === entryId);
-    if (!entry) return;
-    const delta = parseInt(inlineDmg, 10);
-    if (isNaN(delta) || delta <= 0) return;
-    const newHp = isDamage ? Math.max(0, entry.hp - delta) : Math.min(entry.hpMax, entry.hp + delta);
-    applyHp(entryId, newHp);
-    setInlineTarget(null);
-    setInlineDmg('');
-  }
-
-  // ── Setup Form ────────────────────────────────────────────────────────────
-
-  if (showSetup) {
-    return (
-      <div className={styles.initiativePanel}>
-        <div className={styles.setupHeader}>
-          <h3 className={styles.panelTitle}>⚔️ Configurar Combate</h3>
-        </div>
-
-        <div className={styles.setupLabels}>
-          <span className={styles.setupLabelName}>Nome</span>
-          <span className={styles.setupLabelNum}>Ini</span>
-          <span className={styles.setupLabelNum}>HP</span>
-          <span className={styles.setupLabelNum}>Max</span>
-          <span className={styles.setupLabelNum}>CA</span>
-        </div>
-
-        <div className={styles.setupRows}>
-          {rows.map((row, i) => (
-            <div key={row.id} className={`${styles.setupRow} ${row.isNPC ? styles.setupRowNpc : ''}`}>
-              <input
-                className={styles.setupName}
-                value={row.name}
-                onChange={e => updateRow(i, { name: e.target.value })}
-                placeholder="Nome"
-              />
-              <input className={styles.setupNum} type="number" value={row.initiative}
-                onChange={e => updateRow(i, { initiative: e.target.value })} placeholder="—" title="Iniciativa" />
-              <input className={styles.setupNum} type="number" value={row.hp}
-                onChange={e => updateRow(i, { hp: e.target.value })} placeholder="HP" title="HP Atual" />
-              <input className={styles.setupNum} type="number" value={row.hpMax}
-                onChange={e => updateRow(i, { hpMax: e.target.value })} placeholder="Max" title="HP Máximo" />
-              <input className={styles.setupNum} type="number" value={row.ac}
-                onChange={e => updateRow(i, { ac: e.target.value })} placeholder="CA" title="Classe de Armadura" />
-              {row.isNPC && (
-                <button className={`btn btn-sm ${styles.removeBtn}`}
-                  onClick={() => setRows(prev => prev.filter((_, j) => j !== i))}>✕</button>
-              )}
-            </div>
-          ))}
-        </div>
-
-        {showAddNpc ? (
-          <div className={styles.addNpcForm}>
-            <input className={styles.setupName} value={npcName} onChange={e => setNpcName(e.target.value)}
-              placeholder="Nome do NPC" autoFocus />
-            <input className={styles.setupNum} type="number" value={npcIni}
-              onChange={e => setNpcIni(e.target.value)} placeholder="Ini" title="Iniciativa" />
-            <input className={styles.setupNum} type="number" value={npcHp}
-              onChange={e => setNpcHp(e.target.value)} placeholder="HP" />
-            <input className={styles.setupNum} type="number" value={npcAc}
-              onChange={e => setNpcAc(e.target.value)} placeholder="CA" />
-            <button className="btn btn-sm btn-primary" onClick={addNpc}>Add</button>
-            <button className="btn btn-sm" onClick={() => setShowAddNpc(false)}>✕</button>
-          </div>
-        ) : (
-          <button className="btn btn-sm" style={{ alignSelf: 'flex-start', marginTop: '0.5rem' }}
-            onClick={() => setShowAddNpc(true)}>+ NPC</button>
-        )}
-
-        <div className={styles.setupFooter}>
-          <button className="btn btn-sm" onClick={() => setShowSetup(false)}>Cancelar</button>
-          <button className="btn btn-primary" onClick={handleStart} disabled={rows.length === 0}>
-            ⚔️ Iniciar Combate
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  // ── No Combat ────────────────────────────────────────────────────────────
-
-  if (!combat.active) {
-    return (
-      <div className={styles.initiativePanel}>
-        <h3 className={styles.panelTitle}>⚔️ Iniciativa</h3>
-        <p className={styles.empty}>Nenhum combate ativo.</p>
-        <button className="btn btn-primary" onClick={openSetup}>
-          ⚔️ Iniciar Combate
-        </button>
-      </div>
-    );
-  }
-
-  // ── Active Combat ────────────────────────────────────────────────────────
-
-  const currentEntry = combat.entries[combat.currentTurnIndex];
+  const title = combat.phase === 'advantage'
+    ? `⚔️ Turno de Vantagem — ${combat.advantageSide === 'enemies' ? 'Inimigos' : 'Jogadores'}`
+    : combat.phase === 'rolling' ? '⚔️ Iniciativa'
+    : combat.phase === 'running' ? `⚔️ Rodada ${combat.round}`
+    : '⚔️ Combate';
 
   return (
     <div className={styles.initiativePanel}>
       <div className={styles.combatHeader}>
-        <h3 className={styles.panelTitle}>⚔️ Round {combat.round}</h3>
-        <div className={styles.combatActions}>
-          <button className="btn btn-primary btn-sm" onClick={advanceTurn}>
-            Próximo →
-          </button>
-          <button className="btn btn-sm btn-danger" onClick={onEndCombat}>
-            Encerrar
-          </button>
-        </div>
+        <h3 className={styles.panelTitle}>{title}</h3>
+        <CombatControls onEndCombat={onEndCombat} onStarted={onCombatStart} />
       </div>
 
-      {currentEntry && (
+      {!combat.active && (
+        <p className={styles.empty}>Nenhum combate ativo. Só entram os jogadores marcados como prontos.</p>
+      )}
+
+      {current && (
         <div className={styles.currentTurnBanner}>
-          Turno de <strong>{currentEntry.name}</strong>
+          Vez de <strong>{current.name}</strong>
         </div>
       )}
 
       <div className={styles.entryList}>
-        {combat.entries.map((entry, idx) => {
-          const isActive = idx === combat.currentTurnIndex;
+        {combat.entries.map(entry => {
+          const isActive = entry === current;
           const entryChar = entry.characterId ? characters.find(c => c.id === entry.characterId) : undefined;
           const entryAvatar = entryChar?.avatarId ? avatars.find(a => a.id === entryChar.avatarId) : undefined;
           return (
-            <div key={entry.id} className={`${styles.entryRow} ${isActive ? styles.entryActive : ''}`}>
-              <span className={styles.entryIni}>{entry.initiative}</span>
-              <CharacterPortrait
-                name={entry.name}
-                avatarDataUrl={entryAvatar?.dataUrl}
-                size="sm"
-              />
+            <button
+              type="button"
+              key={entry.id}
+              className={`${styles.entryRow} ${isActive ? styles.entryActive : ''}`}
+              onClick={() => setMenuEntryId(entry.id)}
+              title="Iniciativa, posição, dano/cura ou remover"
+            >
+              <span className={styles.entryIni}>{entry.initiative ?? (combat.phase === 'rolling' ? '⏳' : '—')}</span>
+              <CharacterPortrait name={entry.name} avatarDataUrl={entryAvatar?.dataUrl} size="sm" />
               <div className={styles.entryInfo}>
                 <div className={styles.entryNameRow}>
                   <span className={styles.entryName}>{entry.name}</span>
                   {entry.isNPC && <span className={styles.npcBadge}>NPC</span>}
+                  {isDown(entry) && <span className={styles.npcBadge}>✕ caído</span>}
                   {isActive && <span className={styles.activeTick}>●</span>}
                 </div>
                 {entry.conditions.length > 0 && (
@@ -795,65 +606,11 @@ function InitiativeTracker({
                 <span className={styles.entryHpText}>{entry.hp}/{entry.hpMax}</span>
               </div>
               <span className={styles.entryAc}>CA {entry.ac}</span>
-
-              {inlineTarget === entry.id ? (
-                <div className={styles.inlineDmg}>
-                  <input
-                    className={styles.inlineDmgInput}
-                    type="number" min="1" value={inlineDmg}
-                    onChange={e => setInlineDmg(e.target.value)}
-                    autoFocus
-                    onKeyDown={e => { if (e.key === 'Escape') { setInlineTarget(null); setInlineDmg(''); } }}
-                  />
-                  <button className={`btn btn-sm ${styles.btnDmg}`} onClick={() => handleInlineDmgHeal(entry.id, true)}>D</button>
-                  <button className={`btn btn-sm ${styles.btnHeal}`} onClick={() => handleInlineDmgHeal(entry.id, false)}>C</button>
-                  <button className="btn btn-sm" onClick={() => { setInlineTarget(null); setInlineDmg(''); }}>✕</button>
-                </div>
-              ) : (
-                <button
-                  className={`btn btn-sm ${styles.entryHpBtn}`}
-                  onClick={() => { setInlineTarget(entry.id); setInlineDmg(''); }}
-                  title="Aplicar dano ou cura"
-                >±</button>
-              )}
-            </div>
+            </button>
           );
         })}
       </div>
-
-      {/* Quick add NPC mid-combat */}
-      {showAddNpc ? (
-        <div className={styles.addNpcForm}>
-          <input className={styles.setupName} value={npcName} onChange={e => setNpcName(e.target.value)}
-            placeholder="Nome do NPC" autoFocus />
-          <input className={styles.setupNum} type="number" value={npcIni}
-            onChange={e => setNpcIni(e.target.value)} placeholder="Ini" />
-          <input className={styles.setupNum} type="number" value={npcHp}
-            onChange={e => setNpcHp(e.target.value)} placeholder="HP" />
-          <input className={styles.setupNum} type="number" value={npcAc}
-            onChange={e => setNpcAc(e.target.value)} placeholder="CA" />
-          <button className="btn btn-sm btn-primary" onClick={() => {
-            if (!npcName.trim()) return;
-            const entries = [...combat.entries, {
-              id: 'npc_' + Date.now().toString(36),
-              name: npcName.trim(),
-              initiative: parseInt(npcIni, 10) || 0,
-              hp: parseInt(npcHp, 10) || 10,
-              hpMax: parseInt(npcHp, 10) || 10,
-              ac: parseInt(npcAc, 10) || 10,
-              isNPC: true,
-              conditions: [],
-            }].sort((a, b) => b.initiative - a.initiative);
-            startCombat(entries);
-            setNpcName(''); setNpcHp('10'); setNpcAc('10'); setNpcIni('');
-            setShowAddNpc(false);
-          }}>Add</button>
-          <button className="btn btn-sm" onClick={() => setShowAddNpc(false)}>✕</button>
-        </div>
-      ) : (
-        <button className="btn btn-sm" style={{ alignSelf: 'flex-start', marginTop: '0.5rem' }}
-          onClick={() => setShowAddNpc(true)}>+ NPC</button>
-      )}
+      {menuEntryId && <EntryMenu entryId={menuEntryId} onClose={() => setMenuEntryId(null)} />}
     </div>
   );
 }
@@ -862,6 +619,7 @@ function InitiativeTracker({
 
 function ConnectionBar({
   onClose, showAudio, onToggleAudio, showBattle, onToggleBattle, showBestiary, onToggleBestiary,
+  showNotebooks, onToggleNotebooks, showChanges, onToggleChanges,
 }: {
   onClose: () => void;
   showAudio: boolean;
@@ -870,6 +628,10 @@ function ConnectionBar({
   onToggleBattle: () => void;
   showBestiary: boolean;
   onToggleBestiary: () => void;
+  showNotebooks: boolean;
+  onToggleNotebooks: () => void;
+  showChanges: boolean;
+  onToggleChanges: () => void;
 }) {
   const { session, activeSessionName } = useSessionStore();
   const [qrUrl, setQrUrl] = useState('');
@@ -928,6 +690,20 @@ function ConnectionBar({
       >
         📖
       </button>
+      <button
+        className={`btn btn-sm ${showNotebooks ? styles.btnAudioActive : ''}`}
+        onClick={onToggleNotebooks}
+        title="Cadernos dos jogadores"
+      >
+        📝
+      </button>
+      <button
+        className={`btn btn-sm ${showChanges ? styles.btnAudioActive : ''}`}
+        onClick={onToggleChanges}
+        title="Alterações dos jogadores"
+      >
+        📋
+      </button>
       <button className="btn btn-sm btn-danger" onClick={onClose}>Encerrar Sessão</button>
 
       {showQr && (
@@ -956,6 +732,8 @@ export function MasterDashboard({ onClose }: { onClose: () => void }) {
   // Abre direto no grid quando já há um mapa ativo (ex: veio de "Enviar ao Grid" no Mapa do Mundo)
   const [showBattle, setShowBattle] = useState(() => session.activeBattleMapId !== null);
   const [showBestiary, setShowBestiary] = useState(false);
+  const [showNotebooks, setShowNotebooks] = useState(false);
+  const [showChanges, setShowChanges] = useState(false);
   // Snapshot da iniciativa no início do combate (host-local, nunca sincronizado) —
   // usado só pelo CombatReport para calcular dano sofrido/causado ao encerrar
   const combatStartRef = useRef<InitiativeEntry[]>([]);
@@ -967,23 +745,26 @@ export function MasterDashboard({ onClose }: { onClose: () => void }) {
     loadAvatars().then(setAvatars).catch(console.warn);
   }, [activeWorldId]);
 
-  function handleEndCombat() {
-    const updates = session.combat.entries
-      .filter(entry => entry.characterId)
-      .map(entry => {
-        const char = characters.find(c => c.id === entry.characterId);
-        if (!char) return null;
-        return {
-          ...char,
-          hpCurrent: Math.max(0, Math.min(entry.hpMax, entry.hp)),
-          conditions: entry.conditions as Condition5e[],
-          updatedAt: new Date().toISOString(),
-        };
-      })
-      .filter((char): char is Character => Boolean(char));
+  // Qualquer gravação de ficha (editor do PC, jogador, mesa) troca a cópia deste painel
+  useEffect(() => onCharacterSaved(char => {
+    setCharacters(prev => prev.map(c => c.id === char.id ? char : c));
+  }), []);
 
-    setCharacters(prev => prev.map(char => updates.find(u => u.id === char.id) ?? char));
-    Promise.all(updates.map(upsertCharacterDB)).catch(console.warn);
+  // Lê, mescla e grava na fila: a cópia deste painel pode estar atrás de uma edição do jogador
+  function savePatch(characterId: string, patch: Partial<Character>) {
+    patchCharacterDB(characterId, c => ({ ...c, ...patch, updatedAt: new Date().toISOString() }))
+      .then(saved => { if (saved) emitCharacterSaved(saved, 'live'); })
+      .catch(console.warn);
+  }
+
+  function handleEndCombat() {
+    for (const entry of session.combat.entries) {
+      if (!entry.characterId) continue;
+      savePatch(entry.characterId, {
+        hpCurrent: Math.max(0, Math.min(entry.hpMax, entry.hp)),
+        conditions: entry.conditions as Condition5e[],
+      });
+    }
 
     setReport({
       finalEntries: session.combat.entries,
@@ -996,15 +777,8 @@ export function MasterDashboard({ onClose }: { onClose: () => void }) {
 
   // Mantém a ficha no SQLite em dia a cada edição de HP/condição, não só ao fim do combate
   function persistCharacterPatch(characterId: string, patch: Partial<Character>) {
-    setCharacters(prev => {
-      const idx = prev.findIndex(c => c.id === characterId);
-      if (idx === -1) return prev;
-      const updated = { ...prev[idx], ...patch, updatedAt: new Date().toISOString() };
-      upsertCharacterDB(updated).catch(console.warn);
-      const next = [...prev];
-      next[idx] = updated;
-      return next;
-    });
+    setCharacters(prev => prev.map(c => c.id === characterId ? { ...c, ...patch } : c));
+    savePatch(characterId, patch);
   }
 
   return (
@@ -1014,20 +788,31 @@ export function MasterDashboard({ onClose }: { onClose: () => void }) {
         showAudio={showAudio}
         onToggleAudio={() => setShowAudio(s => !s)}
         showBattle={showBattle}
-        onToggleBattle={() => { setShowBattle(s => !s); setShowBestiary(false); }}
+        onToggleBattle={() => { setShowBattle(s => !s); setShowBestiary(false); setShowNotebooks(false); setShowChanges(false); }}
         showBestiary={showBestiary}
-        onToggleBestiary={() => { setShowBestiary(s => !s); setShowBattle(false); }}
+        onToggleBestiary={() => { setShowBestiary(s => !s); setShowBattle(false); setShowNotebooks(false); setShowChanges(false); }}
+        showNotebooks={showNotebooks}
+        onToggleNotebooks={() => { setShowNotebooks(s => !s); setShowBattle(false); setShowBestiary(false); setShowChanges(false); }}
+        showChanges={showChanges}
+        onToggleChanges={() => { setShowChanges(s => !s); setShowBattle(false); setShowBestiary(false); setShowNotebooks(false); }}
       />
       {showAudio && <AudioMixer />}
-      {showBestiary ? (
+      {showChanges && activeWorldId ? (
+        <ChangesPanel worldId={activeWorldId} />
+      ) : showNotebooks ? (
+        <NotebooksPanel characters={characters} />
+      ) : showBestiary ? (
         <Bestiary />
       ) : showBattle ? (
-        <BattleMapView />
+        <BattleMapView onEndCombat={handleEndCombat} onCombatStarted={entries => { combatStartRef.current = entries; }} />
       ) : (
+        <>
+        <CombatStrip />
         <div className={styles.panels}>
           <div className={styles.peersPanel}>
             <PeersPanel characters={characters} avatars={avatars} onPersistCharacterUpdate={persistCharacterPatch} />
             <NpcSection />
+            <PinsSection characters={characters} />
           </div>
           <InitiativeTracker
             characters={characters}
@@ -1037,6 +822,7 @@ export function MasterDashboard({ onClose }: { onClose: () => void }) {
           />
           <LogPanel />
         </div>
+        </>
       )}
       {report && <CombatReport report={report} onClose={() => setReport(null)} />}
     </div>

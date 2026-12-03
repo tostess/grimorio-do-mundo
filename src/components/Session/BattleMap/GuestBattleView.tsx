@@ -7,9 +7,23 @@ import { getMapImageUrl } from '../../../utils/mapStorage';
 import { useBattleStage, GridShape, FogShapes, BattleTokenNode, MarkerNode, FrozenBattlePreview, clampCell } from './BattleCanvas';
 import { cellCenter, pointToCell, cellDistance } from '../../../utils/gridMath';
 import { DiceToolbar } from './DiceToolbar';
+import { DicePanel } from '../SessionGuestShell/DicePanel';
+import { CombatStrip } from '../Combat/CombatStrip';
 import styles from './BattleMap.module.css';
 
+// O painel de dados vive aqui, fora do conteúdo: se o mestre ativar um mapa com o painel aberto,
+// o conteúdo troca de ramo (sem mapa → com mapa) mas o painel continua montado e mantém a seleção
 export function GuestBattleView() {
+  const [diceOpen, setDiceOpen] = useState(false);
+  return (
+    <>
+      <GuestBattleContent onOpenDice={() => setDiceOpen(true)} />
+      {diceOpen && <DicePanel onClose={() => setDiceOpen(false)} />}
+    </>
+  );
+}
+
+function GuestBattleContent({ onOpenDice }: { onOpenDice: () => void }) {
   const { session, moveBattleToken } = useSessionStore();
   const record = session.battleMaps[0] ?? null;
   const map = record?.map ?? null;
@@ -49,7 +63,6 @@ export function GuestBattleView() {
     setMeasurement({ x1: a.x, y1: a.y, x2: b.x, y2: b.y,
       feet: cellDistance(map.gridType, origin, end) * map.feetPerCell });
   }
-
 
   // ── Cross-fade ao navegar entre mapas (Fase 13) — mesmo padrão do BattleMapView ──
   const prevSnapshotRef = useRef<{ id: string; record: typeof record; imageEl: HTMLImageElement | null } | null>(null);
@@ -102,9 +115,11 @@ export function GuestBattleView() {
   if (!record || !map) {
     return (
       <div className={styles.emptyState} style={{ height: '100%', minHeight: 300 }}>
+        <CombatStrip />
         <span className={styles.emptyIcon}>⚔️</span>
         <span>O mestre ainda não ativou um grid de batalha.</span>
         <DiceToolbar />
+        <button className="btn btn-sm" onClick={onOpenDice} title="Rolar dados" aria-label="Rolar dados">🎲 Mais</button>
       </div>
     );
   }
@@ -137,6 +152,7 @@ export function GuestBattleView() {
           <span className={styles.transferHint}>🔒 Aguardando o mestre liberar seu token</span>
         )}
         <DiceToolbar />
+        <button className="btn btn-sm" onClick={onOpenDice} title="Painel de dados (vantagem, vários dados)" aria-label="Painel de dados">🎲 Mais</button>
         <button
           className={`btn btn-sm ${styles.measureButton} ${measureMode ? styles.btnActive : ''}`}
           onClick={() => {
@@ -148,7 +164,17 @@ export function GuestBattleView() {
           aria-label="Régua de medição"
           aria-pressed={measureMode}
         >📏</button>
-        <button className="btn btn-sm" onClick={stage.fitToScreen} title="Ajustar à tela">🔍</button>
+        {myTokens[0] && (
+          <button
+            className="btn btn-sm"
+            onClick={() => stage.centerOn(cellCenter(map.gridType, map.cellSize, myTokens[0].x, myTokens[0].y))}
+            title="Centralizar no meu token"
+            aria-label="Centralizar no meu token"
+          >
+            🎯
+          </button>
+        )}
+        <button className="btn btn-sm" onClick={stage.fitToScreen} title="Ajustar à tela" aria-label="Ajustar à tela">🔍</button>
       </div>
 
       {/* Cadeia de ancestrais do mapa ativo (Fase 13) — só o mestre navega; aqui é somente leitura */}
@@ -168,6 +194,7 @@ export function GuestBattleView() {
         role="img"
         aria-label={`Mapa de batalha ${map.name}, ${otherTokens.length + myTokens.length} token(s) visíveis`}
       >
+        <CombatStrip overlay />
         {/* Canvas Konva não expõe nós DOM — lista textual equivalente para leitores de tela */}
         {(otherTokens.length > 0 || myTokens.length > 0) && (
           <ul className="sr-only">

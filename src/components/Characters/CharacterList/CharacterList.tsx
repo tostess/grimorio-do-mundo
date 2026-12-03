@@ -3,15 +3,18 @@ import { useWorldStore } from '../../../store/worldContext';
 import {
   loadCharactersDB,
   upsertCharacterDB,
+  patchCharacterDB,
   deleteCharacterDB,
 } from '../../../utils/storageDB';
-import { createDefaultCharacter, abilityMod, type Character } from '../../../types/character';
+import { createNewCharacter, abilityMod, type Character } from '../../../types/character';
 import { loadAvatars, type AvatarEntry } from '../../../utils/avatarStorage';
+import { emitCharacterSaved, onCharacterSaved } from '../../../utils/characterEvents';
+import { ContentLibrary } from '../ContentLibrary/ContentLibrary';
 import { AvatarGallery } from '../AvatarGallery/AvatarGallery';
 import { CharacterSheet } from '../CharacterSheet/CharacterSheet';
 import styles from './CharacterList.module.css';
 
-type SubView = 'chars' | 'avatars';
+type SubView = 'chars' | 'avatars' | 'library';
 
 export function CharacterList() {
   const { activeWorldId } = useWorldStore();
@@ -38,14 +41,24 @@ export function CharacterList() {
     if (subView === 'chars') loadAvatars().then(setAvatars);
   }, [subView]);
 
+  // Ficha gravada pela mesa (jogador ou PV/condições): troca na lista e no editor aberto.
+  // As próprias ('master') não: chegam depois da gravação e desfariam a última tecla.
+  useEffect(() => onCharacterSaved((char, source) => {
+    if (source === 'master') return;
+    setCharacters(prev => prev.map(c => c.id === char.id ? char : c));
+  }), []);
+
   const handleChange = useCallback((updated: Character) => {
     setCharacters(prev => prev.map(c => c.id === updated.id ? updated : c));
-    upsertCharacterDB(updated).catch(console.error);
+    // Pela fila de patches: fica na ordem das gravações vindas do jogador (SHEET_UPDATE)
+    patchCharacterDB(updated.id, () => updated)
+      .then(saved => { if (saved) emitCharacterSaved(saved, 'master'); })
+      .catch(console.error);
   }, []);
 
   async function handleCreate() {
     if (!activeWorldId) return;
-    const char = createDefaultCharacter(activeWorldId);
+    const char = createNewCharacter(activeWorldId);
     await upsertCharacterDB(char);
     setCharacters(prev => [...prev, char]);
     setSelectedId(char.id);
@@ -88,11 +101,19 @@ export function CharacterList() {
           >
             🖼️ Avatares
           </button>
+          <button
+            className={`${styles.subTab} ${subView === 'library' ? styles.active : ''}`}
+            onClick={() => setSubView('library')}
+          >
+            📚 Biblioteca
+          </button>
         </nav>
       </div>
 
       <div className={styles.body}>
         {subView === 'avatars' && <AvatarGallery />}
+
+        {subView === 'library' && <ContentLibrary />}
 
         {subView === 'chars' && (
           <div className={styles.charList}>

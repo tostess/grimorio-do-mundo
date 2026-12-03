@@ -57,6 +57,10 @@ export interface Attack {
   damageType: string;
   range: string;
   notes: string;
+  // 'item:<id do inventário>' = gerado pela calculadora a partir de uma arma equipada
+  source?: string;
+  // Dano com as duas mãos (arma versátil), só em ataques automáticos
+  versatileDamage?: string;
 }
 
 // ── Spells ────────────────────────────────────────────────────────────────────
@@ -66,6 +70,8 @@ export const SPELL_SCHOOLS = [
   'Evocação', 'Ilusão', 'Necromancia', 'Transmutação',
 ] as const;
 
+export type SpellAttack = 'none' | 'melee' | 'ranged';
+
 export interface Spell {
   id: string;
   name: string;
@@ -73,12 +79,58 @@ export interface Spell {
   school: string;
   castingTime: string;
   range: string;
-  components: string;
+  target: string;
+  components: string;   // "V, S, M"
+  material: string;
   duration: string;
   concentration: boolean;
   ritual: boolean;
   prepared: boolean;
+  attack: SpellAttack;
+  damage: string;
+  damageType: string;
+  // Somado por círculo acima do nível da magia (dano, ou cura se não houver dano); ex. "1d6", "5"
+  higherLevelDice: string;
+  // Truque: dados ×2/×3/×4 nos níveis 5/11/17
+  cantripScaling: boolean;
+  save: Ability5e | '';
+  saveEffect: string;
+  healing: string;
+  addModifier: boolean;
   description: string;
+  higherLevels: string;
+  classes: string[];
+  srdIndex?: string;
+}
+
+export function createBlankSpell(): Spell {
+  return {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    name: 'Nova Magia', level: 1, school: 'Evocação',
+    castingTime: '1 ação', range: '', target: '',
+    components: 'V, S', material: '',
+    duration: 'Instantânea', concentration: false, ritual: false, prepared: true,
+    attack: 'none', damage: '', damageType: '',
+    higherLevelDice: '', cantripScaling: false,
+    save: '', saveEffect: '',
+    healing: '', addModifier: false,
+    description: '', higherLevels: '',
+    classes: [],
+  };
+}
+
+// ── Features (características, talentos) ──────────────────────────────────────
+
+export const FEATURE_SOURCES = ['Classe', 'Subclasse', 'Raça', 'Talento', 'Antecedente', 'Outro'] as const;
+export type FeatureSource = typeof FEATURE_SOURCES[number];
+
+export interface Feature {
+  id: string;
+  name: string;
+  source: FeatureSource;
+  description: string;
+  // Presente = gerada pela calculadora (classe, raça, antecedente, talento); trocada a cada recálculo
+  autoId?: string;
 }
 
 // ── Conditions (15 SRD) ───────────────────────────────────────────────────────
@@ -131,6 +183,9 @@ export interface ClassResource {
   current: number;
   max: number;
   rechargeOn: 'short' | 'long' | 'dawn' | 'other';
+  description: string;
+  // Presente = recurso automático da classe (ex. 'rage', 'ki'); o máximo vem da calculadora
+  autoId?: string;
 }
 
 // ── Spell Slots ───────────────────────────────────────────────────────────────
@@ -158,12 +213,75 @@ export function defaultSavingThrows(): Record<Ability5e, boolean> {
   return { str: false, dex: false, con: false, int: false, wis: false, cha: false };
 }
 
+// ── Build (escolhas), inventário e ajustes manuais ────────────────────────────
+
+export type AsiChoice =
+  | { kind: 'asi'; bonuses: Partial<Record<Ability5e, number>> }
+  | { kind: 'feat'; featId: string };
+
+export interface CharacterBuild {
+  classId: string | null;
+  subclassId: string | null;
+  raceId: string | null;
+  subraceId: string | null;
+  backgroundId: string | null;
+  // Valores antes de bônus raciais e de aumento de atributo
+  baseAbilities: CharacterAbilities;
+  // Chave = nível (texto) em que o aumento foi escolhido
+  asi: Record<string, AsiChoice>;
+  // Talentos ganhos fora de aumento de atributo
+  featIds: string[];
+  // featureId → ids das opções escolhidas (Estilo de Luta, Especialização…)
+  featureChoices: Record<string, string[]>;
+  classSkills: Skill5e[];
+  // Meio-elfo: os dois atributos que ganham +1 à escolha
+  raceAbilityChoices: Ability5e[];
+  // Proficiências que a calculadora marcou (as outras são manuais e nunca são desmarcadas por ela)
+  autoProfs: { saves: Ability5e[]; skills: Skill5e[]; expertise: Skill5e[] };
+}
+
+export interface InventoryItem {
+  id: string;
+  // null = item livre (fora do catálogo)
+  itemId: string | null;
+  name: string;
+  qty: number;
+  equipped: boolean;
+  attuned: boolean;
+  notes: string;
+}
+
+export interface Coins { pc: number; pp: number; pe: number; po: number; pl: number }
+
+// 'hpMax' | 'armorClass' | 'initiative' | 'speed' | 'proficiencyBonus' | 'spellSaveDC' |
+// 'spellAttackBonus' | `slot:${1-9}` | `ability:${Ability5e}` | `resource:${autoId}` |
+// `attack:${invId}:bonus` | `attack:${invId}:damage`
+export type OverrideKey = string;
+
+// O valor ajustado fica no próprio campo; autoAck = valor automático que o usuário já viu.
+export interface Override { autoAck: number | string }
+
+export function defaultCoins(): Coins {
+  return { pc: 0, pp: 0, pe: 0, po: 0, pl: 0 };
+}
+
+export function defaultBuild(): CharacterBuild {
+  return {
+    classId: null, subclassId: null, raceId: null, subraceId: null, backgroundId: null,
+    baseAbilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
+    asi: {}, featIds: [], featureChoices: {}, classSkills: [],
+    raceAbilityChoices: [], autoProfs: { saves: [], skills: [], expertise: [] },
+  };
+}
+
 // ── Character ─────────────────────────────────────────────────────────────────
 
 export interface Character {
   id: string;
   worldId: string;
   playerName: string;
+  // 4 dígitos; com PIN o personagem aparece na lista de entrada da sessão. Nunca enviado a guests.
+  pin?: string;
   avatarId?: string;
   // Basic
   name: string;
@@ -200,6 +318,12 @@ export interface Character {
   spells: Spell[];
   // Class resources
   classResources: ClassResource[];
+  features: Feature[];
+  // Escolhas (null = ficha livre, sem calculadora), inventário e ajustes manuais
+  build: CharacterBuild | null;
+  inventory: InventoryItem[];
+  coins: Coins;
+  overrides: Record<OverrideKey, Override>;
   // Notes
   personality: string;
   ideals: string;
@@ -247,6 +371,11 @@ export function createDefaultCharacter(worldId: string): Character {
     spellSlots: defaultSpellSlots(),
     spells: [],
     classResources: [],
+    features: [],
+    build: null,
+    inventory: [],
+    coins: defaultCoins(),
+    overrides: {},
     personality: '',
     ideals: '',
     bonds: '',
@@ -257,6 +386,12 @@ export function createDefaultCharacter(worldId: string): Character {
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
+}
+
+// Personagem criado agora: já nasce com escolhas vazias (calculadora ligada). createDefaultCharacter
+// continua com build null porque também serve de molde para fichas antigas (normalizeCharacter).
+export function createNewCharacter(worldId: string): Character {
+  return { ...createDefaultCharacter(worldId), build: defaultBuild() };
 }
 
 // ── Derived helpers ───────────────────────────────────────────────────────────

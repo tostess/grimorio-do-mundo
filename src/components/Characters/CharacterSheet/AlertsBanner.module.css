@@ -1,0 +1,63 @@
+.banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.5rem 1.25rem;
+  background: rgba(139, 42, 42, 0.18);
+  border-bottom: 1px solid var(--red);
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
+.text { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+
+.link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--gold-light);
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
+
+.reviewBtn,
+.recalcBtn,
+.keepBtn {
+  min-height: 36px;
+  padding: 0.3rem 0.8rem;
+  border-radius: 6px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.85rem;
+}
+
+.reviewBtn { background: none; border: 1px solid var(--red-light); color: var(--red-light); }
+.reviewBtn:hover { background: var(--red); color: #fff; }
+
+.choice {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.6rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.choiceLabel { color: var(--gold-light); }
+.choiceValues { color: var(--text-muted); font-size: 0.9rem; }
+.choiceValues strong { color: var(--text); }
+.choiceButtons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+.recalcBtn { background: var(--accent); border: none; color: #fff; }
+.recalcBtn:hover { background: var(--accent-light); }
+.keepBtn { background: none; border: 1px solid var(--border-gold); color: var(--gold); }
+.keepBtn:hover { background: var(--gold-dark); color: var(--bg); }
+
+@media (max-width: 767px) {
+  .banner { padding: 0.5rem 0.75rem; }
+  .link { display: inline-flex; align-items: center; min-height: 44px; }
+  .reviewBtn, .recalcBtn, .keepBtn { min-height: 44px; }
+}

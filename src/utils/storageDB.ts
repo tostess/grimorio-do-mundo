@@ -1,6 +1,9 @@
 import type { AppState, WorldMeta, Checkpoint } from '../types';
 import type { Character } from '../types/character';
-import type { SessionRecord, PersistedSessionData } from '../types/session';
+import type { SheetChange, SheetChangeEntry } from '../rules/sheetDiff';
+import { normalizeCharacter } from '../session/normalizeCharacter';
+import { createSerialQueue } from '../session/join';
+import type { SessionRecord, PersistedSessionData, NotebookEntry } from '../types/session';
 import { dbRun, dbQuery, dbExec, persistDB } from './db';
 import { migrateState, migrateLegacyIfNeeded, loadWorlds, loadActiveWorldId, loadWorldState, loadCheckpoints } from './storage';
 import { createDefaultState } from '../data/defaultState';
@@ -35,6 +38,9 @@ export async function deleteWorldFromDB(id: string): Promise<void> {
   await dbRun('DELETE FROM world_states WHERE world_id = ?', [id]);
   await dbRun('DELETE FROM checkpoints WHERE world_id = ?', [id]);
   await dbRun('DELETE FROM sessions WHERE world_id = ?', [id]);
+  await dbRun('DELETE FROM notebooks WHERE world_id = ?', [id]);
+  await dbRun('DELETE FROM sheet_changes WHERE world_id = ?', [id]);
+  await dbRun('DELETE FROM custom_content WHERE world_id = ?', [id]);
 }
 
 // ── Active world ──────────────────────────────────────────────────────────────
@@ -200,7 +206,15 @@ export async function loadCharactersDB(worldId: string): Promise<Character[]> {
     'SELECT data_json FROM characters WHERE world_id = ? ORDER BY rowid',
     [worldId],
   );
-  return rows.map(r => JSON.parse(r.data_json as string) as Character);
+  const characters: Character[] = [];
+  for (const r of rows) {
+    try {
+      characters.push(normalizeCharacter(JSON.parse(r.data_json as string)));
+    } catch (err) {
+      console.warn('Ficha ilegível ignorada:', err);
+    }
+  }
+  return characters;
 }
 
 export async function upsertCharacterDB(char: Character): Promise<void> {
@@ -210,6 +224,31 @@ export async function upsertCharacterDB(char: Character): Promise<void> {
     [char.id, char.worldId, char.playerName, JSON.stringify(char)],
   );
   persistDB().catch(console.warn);
+}
+
+export async function loadCharacterDB(id: string): Promise<Character | null> {
+  const rows = await dbQuery<{ data_json: string }>('SELECT data_json FROM characters WHERE id = ?', [id]);
+  if (!rows.length) return null;
+  try {
+    return normalizeCharacter(JSON.parse(rows[0].data_json as string));
+  } catch (err) {
+    console.warn('Ficha ilegível:', err);
+    return null;
+  }
+}
+
+// Ler, mesclar e gravar sem intercalar: dois patches da mesma ficha nunca leem a mesma versão
+const patchQueue = createSerialQueue();
+
+export function patchCharacterDB(id: string, fn: (c: Character) => Character | null): Promise<Character | null> {
+  return patchQueue(async () => {
+    const current = await loadCharacterDB(id);
+    if (!current) return null;
+    const next = fn(current);
+    if (!next) return null;
+    await upsertCharacterDB(next);
+    return next;
+  });
 }
 
 export async function deleteCharacterDB(id: string): Promise<void> {
@@ -257,4 +296,86 @@ export async function upsertSessionDB(record: SessionRecord): Promise<void> {
 export async function deleteSessionDB(id: string): Promise<void> {
   await dbRun('DELETE FROM sessions WHERE id = ?', [id]);
   persistDB().catch(console.warn);
+}
+
+// ── Cadernos dos jogadores (Fase 15) ──────────────────────────────────────────
+
+export async function loadNotebooksDB(worldId: string): Promise<NotebookEntry[]> {
+  const rows = await dbQuery<{ character_id: string; text: string; updated_at: string }>(
+    'SELECT character_id, text, updated_at FROM notebooks WHERE world_id = ?',
+    [worldId],
+  );
+  return rows.map(r => ({
+    worldId,
+    characterId: r.character_id as string,
+    text: r.text as string,
+    updatedAt: r.updated_at as string,
+  }));
+}
+
+export async function upsertNotebookDB(entry: NotebookEntry): Promise<void> {
+  await dbRun(
+    `INSERT OR REPLACE INTO notebooks (world_id, character_id, text, updated_at) VALUES (?, ?, ?, ?)`,
+    [entry.worldId, entry.characterId, entry.text, entry.updatedAt],
+  );
+  persistDB().catch(console.warn);
+}
+
+// ── Registro de alterações das fichas (só o mestre vê) ────────────────────────
+
+const MAX_CHANGE_ENTRIES_PER_CHARACTER = 200;
+
+interface SheetChangeData { characterName: string; changes: SheetChange[]; undone: string[] }
+
+export async function addSheetChangeEntryDB(worldId: string, entry: SheetChangeEntry): Promise<void> {
+  const data: SheetChangeData = { characterName: entry.characterName, changes: entry.changes, undone: entry.undone ?? [] };
+  await dbRun(
+    'INSERT OR REPLACE INTO sheet_changes (id, world_id, character_id, ts, data_json) VALUES (?, ?, ?, ?, ?)',
+    [entry.id, worldId, entry.characterId, entry.ts, JSON.stringify(data)],
+  );
+  // Só as mais novas de cada personagem
+  await dbRun(
+    `DELETE FROM sheet_changes WHERE world_id = ? AND character_id = ? AND id NOT IN (
+       SELECT id FROM sheet_changes WHERE world_id = ? AND character_id = ? ORDER BY ts DESC, id DESC LIMIT ${MAX_CHANGE_ENTRIES_PER_CHARACTER}
+     )`,
+    [worldId, entry.characterId, worldId, entry.characterId],
+  );
+  persistDB().catch(console.warn);
+}
+
+// Da mais nova para a mais antiga
+export async function loadSheetChangesDB(worldId: string): Promise<SheetChangeEntry[]> {
+  const rows = await dbQuery<{ id: string; character_id: string; ts: string; data_json: string }>(
+    'SELECT id, character_id, ts, data_json FROM sheet_changes WHERE world_id = ? ORDER BY ts DESC, id DESC',
+    [worldId],
+  );
+  return rows.flatMap(r => {
+    try {
+      const data = JSON.parse(r.data_json as string) as SheetChangeData;
+      return [{
+        id: r.id as string,
+        characterId: r.character_id as string,
+        characterName: data.characterName,
+        ts: r.ts as string,
+        changes: data.changes,
+        undone: data.undone ?? [],
+      }];
+    } catch {
+      return [];
+    }
+  });
+}
+
+// Marca a linha como desfeita (a flag fica no data_json da entrada)
+export async function markSheetChangeUndoneDB(entryId: string, changeId: string): Promise<void> {
+  const rows = await dbQuery<{ data_json: string }>('SELECT data_json FROM sheet_changes WHERE id = ?', [entryId]);
+  if (!rows.length) return;
+  try {
+    const data = JSON.parse(rows[0].data_json as string) as SheetChangeData;
+    if (!(data.undone ?? []).includes(changeId)) data.undone = [...(data.undone ?? []), changeId];
+    await dbRun('UPDATE sheet_changes SET data_json = ? WHERE id = ?', [JSON.stringify(data), entryId]);
+    persistDB().catch(console.warn);
+  } catch (err) {
+    console.warn('Registro de alterações ilegível:', err);
+  }
 }

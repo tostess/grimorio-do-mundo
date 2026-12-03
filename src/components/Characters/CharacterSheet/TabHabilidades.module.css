@@ -1,0 +1,51 @@
+.autoCard { border-left: 3px solid var(--gold-dark); }
+
+.name {
+  flex: 2;
+  min-width: 120px;
+  color: var(--text);
+  font-size: 0.95rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.origin,
+.custom {
+  flex-shrink: 0;
+  font-size: 0.7rem;
+  border-radius: 10px;
+  padding: 1px 8px;
+}
+
+.origin { color: var(--gold); border: 1px solid var(--border-gold); }
+.custom { color: var(--accent-lighter, #c9a8e8); border: 1px solid var(--accent-light); }
+
+.optionBtn {
+  min-height: 34px;
+  padding: 0.2rem 0.7rem;
+  background: none;
+  border: 1px solid var(--gold-dark);
+  color: var(--gold);
+  border-radius: 6px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.8rem;
+}
+
+.optionBtn:hover { background: var(--gold-dark); color: var(--bg); }
+
+.description {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+
+.maxField { width: 6rem; }
+
+@media (max-width: 767px) {
+  .name { min-width: 0; flex: 1 1 100%; }
+  .optionBtn, .stepBtn { min-height: 44px; min-width: 44px; font-size: 16px; }
+  .maxField { width: 7.5rem; }
+}

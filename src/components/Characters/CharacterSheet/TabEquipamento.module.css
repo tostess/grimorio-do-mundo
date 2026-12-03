@@ -1,0 +1,147 @@
+.warnings {
+  list-style: none;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  border: 1px solid var(--gold-dark);
+  border-radius: 6px;
+  background: rgba(201, 168, 76, 0.08);
+  color: var(--gold-light);
+  font-size: 0.85rem;
+}
+
+.header { flex-wrap: wrap; gap: 0.5rem; }
+
+.actions { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+
+.actionBtn { min-height: 34px; }
+
+.unavailable {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--red);
+  border-radius: 6px;
+  color: #e8a0a0;
+  font-size: 0.85rem;
+}
+
+.list { display: flex; flex-direction: column; gap: 0.5rem; }
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 0.5rem 0.6rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.cardEquipped { border-left: 3px solid var(--gold); }
+
+.top { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+
+.name {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-size: 0.95rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.nameInput,
+.notes,
+.qty input,
+.coin input {
+  min-width: 0;
+  box-sizing: border-box;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 0.3rem 0.5rem;
+  font-family: inherit;
+  font-size: 0.9rem;
+}
+
+.nameInput { flex: 1; }
+.notes { width: 100%; }
+
+.nameInput:focus,
+.notes:focus,
+.qty input:focus,
+.coin input:focus { outline: none; border-color: var(--gold-dark); }
+
+.custom {
+  margin-left: 0.4rem;
+  font-size: 0.68rem;
+  color: var(--accent-lighter, #c9a8e8);
+  border: 1px solid var(--accent-light);
+  border-radius: 10px;
+  padding: 0 6px;
+  vertical-align: middle;
+}
+
+.meta { font-size: 0.78rem; color: var(--text-muted); overflow-wrap: anywhere; }
+
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+
+.qty, .coin {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.qty input { width: 5.5rem; }
+
+.toggle {
+  min-height: 34px;
+  padding: 0.2rem 0.7rem;
+  background: none;
+  border: 1px solid var(--border-gold);
+  color: var(--gold);
+  border-radius: 6px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.8rem;
+}
+
+.toggle:hover { background: var(--bg-hover); }
+.toggleOn { background: var(--gold-dark); border-color: var(--gold); color: var(--bg); }
+.toggleOn:hover { background: var(--gold); }
+
+.deleteBtn { flex-shrink: 0; }
+
+.description {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+
+.totals { margin: 0; font-size: 0.85rem; color: var(--text-muted); }
+.totals strong { color: var(--text); }
+
+.coins {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.coin { flex-direction: column; align-items: stretch; }
+.coin input { width: 100%; }
+
+@media (max-width: 767px) {
+  .nameInput, .notes, .qty input, .coin input { font-size: 16px; min-height: 44px; }
+  .toggle, .actionBtn, .deleteBtn { min-height: 44px; min-width: 44px; font-size: 16px; }
+  .coins { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

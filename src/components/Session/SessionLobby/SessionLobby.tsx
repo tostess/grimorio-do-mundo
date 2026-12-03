@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import { useSessionStore } from '../../../store/sessionContext';
 import { useWorldStore } from '../../../store/worldContext';
 import { parseJoinCode } from '../../../net/qr';
+import { loadCredentials } from '../../../session/guestCredentials';
+import { guestStorage } from '../../../session/playerDevice';
 import type { SessionRecord } from '../../../types/session';
 import { loadSessionsDB, deleteSessionDB } from '../../../utils/storageDB';
 import { MasterDashboard } from '../MasterDashboard/MasterDashboard';
@@ -19,22 +21,18 @@ function HostView() {
 function JoinForm() {
   const { joinSession } = useSessionStore();
   const [code, setCode] = useState('');
-  const [name, setName] = useState('');
   const [joining, setJoining] = useState(false);
 
-  // Pre-fill code from URL; auto-reconnect if sessionStorage has saved name from previous session
+  // Link com ?join=: entra direto. Com credenciais salvas para o mesmo host (F5 no meio da sessão),
+  // volta ao mesmo personagem sem mostrar a lista
   useEffect(() => {
     const urlCode = parseJoinCode();
     if (!urlCode) return;
-    setCode(urlCode.toLowerCase());
-    const savedName = sessionStorage.getItem('grimorio_join_name');
-    const savedHost = sessionStorage.getItem('grimorio_join_host');
-    if (savedName && savedHost === urlCode.toLowerCase()) {
-      // Page was refreshed mid-session — reconnect automatically
-      setName(savedName);
-      setJoining(true);
-      joinSession(urlCode.toLowerCase(), savedName);
-    }
+    const host = urlCode.toLowerCase();
+    setCode(host);
+    setJoining(true);
+    const saved = loadCredentials(guestStorage());
+    joinSession(host, saved?.hostId === host ? { characterId: saved.characterId, pin: saved.pin } : undefined);
   // Run once on mount only
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -42,10 +40,9 @@ function JoinForm() {
   function handleJoin(e: React.FormEvent) {
     e.preventDefault();
     const trimCode = code.trim().toLowerCase();
-    const trimName = name.trim();
-    if (!trimCode || !trimName) return;
+    if (!trimCode) return;
     setJoining(true);
-    joinSession(trimCode, trimName);
+    joinSession(trimCode);
   }
 
   return (
@@ -56,17 +53,6 @@ function JoinForm() {
       </p>
       <form onSubmit={handleJoin} className={styles.form}>
         <label className={styles.label}>
-          Seu nome
-          <input
-            className={styles.input}
-            value={name}
-            onChange={e => setName(e.target.value)}
-            placeholder="Nome do jogador"
-            maxLength={30}
-            required
-          />
-        </label>
-        <label className={styles.label}>
           Código da sessão
           <input
             className={styles.input}
@@ -75,9 +61,11 @@ function JoinForm() {
             placeholder="abc123"
             maxLength={6}
             pattern="[a-z0-9]{1,6}"
+            autoCapitalize="none"
+            autoCorrect="off"
           />
         </label>
-        <button className="btn btn-primary" type="submit" disabled={joining || !code.trim() || !name.trim()}>
+        <button className="btn btn-primary" type="submit" disabled={joining || !code.trim()}>
           {joining ? 'Conectando...' : 'Entrar na Sessão'}
         </button>
       </form>
@@ -136,7 +124,6 @@ function OfflineView() {
                   <span className={styles.sessionCardMeta}>
                     {new Date(record.updatedAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
                     {' · '}{record.data.battleMaps.length} grid{record.data.battleMaps.length !== 1 ? 's' : ''}
-                    {' · '}{Object.keys(record.data.assignmentsByPlayer).length} ficha{Object.keys(record.data.assignmentsByPlayer).length !== 1 ? 's' : ''} vinculada{Object.keys(record.data.assignmentsByPlayer).length !== 1 ? 's' : ''}
                     {' · '}código {record.code.toUpperCase()}
                   </span>
                 </div>

@@ -193,3 +193,8 @@ export function useWorldStore(): WorldContextType {
   if (!ctx) throw new Error('useWorldStore must be used within WorldProvider');
   return ctx;
 }
+
+// Para quem também roda no celular do jogador, onde não há WorldProvider
+export function useOptionalWorldStore(): WorldContextType | null {
+  return useContext(WorldContext);
+}

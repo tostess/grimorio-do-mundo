@@ -8,7 +8,15 @@ import { cellCenter, pointToCell, gridDims, hexCornerPoints } from '../../../uti
 // ── Pan/zoom imperativo (mesmo padrão do WorldMap: Stage nunca controlado por props) ──
 
 export function useBattleStage(mapW: number, mapH: number) {
-  const wrapperRef = useRef<HTMLDivElement>(null);
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  // Ref de callback: a área do canvas pode surgir depois da montagem (ex.: jogador já na aba Mapa
+  // quando o mestre cria o mapa) — o ResizeObserver precisa começar nesse momento, não na montagem
+  const [wrapperEl, setWrapperEl] = useState<HTMLDivElement | null>(null);
+  const setWrapper = useCallback((el: HTMLDivElement | null) => {
+    wrapperRef.current = el;
+    setWrapperEl(el);
+  }, []);
+  const fitRef = useRef<() => void>(() => {});
   const stageRef = useRef<Konva.Stage>(null);
   const posRef = useRef({ x: 0, y: 0 });
   const scaleRef = useRef(1);
@@ -19,13 +27,21 @@ export function useBattleStage(mapW: number, mapH: number) {
   const [stageScale, setStageScale] = useState(1);
 
   useEffect(() => {
-    const el = wrapperRef.current;
+    const el = wrapperEl;
     if (!el) return;
-    const ro = new ResizeObserver(() => setCanvasSize({ w: el.clientWidth, h: el.clientHeight }));
+    let measuredOnce = false;
+    const measure = () => {
+      const size = { w: el.clientWidth, h: el.clientHeight };
+      if (size.w === 0 || size.h === 0) return; // aba escondida: mantém o último tamanho
+      canvasSizeRef.current = size;
+      setCanvasSize(size);
+      if (!measuredOnce) { measuredOnce = true; fitRef.current(); }
+    };
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
-    setCanvasSize({ w: el.clientWidth, h: el.clientHeight });
+    measure();
     return () => ro.disconnect();
-  }, []);
+  }, [wrapperEl]);
 
   const applyTransform = useCallback((pos: { x: number; y: number }, scale: number) => {
     posRef.current = pos;
@@ -45,6 +61,7 @@ export function useBattleStage(mapW: number, mapH: number) {
     applyTransform({ x: (cs.w - mapW * s) / 2, y: (cs.h - mapH * s) / 2 }, s);
   }, [mapW, mapH, applyTransform]);
 
+  fitRef.current = fitToScreen;
   useEffect(() => {
     fitToScreen();
   }, [fitToScreen]);
@@ -99,6 +116,13 @@ export function useBattleStage(mapW: number, mapH: number) {
     pinchRef.current = null;
   }, []);
 
+  // Centraliza um ponto do mapa mantendo o zoom atual (ex.: "🎯 meu token" no celular)
+  const centerOn = useCallback((pt: { x: number; y: number }) => {
+    const cs = canvasSizeRef.current;
+    const s = scaleRef.current;
+    applyTransform({ x: cs.w / 2 - pt.x * s, y: cs.h / 2 - pt.y * s }, s);
+  }, [applyTransform]);
+
   const toImageCoords = useCallback((canvasPt: { x: number; y: number }) => ({
     x: (canvasPt.x - posRef.current.x) / scaleRef.current,
     y: (canvasPt.y - posRef.current.y) / scaleRef.current,
@@ -112,8 +136,8 @@ export function useBattleStage(mapW: number, mapH: number) {
   }, []);
 
   return {
-    wrapperRef, stageRef, canvasSize, stageScale,
-    fitToScreen, handleWheel, handleTouchMove, handleTouchEnd, handleStageDragEnd, toImageCoords,
+    wrapperRef: setWrapper, stageRef, canvasSize, stageScale,
+    fitToScreen, centerOn, handleWheel, handleTouchMove, handleTouchEnd, handleStageDragEnd, toImageCoords,
   };
 }
 
@@ -220,6 +244,8 @@ export function BattleTokenNode({
   const r = map.cellSize * 0.4 * token.size;
   const fs = Math.max(8, map.cellSize * 0.3 * token.size);
   const labelFs = Math.max(7, Math.min(12 / stageScale, map.cellSize * 0.24));
+  // Área de toque de no mínimo ~32px na tela, mesmo com o mapa afastado (no "caber na tela" o token fica minúsculo)
+  const hitR = Math.max(r, 16 / stageScale);
 
   const [avatarImg, setAvatarImg] = useState<HTMLImageElement | null>(null);
   useEffect(() => {
@@ -244,6 +270,7 @@ export function BattleTokenNode({
         onMoved?.(cell.col, cell.row);
       }}
     >
+      <Circle radius={hitR} fill="#000" opacity={0} />
       {isActiveTurn && (
         <Circle
           radius={r * 1.35}

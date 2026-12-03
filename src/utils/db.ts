@@ -101,6 +101,28 @@ async function _boot(): Promise<void> {
       data_json TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_sessions_world ON sessions (world_id, updated_at DESC);
+    CREATE TABLE IF NOT EXISTS notebooks (
+      world_id TEXT NOT NULL,
+      character_id TEXT NOT NULL,
+      text TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (world_id, character_id)
+    );
+    CREATE TABLE IF NOT EXISTS custom_content (
+      id TEXT PRIMARY KEY,
+      world_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      data_json TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_custom_content_world ON custom_content (world_id);
+    CREATE TABLE IF NOT EXISTS sheet_changes (
+      id TEXT PRIMARY KEY,
+      world_id TEXT NOT NULL,
+      character_id TEXT NOT NULL,
+      ts TEXT NOT NULL,
+      data_json TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sheet_changes_char ON sheet_changes (world_id, character_id);
   `);
 }
 
