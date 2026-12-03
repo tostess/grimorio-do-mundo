@@ -12,6 +12,7 @@ import type { MapToken } from '../../../types/map';
 import { PinsSection } from './PinsSection';
 import { NotebooksPanel } from './NotebooksPanel';
 import { ChangesPanel } from './ChangesPanel';
+import { MapChat } from './MapChat';
 import { TOKEN_COLORS, tokenInitials } from '../../../types/map';
 import { gridDims } from '../../../utils/gridMath';
 import { AudioMixer } from '../AudioMixer/AudioMixer';
@@ -763,7 +764,10 @@ export function MasterDashboard({ onClose }: { onClose: () => void }) {
       ) : showBestiary ? (
         <Bestiary />
       ) : showBattle ? (
-        <BattleMapView onEndCombat={handleEndCombat} onCombatStarted={entries => { combatStartRef.current = entries; }} />
+        <div className={styles.mapLayout}>
+          <BattleMapView onEndCombat={handleEndCombat} onCombatStarted={entries => { combatStartRef.current = entries; }} />
+          <MapChat />
+        </div>
       ) : (
         <>
         <CombatStrip />

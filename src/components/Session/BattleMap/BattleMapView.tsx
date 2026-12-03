@@ -205,7 +205,7 @@ function TokenPanel({
       y: cell.row,
       size: 1,
       isNPC: false,
-      locked: true,
+      locked: false,
       avatarDataUrl: assigned?.avatarDataUrl ?? null,
     };
     setBattleTokens(map.id, [...tokens, token]);

@@ -826,3 +826,16 @@
   font-size: 0.85rem;
 }
 .pinCode { font-family: monospace; color: var(--gold-light); letter-spacing: 0.25em; font-size: 0.95rem; }
+
+/* Mapa + chat da mesa lado a lado */
+.mapLayout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  gap: 0.5rem;
+}
+
+.mapLayout > :first-child {
+  flex: 1;
+  min-width: 0;
+}

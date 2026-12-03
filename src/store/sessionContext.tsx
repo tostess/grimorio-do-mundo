@@ -208,7 +208,7 @@ function normalizeBattleMaps(records: BattleMapRecord[]): BattleMapRecord[] {
     },
     tokens: r.tokens.map(t => ({
       ...t,
-      locked: t.locked ?? Boolean(t.peerId),
+      locked: t.locked ?? false,
       avatarDataUrl: t.avatarDataUrl ?? null,
     })),
   }));
