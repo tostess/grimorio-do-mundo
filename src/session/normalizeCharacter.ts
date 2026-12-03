@@ -83,6 +83,14 @@ function normalizeBuild(raw: unknown): Rec | null {
     skills: Array.isArray(auto.skills) ? auto.skills : [],
     expertise: Array.isArray(auto.expertise) ? auto.expertise : [],
   };
+  if (isRecord(raw.legacyProfs)) {
+    const legacy = raw.legacyProfs;
+    build.legacyProfs = {
+      saves: Array.isArray(legacy.saves) ? legacy.saves : [],
+      skills: Array.isArray(legacy.skills) ? legacy.skills : [],
+      expertise: Array.isArray(legacy.expertise) ? legacy.expertise : [],
+    };
+  } else delete build.legacyProfs;
   return build;
 }
 

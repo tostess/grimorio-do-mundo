@@ -20,7 +20,7 @@ export type SessionMessage =
   | { type: 'MY_SHEET'; sheet: PlayerSheet; version: number; avatarOmitted?: boolean; reason?: 'refused' }
   // Biblioteca de conteúdo próprio do mestre (host → todos os guests): ao entrar e a cada mudança.
   // O guest valida (parseContentLibrary) e mantém a anterior se vier malformada
-  | { type: 'CONTENT_LIBRARY'; data: ContentData }
+  | { type: 'CONTENT_LIBRARY'; data: ContentData | null }
   // Edição da ficha pelo dono (jogador → host); o host aplica a política do cadeado
   | { type: 'SHEET_UPDATE'; sheet: PlayerSheet; baseVersion: number; rev: number }
   | { type: 'SHEET_SAVED'; rev: number; version: number }

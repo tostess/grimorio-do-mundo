@@ -102,7 +102,7 @@ type SessionAction =
   | { type: 'SET_NOTEBOOK_LOCAL'; local: NotebookLocal | null }
   | { type: 'SET_SHEET_SYNC'; mySheet: PlayerSheet | null; notice: string | null }
   | { type: 'SET_MY_SHEET_UNLOCKED'; unlocked: boolean }
-  | { type: 'SET_CUSTOM_CONTENT'; data: ContentData }
+  | { type: 'SET_CUSTOM_CONTENT'; data: ContentData | null }
   | { type: 'SET_SHEET_UNLOCKED'; characterId: string; unlocked: boolean }
   | { type: 'SET_MY_PEER_ID'; peerId: string }
   | { type: 'SET_PEERS'; peers: PeerInfo[] }
@@ -1006,13 +1006,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
               })
               .catch(console.warn);
           }
-          // A biblioteca vai ANTES da ficha: o canal é ordenado, então o jogador nunca recebe a ficha
-          // sem ela (conteúdo parcial faria o applyBuild descartar itens/habilidades próprios).
-          // Se a leitura falhar, vai vazia — melhor que deixar o jogador sem conteúdo nenhum.
+          // Só uma leitura bem-sucedida libera o cálculo. A ficha ainda pode ser vista se a biblioteca falhar.
           void (worldId ? getCustomLibrary(worldId) : Promise.resolve(emptyContent()))
             .catch((err: unknown) => {
-              console.warn('Biblioteca de conteúdo não carregou; enviando vazia:', err);
-              return emptyContent();
+              console.warn('Biblioteca de conteúdo não carregou:', err);
+              return null;
             })
             .then(data => {
               hostRef.current?.sendTo(peerId, { type: 'CONTENT_LIBRARY', data });
@@ -1195,6 +1193,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           // Com o jogador ainda digitando, o timer do editMySheet manda o resto
           if (!sheetTimerRef.current) sendPendingSheet();
         } else if (msg.type === 'CONTENT_LIBRARY') {
+          if (msg.data === null) {
+            dispatch({ type: 'SET_CUSTOM_CONTENT', data: null });
+            return;
+          }
           // Malformada: fica a biblioteca anterior (nada de aplicar pela metade)
           const data = parseContentLibrary(msg.data);
           if (data) dispatch({ type: 'SET_CUSTOM_CONTENT', data });

@@ -6,6 +6,15 @@ import { setOverride, recalc } from '../../src/rules/overrides.ts';
 import { createBlankSpell, createDefaultCharacter, type Character } from '../../src/types/character.ts';
 import { abilities, fixtureContent, inv, makeChar } from './fixtures.ts';
 
+test('desfazer a ativação detecta uma edição posterior de PV máximo', () => {
+  const content = fixtureContent();
+  const before = createDefaultCharacter('test');
+  const after = applyBuild({ ...before, build: makeChar({ classId: 'fighter' }).build }, content);
+  const activation = diffSheets(before, after, content).find(change => change.path === 'build:activate')!;
+  assert.equal(revertChange(after, activation).conflict, false);
+  assert.equal(revertChange({ ...after, hpMax: after.hpMax + 5 }, activation).conflict, true);
+});
+
 const content = fixtureContent();
 
 function free(extra: Partial<Character> = {}): Character {

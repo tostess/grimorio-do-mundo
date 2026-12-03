@@ -44,6 +44,14 @@ export function migrateToBuild(char: Character, content: Content): Character {
   };
   const withBuild: Character = { ...char, build };
   const derived = computeDerived(withBuild, content);
+  const legacyProfs = {
+    saves: derived.savingThrows.filter(ab => !char.savingThrows[ab]),
+    skills: derived.skillProfs.filter(skill => !char.skills[skill]?.proficient),
+    expertise: derived.expertise.filter(skill => !char.skills[skill]?.expertise),
+  };
+  if (legacyProfs.saves.length || legacyProfs.skills.length || legacyProfs.expertise.length) {
+    build.legacyProfs = legacyProfs;
+  }
 
   // Recurso manual com o nome de um automático passa a ser ele (mantém id, atual e máximo)
   const claimed = new Set<string>();

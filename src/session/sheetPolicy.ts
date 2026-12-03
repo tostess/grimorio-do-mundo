@@ -206,6 +206,11 @@ const BUILD_RULES: Record<string, FieldRule> = {
     skills: strictList(SKILL_IDS.length, skillId),
     expertise: strictList(SKILL_IDS.length, skillId),
   })),
+  legacyProfs: record({
+    saves: strictList(ABILITIES.length, abilityId),
+    skills: strictList(SKILL_IDS.length, skillId),
+    expertise: strictList(SKILL_IDS.length, skillId),
+  }),
 };
 
 const INVENTORY_RULES: Record<string, FieldRule> = {

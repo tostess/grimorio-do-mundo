@@ -7,6 +7,7 @@ import {
 } from '../../../utils/storageDB';
 import { emitCharacterSaved } from '../../../utils/characterEvents';
 import { onSheetChange } from '../../../utils/sheetChangeEvents';
+import { sameJson } from '../../../session/sameJson';
 import styles from './ChangesPanel.module.css';
 
 const CONFLICT_QUESTION = 'Este campo mudou depois. Desfazer mesmo assim?';
@@ -67,10 +68,12 @@ export function ChangesPanel({ worldId }: { worldId: string }) {
       const content = await loadMasterContent(worldId);
       // Sem o livro a calculadora não roda: desfazer nível/escolhas/itens deixaria os números velhos
       if (!content && current.build && needsContent(change.path)) { setError(CONTENT_UNAVAILABLE); return; }
-      if (revertChange(current, change).conflict && !window.confirm(CONFLICT_QUESTION)) return;
+      const conflictConfirmed = revertChange(current, change).conflict;
+      if (conflictConfirmed && !window.confirm(CONFLICT_QUESTION)) return;
       // Lê de novo dentro da fila: o jogador pode ter gravado enquanto o aviso estava aberto
       const saved = await patchCharacterDB(entry.characterId, stored => {
-        const { result } = revertChange(stored, change);
+        const { result, conflict } = revertChange(stored, change);
+        if (conflict && (!conflictConfirmed || !sameJson(stored, current))) return null;
         const next = content && result.build ? applyBuild(result, content) : result;
         return { ...next, updatedAt: new Date().toISOString() };
       });

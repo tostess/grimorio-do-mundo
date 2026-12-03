@@ -8,6 +8,16 @@ import { createDefaultCharacter } from '../../src/types/character.ts';
 import type { Character } from '../../src/types/character.ts';
 import { fixtureContent } from './fixtures.ts';
 
+test('conversão e recálculo preservam salvaguardas e perícias declaradas na ficha antiga', () => {
+  const content = fixtureContent();
+  const legacy = { ...createDefaultCharacter('test'), class: 'Guerreiro', background: 'Acólito' };
+  const migrated = migrateToBuild(legacy, content);
+  for (const sheet of [migrated, applyBuild(migrated, content)]) {
+    assert.deepEqual(sheet.savingThrows, legacy.savingThrows);
+    assert.deepEqual(sheet.skills, legacy.skills);
+  }
+});
+
 const content = fixtureContent();
 
 function oldPaladin(): Character {
