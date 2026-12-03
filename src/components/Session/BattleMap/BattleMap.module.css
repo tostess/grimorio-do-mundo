@@ -54,6 +54,11 @@
   border-right: 1px solid var(--border);
 }
 
+.measureButton {
+  min-width: 44px;
+  min-height: 44px;
+}
+
 .btnActive {
   background: var(--gold-dark) !important;
   color: #fff !important;
