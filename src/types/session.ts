@@ -55,10 +55,17 @@ export interface AssignedCharacter {
   classResources: Array<{ id: string; name: string; current: number; max: number; rechargeOn: string }>;
 }
 
+export type CombatPhase = 'idle' | 'advantage' | 'rolling' | 'running';
+export type AdvantageSide = 'players' | 'enemies';
+
 export interface InitiativeEntry {
   id: string;
   name: string;
-  initiative: number;
+  // null = ainda não rolou (fase rolling) ou entrou atrasado
+  initiative: number | null;
+  initBonus: number;
+  // NPC: cor do retrato de iniciais
+  color?: string;
   hp: number;
   hpMax: number;
   ac: number;
@@ -70,6 +77,8 @@ export interface InitiativeEntry {
 
 export interface CombatState {
   active: boolean;
+  phase: CombatPhase;
+  advantageSide: AdvantageSide | null;
   round: number;
   currentTurnIndex: number;
   entries: InitiativeEntry[];
@@ -185,7 +194,7 @@ export const INITIAL_SESSION_STATE: SessionState = {
   sheetUnlocked: {},
   peers: [],
   assignedCharacters: {},
-  combat: { active: false, round: 0, currentTurnIndex: 0, entries: [] },
+  combat: { active: false, phase: 'idle', advantageSide: null, round: 0, currentTurnIndex: 0, entries: [] },
   audioState: { active: {} },
   battleMaps: [],
   activeBattleMapId: null,
