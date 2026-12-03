@@ -489,6 +489,11 @@
 }
 
 .entryRow {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
   display: flex;
   align-items: center;
   gap: 0.5rem;

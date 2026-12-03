@@ -3,7 +3,7 @@ import { useSessionStore } from '../../../store/sessionContext';
 import { GuestBattleView } from '../BattleMap/GuestBattleView';
 import { PlayerSheetView } from './PlayerSheetView';
 import { NotebookPanel } from './NotebookPanel';
-import { PeersList, InitiativeList, LogFeed, RollsFeed, ChatPanel } from './tablePanels';
+import { PeersList, LogFeed, RollsFeed, ChatPanel } from './tablePanels';
 import { initials, AudioUnlockBanner, useConfirmLeave } from './parts';
 import styles from './MobileShell.module.css';
 
@@ -24,7 +24,6 @@ export function MobileShell({ wakeLock }: { wakeLock: { supported: boolean; enab
   const handleLeave = useConfirmLeave();
   const [tab, setTab] = useState<Tab>('map');
   const [chatView, setChatView] = useState<ChatView>('chat');
-  const [iniOpen, setIniOpen] = useState(false);
   const { combat, myCharacter } = session;
 
   // Não lidas: mensagens de chat dos outros desde a última vez que o jogador olhou o chat
@@ -38,10 +37,6 @@ export function MobileShell({ wakeLock }: { wakeLock: { supported: boolean; enab
   const entry = myCharacter ? combat.entries.find(e => e.characterId === myCharacter.id) : undefined;
   const hp = entry?.hp ?? myCharacter?.hpCurrent;
   const hpMax = entry?.hpMax ?? myCharacter?.hpMax;
-  const current = combat.active ? combat.entries[combat.currentTurnIndex] : undefined;
-  const next = combat.active && combat.entries.length > 1
-    ? combat.entries[(combat.currentTurnIndex + 1) % combat.entries.length]
-    : undefined;
 
   return (
     <div className={styles.root}>
@@ -92,14 +87,6 @@ export function MobileShell({ wakeLock }: { wakeLock: { supported: boolean; enab
 
       <main className={styles.main}>
         <section className={`${styles.pane} ${styles.mapPane}`} hidden={tab !== 'map'} aria-label="Mapa">
-          {combat.active && current && (
-            <button className={styles.turnStrip} onClick={() => setIniOpen(o => !o)} aria-expanded={iniOpen}>
-              <span>Round {combat.round} · Turno: <strong>{current.name}</strong></span>
-              {next && <span className={styles.turnNext}>Próximo: {next.name}</span>}
-              <span aria-hidden>{iniOpen ? '▲' : '▼'}</span>
-            </button>
-          )}
-          {combat.active && iniOpen && <div className={styles.iniDrawer}><InitiativeList /></div>}
           <GuestBattleView />
         </section>
 

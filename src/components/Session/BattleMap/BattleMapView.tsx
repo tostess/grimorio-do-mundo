@@ -8,6 +8,10 @@ import { cellCenter, pointToCell, cellDistance, gridDims } from '../../../utils/
 import { addMapImageDB, getMapImageDB, getMapImageUrl, readFileAsArrayBuffer, getImageDimensions } from '../../../utils/mapStorage';
 import { useBattleStage, GridShape, FogShapes, BattleTokenNode, MarkerNode, FrozenBattlePreview, clampCell } from './BattleCanvas';
 import { MarkerModal } from './MarkerModal';
+import { CombatStrip } from '../Combat/CombatStrip';
+import { CombatControls } from '../Combat/CombatControls';
+import { EntryMenu } from '../Combat/EntryMenu';
+import type { InitiativeEntry } from '../../../types/session';
 import styles from './BattleMap.module.css';
 
 type BattleTool = 'pan' | 'measure' | 'reveal' | 'hide' | 'marker';
@@ -358,7 +362,11 @@ function ConfigPanel({
 
 // ── Vista principal do mestre ─────────────────────────────────────────────────
 
-export function BattleMapView() {
+export function BattleMapView({ onEndCombat, onCombatStarted }: {
+  onEndCombat: () => void;
+  onCombatStarted?: (entries: InitiativeEntry[]) => void;
+}) {
+  const [menuEntryId, setMenuEntryId] = useState<string | null>(null);
   const {
     session, mapTransferProgress,
     activateBattleMap, updateBattleMap, moveBattleToken, setFogCells, pushBattleMapImage,
@@ -556,6 +564,7 @@ export function BattleMapView() {
     <div className={styles.root}>
       <div className={styles.toolbar}>
         <span className={styles.title}>🗺️ Mapa</span>
+        <CombatControls onEndCombat={onEndCombat} onStarted={onCombatStarted} />
 
         <select
           className={styles.mapSelect}
@@ -645,6 +654,8 @@ export function BattleMapView() {
           ? `Mapa de batalha ${map.name}, ${(record?.tokens ?? []).length} token(s) no grid`
           : 'Nenhum mapa de batalha ativo'}
       >
+        <CombatStrip overlay onEntryClick={setMenuEntryId} />
+        {menuEntryId && <EntryMenu entryId={menuEntryId} onClose={() => setMenuEntryId(null)} />}
         {/* Canvas Konva não expõe nós DOM — lista textual equivalente para leitores de tela */}
         {map && (record?.tokens.length ?? 0) > 0 && (
           <ul className="sr-only">

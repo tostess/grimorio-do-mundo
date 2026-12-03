@@ -5,6 +5,7 @@ import { getMapImageUrl } from '../../../utils/mapStorage';
 import { useBattleStage, GridShape, FogShapes, BattleTokenNode, MarkerNode, FrozenBattlePreview } from './BattleCanvas';
 import { cellCenter } from '../../../utils/gridMath';
 import { DicePanel } from '../SessionGuestShell/DicePanel';
+import { CombatStrip } from '../Combat/CombatStrip';
 import styles from './BattleMap.module.css';
 
 // O painel de dados vive aqui, fora do conteúdo: se o mestre ativar um mapa com o painel aberto,
@@ -83,6 +84,7 @@ function GuestBattleContent({ onOpenDice }: { onOpenDice: () => void }) {
   if (!record || !map) {
     return (
       <div className={styles.emptyState} style={{ height: '100%', minHeight: 300 }}>
+        <CombatStrip />
         <span className={styles.emptyIcon}>⚔️</span>
         <span>O mestre ainda não ativou um grid de batalha.</span>
         <button className="btn btn-sm" onClick={onOpenDice} title="Rolar dados" aria-label="Rolar dados">🎲</button>
@@ -148,6 +150,7 @@ function GuestBattleContent({ onOpenDice }: { onOpenDice: () => void }) {
         role="img"
         aria-label={`Mapa de batalha ${map.name}, ${otherTokens.length + myTokens.length} token(s) visíveis`}
       >
+        <CombatStrip overlay />
         {/* Canvas Konva não expõe nós DOM — lista textual equivalente para leitores de tela */}
         {(otherTokens.length > 0 || myTokens.length > 0) && (
           <ul className="sr-only">
