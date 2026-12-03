@@ -387,7 +387,7 @@ export function computeDerived(char: Character, content: Content): Derived {
 
   // Inventário equipado
   const equipped = char.inventory
-    .filter(entry => entry.equipped)
+    .filter(entry => entry.equipped && entry.qty > 0)
     .map(entry => ({ entry, item: getItem(content, entry.itemId) }))
     .filter((x): x is { entry: typeof x.entry; item: ContentItem } => x.item !== undefined);
   const armor = equipped.find(x => x.item.armor && x.item.armor.group !== 'shield')?.item.armor;
@@ -585,24 +585,31 @@ export function applyBuild(char: Character, content: Content): Character {
   const prevSaves: unknown[] = Array.isArray(prevAuto.saves) ? prevAuto.saves : [];
   const prevSkills: unknown[] = Array.isArray(prevAuto.skills) ? prevAuto.skills : [];
   const prevExpertise: unknown[] = Array.isArray(prevAuto.expertise) ? prevAuto.expertise : [];
+  const legacy = build.legacyProfs;
+  const skippedSaves = d.savingThrows.filter(ab => legacy?.saves.includes(ab));
+  const skippedSkills = d.skillProfs.filter(skill => legacy?.skills.includes(skill));
+  const skippedExpertise = d.expertise.filter(skill => legacy?.expertise.includes(skill));
+  const grantedSaves = d.savingThrows.filter(ab => !skippedSaves.includes(ab));
+  const grantedSkills = d.skillProfs.filter(skill => !skippedSkills.includes(skill));
+  const grantedExpertise = d.expertise.filter(skill => !skippedExpertise.includes(skill));
   const saves = { ...char.savingThrows };
-  for (const ab of ABILITIES) if (prevSaves.includes(ab) && !d.savingThrows.includes(ab)) saves[ab] = false;
-  const autoSaves = d.savingThrows.filter(ab => prevSaves.includes(ab) || !char.savingThrows[ab]);
-  for (const ab of d.savingThrows) saves[ab] = true;
+  for (const ab of ABILITIES) if (prevSaves.includes(ab) && !grantedSaves.includes(ab)) saves[ab] = false;
+  const autoSaves = grantedSaves.filter(ab => prevSaves.includes(ab) || !char.savingThrows[ab]);
+  for (const ab of grantedSaves) saves[ab] = true;
   out.savingThrows = saves;
   const skills = { ...char.skills };
   for (const s of Object.keys(skills) as Skill5e[]) {
-    if (prevSkills.includes(s) && !d.skillProfs.includes(s)) skills[s] = { proficient: false, expertise: false };
+    if (prevSkills.includes(s) && !grantedSkills.includes(s)) skills[s] = { proficient: false, expertise: false };
   }
-  const autoSkills = d.skillProfs.filter(s => prevSkills.includes(s) || !char.skills[s]?.proficient);
-  for (const s of d.skillProfs) skills[s] = { ...skills[s], proficient: true };
+  const autoSkills = grantedSkills.filter(s => prevSkills.includes(s) || !char.skills[s]?.proficient);
+  for (const s of grantedSkills) skills[s] = { ...skills[s], proficient: true };
   // Especialização: só em perícia proficiente; desfaz apenas a que o cálculo marcou
   for (const s of Object.keys(skills) as Skill5e[]) {
-    if (prevExpertise.includes(s) && !d.expertise.includes(s)) skills[s] = { ...skills[s], expertise: false };
+    if (prevExpertise.includes(s) && !grantedExpertise.includes(s)) skills[s] = { ...skills[s], expertise: false };
   }
-  const autoExpertise = d.expertise.filter(s => skills[s]?.proficient
+  const autoExpertise = grantedExpertise.filter(s => skills[s]?.proficient
     && (prevExpertise.includes(s) || !char.skills[s]?.expertise));
-  for (const s of d.expertise) if (skills[s]?.proficient) skills[s] = { ...skills[s], expertise: true };
+  for (const s of grantedExpertise) if (skills[s]?.proficient) skills[s] = { ...skills[s], expertise: true };
   out.skills = skills;
 
   // Nomes exibidos no resto do app
@@ -612,6 +619,7 @@ export function applyBuild(char: Character, content: Content): Character {
     classSkills: cls ? classSkillsFor(build, cls) : build.classSkills,
     autoProfs: { saves: autoSaves, skills: autoSkills, expertise: autoExpertise },
   };
+  if (legacy) out.build.legacyProfs = { saves: skippedSaves, skills: skippedSkills, expertise: skippedExpertise };
   if (cls) {
     out.class = displayName(char.class, cls.name);
     if (cls.spellcastingAbility) out.spellcastingAbility = cls.spellcastingAbility;

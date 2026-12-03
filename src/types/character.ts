@@ -238,6 +238,7 @@ export interface CharacterBuild {
   raceAbilityChoices: Ability5e[];
   // Proficiências que a calculadora marcou (as outras são manuais e nunca são desmarcadas por ela)
   autoProfs: { saves: Ability5e[]; skills: Skill5e[]; expertise: Skill5e[] };
+  legacyProfs?: CharacterBuild['autoProfs'];
 }
 
 export interface InventoryItem {

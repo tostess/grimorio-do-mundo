@@ -96,7 +96,12 @@ const COIN_KEYS = Object.keys(COIN_LABELS) as (keyof Coins)[];
 const CALCULATED_FIELDS = [
   'hpMax', 'armorClass', 'initiative', 'speed', 'proficiencyBonus', 'spellSaveDC', 'spellAttackBonus',
   'spellSlots', 'abilities', 'savingThrows', 'skills', 'attacks', 'features', 'classResources', 'build', 'overrides',
+  'class', 'subclass', 'race', 'background', 'spellcastingAbility',
 ] as const;
+
+function calculatedFields(char: Character): Rec {
+  return Object.fromEntries(CALCULATED_FIELDS.map(key => [key, char[key]]));
+}
 
 const SLOT_LEVELS: SpellSlotLevel[] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 
@@ -162,7 +167,7 @@ function accessorFor(path: string): Accessor | null {
   if (path === 'build:activate') {
     // before = tudo o que a calculadora escreve, da ficha de antes; PV atuais e condições não entram
     return {
-      get: c => c.build,
+      get: calculatedFields,
       set: (c, v) => {
         if (!isRec(v)) return c;
         const out: Rec = { ...c };
@@ -580,9 +585,7 @@ function diffBuild(before: Character, after: Character, content: Content | null,
   if (!bb && !ba) return;
   if (!bb) {
     if (ba) {
-      const snap: Rec = {};
-      for (const key of CALCULATED_FIELDS) snap[key] = (before as unknown as Rec)[key];
-      push('build:activate', 'Escolhas da ficha ativadas (calculadora)', snap, ba);
+      push('build:activate', 'Escolhas da ficha ativadas (calculadora)', calculatedFields(before), calculatedFields(after));
     }
     return;
   }

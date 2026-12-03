@@ -8,6 +8,16 @@ import { getItem } from '../../src/rules/content.ts';
 import { applyBuild } from '../../src/rules/engine.ts';
 import { abilities, fixtureContent, inv, makeChar } from './fixtures.ts';
 
+test('armas e escudos com quantidade zero não afetam a ficha', () => {
+  const content = fixtureContent();
+  const char = makeChar({ classId: 'fighter' }, {
+    inventory: [inv('s', 'shield', { equipped: true }), inv('w', 'longsword', { equipped: true })],
+  });
+  const depleted = applyBuild(decreaseQty(decreaseQty(char, 's'), 'w'), content);
+  assert.equal(depleted.armorClass, 10);
+  assert.equal(depleted.attacks.length, 0);
+});
+
 const content = fixtureContent();
 const item = (id: string) => getItem(content, id)!;
 

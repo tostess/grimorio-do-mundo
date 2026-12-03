@@ -112,7 +112,7 @@ export function equipmentWarnings(char: Character, content: Content | null): str
   if (!content) return [];
   const out: string[] = [];
   for (const entry of char.inventory) {
-    if (!entry.equipped) continue;
+    if (!entry.equipped || entry.qty <= 0) continue;
     const item = getItem(content, entry.itemId);
     const armor = item?.armor;
     if (!item || !armor) continue;
