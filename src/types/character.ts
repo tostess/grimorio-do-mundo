@@ -1,3 +1,5 @@
+import type { CharacterCreation } from '../domain/character-builder/contract.ts';
+
 // ── Ability Scores ────────────────────────────────────────────────────────────
 
 export type Ability5e = 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha';
@@ -325,6 +327,8 @@ export interface Character {
   inventory: InventoryItem[];
   coins: Coins;
   overrides: Record<OverrideKey, Override>;
+  // Criação guiada: reserva do mestre para o jogador criar no celular, ou recibo da conclusão
+  creation?: CharacterCreation;
   // Notes
   personality: string;
   ideals: string;

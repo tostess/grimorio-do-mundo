@@ -408,6 +408,9 @@ export function applyPlayerSheetUpdate(
   out.id = stored.id;
   out.worldId = stored.worldId;
   out.pin = stored.pin;
+  // Reserva/recibo da criação guiada: só o host muda (BUILDER_SUBMIT), nunca pela edição da ficha
+  if (stored.creation) out.creation = stored.creation;
+  else delete out.creation;
   out.notes = stored.notes;
   out.avatarId = stored.avatarId;
   out.createdAt = stored.createdAt;
