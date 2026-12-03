@@ -21,8 +21,10 @@ import { addMapImageDB, getMapImageDB } from '../utils/mapStorage';
 import {
   upsertSessionDB, loadCharactersDB, loadNotebooksDB, upsertNotebookDB, loadCharacterDB, patchCharacterDB,
   addSheetChangeEntryDB,
+  insertCharacterIfAbsentDB,
 } from '../utils/storageDB';
 import { emitSheetChange } from '../utils/sheetChangeEvents';
+import { persistDB } from '../utils/db';
 import { diffSheets, type SheetChangeEntry } from '../rules/sheetDiff';
 import { emitCharacterSaved, onCharacterSaved } from '../utils/characterEvents';
 import { onCustomContentChanged } from '../utils/customContentEvents';
@@ -36,6 +38,8 @@ import { buildRoster, decideJoin, createSerialQueue } from '../session/join';
 import { applyPlayerSheetUpdate, playerSheetDiffers } from '../session/sheetPolicy';
 import { applyBuild } from '../rules/engine';
 import { decideBuilderSubmit } from '../session/builderSubmit';
+import { createReservedCharacter } from '../domain/character-builder/reserve';
+import { decidePlayerCreation, loadPlayerCreation, savePlayerCreation, clearPlayerCreation, newPlayerCreationId } from '../session/playerCreation';
 import { loadMasterContent } from '../rules/masterContent';
 import { newSheetEpoch, sheetVersionOf, shouldSendAvatar } from '../session/sheetVersion';
 import {
@@ -467,6 +471,8 @@ interface SessionContextType {
   // auto: credenciais salvas (reconexão / F5) — entra direto sem mostrar a lista
   joinSession: (hostId: string, auto?: { characterId: string; pin: string }) => void;
   chooseCharacter: (characterId: string, pin: string) => void;
+  startPlayerCharacter: (pin: string) => void;
+  playerCreationError: string | null;
   closeSession: () => void;
   sendMessage: (msg: SessionMessage) => void;
   broadcastFromHost: (msg: SessionMessage, excludePeer?: string) => void;
@@ -588,6 +594,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const sheetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [sheetSaving, setSheetSaving] = useState(false);
   const [builderReply, setBuilderReply] = useState<BuilderReply | null>(null);
+  const [playerCreationError, setPlayerCreationError] = useState<string | null>(null);
   const setSheetSync = useCallback((next: SheetSync) => {
     sheetSyncRef.current = next;
     dispatch({ type: 'SET_SHEET_SYNC', mySheet: sheetDisplayed(next), notice: next.notice });
@@ -854,6 +861,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const d = decision as ReturnType<typeof decideBuilderSubmit> | null;
       if (!d) { reject('not_reserved', ['Ficha não encontrada no computador do mestre.']); return; }
       if (d.kind === 'rejected') { reject(d.reason, d.messages); return; }
+      // Inclusive no reenvio idempotente após falha de persistência: só confirma o recibo durável.
+      await persistDB(true);
       const char = saved ?? d.character;
       if (saved) {
         const versions = sheetVersionsRef.current;
@@ -1021,6 +1030,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         }
       },
       {
+        onBuilderStart: async (request, connectedCount) => {
+          if (!worldId) return { message: 'O mestre precisa abrir uma campanha para criar personagens.' };
+          const chars = await loadCharactersDB(worldId);
+          const decision = decidePlayerCreation(request, worldId, chars, connectedCount);
+          if (decision.kind === 'rejected') return { message: decision.message };
+          // Reenvio após perda da resposta/persistência: lê a mesma ficha, sem trocar seu PIN.
+          const existing = chars.find(c => c.id === decision.characterId);
+          const character = await insertCharacterIfAbsentDB(existing ?? {
+            ...createReservedCharacter(worldId, 'standard_array'),
+            id: decision.characterId, pin: decision.request.pin,
+          });
+          if (!existing) emitCharacterSaved(character, 'player');
+          return { characterId: character.id };
+        },
         onRosterRequest: async () => {
           if (!worldId) return [];
           const [chars, avatars] = await Promise.all([loadCharactersDB(worldId), loadAvatars()]);
@@ -1225,12 +1248,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       onRoster: roster => {
         if (guestRef.current !== thisGuest) return;
         dispatch({ type: 'SET_ROSTER', roster });
+        const pending = loadPlayerCreation(guestStorage(), hostId);
+        if (pending) guest.send({ type: 'BUILDER_START', ...pending });
       },
       onAccepted: snapshot => {
         const wasReconnecting = reconnectAttemptsRef.current > 0;
         reconnectAttemptsRef.current = 0;
         const choice = pendingChoiceRef.current;
         if (choice) saveCredentials(guestStorage(), { hostId, characterId: choice.characterId, pin: choice.pin });
+        clearPlayerCreation(guestStorage(), hostId);
+        setPlayerCreationError(null);
         pendingChoiceRef.current = null;
         dispatch({ type: 'APPLY_SNAPSHOT', snapshot });
         _addLog('system', 'Sistema', 'system', wasReconnecting ? 'Reconectado! Estado restaurado.' : 'Conectado à sessão do mestre.');
@@ -1252,6 +1279,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       onSync: snapshot => dispatch({ type: 'APPLY_SNAPSHOT', snapshot }),
       onMessage: msg => {
+        if (msg.type === 'BUILDER_STARTED' || msg.type === 'BUILDER_START_REJECTED') {
+          const pending = loadPlayerCreation(guestStorage(), hostId);
+          if (!pending || pending.requestId !== msg.requestId || guestRef.current !== thisGuest) return;
+          if (msg.type === 'BUILDER_START_REJECTED') {
+            setPlayerCreationError(msg.message);
+          } else {
+            pendingChoiceRef.current = { characterId: msg.characterId, pin: pending.pin, auto: false };
+            guest.requestJoin(msg.characterId, pending.pin);
+          }
+          return;
+        }
         if (msg.type === 'MY_SHEET') {
           let sheet: PlayerSheet;
           try {
@@ -1551,9 +1589,28 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [setNotebookLocal]);
 
   const chooseCharacter = useCallback((characterId: string, pin: string) => {
+    const hostId = sessionRef.current.hostPeerId;
+    if (hostId) clearPlayerCreation(guestStorage(), hostId);
+    setPlayerCreationError(null);
     pendingChoiceRef.current = { characterId, pin, auto: false };
     dispatch({ type: 'CLEAR_JOIN_ERROR' });
     guestRef.current?.requestJoin(characterId, pin);
+  }, []);
+
+  const startPlayerCharacter = useCallback((pin: string) => {
+    const cur = sessionRef.current;
+    if (cur.role !== 'guest' || !cur.hostPeerId || cur.connectionStatus !== 'choosing' || !guestRef.current) return;
+    try {
+      // Se o ACK se perdeu, retoma o mesmo pedido e o mesmo PIN, sem criar outra ficha.
+      const pending = loadPlayerCreation(guestStorage(), cur.hostPeerId)
+        ?? { requestId: newPlayerCreationId(), pin };
+      savePlayerCreation(guestStorage(), cur.hostPeerId, pending);
+      setPlayerCreationError(null);
+      dispatch({ type: 'CLEAR_JOIN_ERROR' });
+      guestRef.current.send({ type: 'BUILDER_START', ...pending });
+    } catch {
+      setPlayerCreationError('Não foi possível guardar a entrada neste aparelho. Confira o armazenamento do navegador e tente novamente.');
+    }
   }, []);
 
   const closeSession = useCallback(() => {
@@ -2136,6 +2193,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       openSession,
       joinSession,
       chooseCharacter,
+      startPlayerCharacter,
+      playerCreationError,
       closeSession,
       sendMessage,
       broadcastFromHost,

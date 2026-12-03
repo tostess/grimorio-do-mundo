@@ -240,6 +240,18 @@ export async function loadCharacterDB(id: string): Promise<Character | null> {
 // Ler, mesclar e gravar sem intercalar: dois patches da mesma ficha nunca leem a mesma versão
 const patchQueue = createSerialQueue();
 
+// Criação remota idempotente: nunca substitui uma ficha existente e só confirma após persistir.
+export function insertCharacterIfAbsentDB(char: Character): Promise<Character> {
+  return patchQueue(async () => {
+    await dbRun('INSERT OR IGNORE INTO characters (id, world_id, player_name, data_json) VALUES (?, ?, ?, ?)',
+      [char.id, char.worldId, char.playerName, JSON.stringify(char)]);
+    const stored = await loadCharacterDB(char.id);
+    if (!stored || stored.worldId !== char.worldId) throw new Error('Não foi possível preparar a ficha nesta campanha.');
+    await persistDB(true);
+    return stored;
+  });
+}
+
 export function patchCharacterDB(id: string, fn: (c: Character) => Character | null): Promise<Character | null> {
   return patchQueue(async () => {
     const current = await loadCharacterDB(id);

@@ -49,9 +49,10 @@ export function CharacterList() {
   // Ficha gravada pela mesa (jogador ou PV/condições): troca na lista e no editor aberto.
   // As próprias ('master') não: chegam depois da gravação e desfariam a última tecla.
   useEffect(() => onCharacterSaved((char, source) => {
-    if (source === 'master') return;
-    setCharacters(prev => prev.map(c => c.id === char.id ? char : c));
-  }), []);
+    if (source === 'master' || char.worldId !== activeWorldId) return;
+    setCharacters(prev => prev.some(c => c.id === char.id)
+      ? prev.map(c => c.id === char.id ? char : c) : [...prev, char]);
+  }), [activeWorldId]);
 
   const handleChange = useCallback((updated: Character) => {
     setCharacters(prev => prev.map(c => c.id === updated.id ? updated : c));

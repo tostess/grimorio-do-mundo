@@ -151,20 +151,28 @@ async function _idbLoad(): Promise<ArrayBuffer | null> {
   }
 }
 
-export async function persistDB(): Promise<void> {
-  if (!_vfs) return;
+export async function persistDB(throwOnFailure = false): Promise<void> {
+  if (!_vfs) {
+    if (throwOnFailure) throw new Error('Banco não inicializado.');
+    return;
+  }
   const file = _vfs.mapNameToFile.get(DB_FILENAME) as { data: ArrayBuffer } | undefined;
-  if (!file) return;
+  if (!file) {
+    if (throwOnFailure) throw new Error('Arquivo do banco indisponível.');
+    return;
+  }
   try {
     const idb = await _idbOpen();
     await new Promise<void>((resolve, reject) => {
       const tx = idb.transaction(IDB_STORE, 'readwrite');
       const req = tx.objectStore(IDB_STORE).put(file.data.slice(0), IDB_KEY);
       tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
       req.onerror = () => reject(req.error);
     });
   } catch (err) {
     console.warn('SQLite persist failed:', err);
+    if (throwOnFailure) throw err;
   }
 }
 

@@ -29,6 +29,10 @@ export type SessionMessage =
   | { type: 'BUILDER_SUBMIT'; schemaVersion: number; submissionId: string; draft: unknown; policyVersion: string; catalogVersion: string }
   | { type: 'BUILDER_SAVED'; submissionId: string }
   | { type: 'BUILDER_REJECTED'; submissionId: string; reason: string; messages: string[] }
+  // Criação iniciada pelo jogador antes do JOIN: resposta privada, seguida do JOIN com PIN.
+  | { type: 'BUILDER_START'; requestId: string; pin: string }
+  | { type: 'BUILDER_STARTED'; requestId: string; characterId: string }
+  | { type: 'BUILDER_START_REJECTED'; requestId: string; message: string }
   // Cadeado da ficha (host → dono): liberada = o jogador edita tudo menos os campos do mestre
   | { type: 'SHEET_LOCK'; unlocked: boolean }
   | { type: 'ROSTER'; characters: RosterEntry[] }

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useSessionStore } from '../../../store/sessionContext';
 import type { JoinError, RosterEntry } from '../../../types/session';
+import { loadPlayerCreation } from '../../../session/playerCreation';
+import { guestStorage } from '../../../session/playerDevice';
 import styles from './CharacterPicker.module.css';
 
 function initials(name: string): string {
@@ -27,7 +29,11 @@ function errorText(err: JoinError, secondsLeft: number): string {
 }
 
 export function CharacterPicker() {
-  const { session, chooseCharacter, closeSession } = useSessionStore();
+  const { session, chooseCharacter, closeSession, startPlayerCharacter, playerCreationError } = useSessionStore();
+  const [creating, setCreating] = useState(false);
+  const [newPin, setNewPin] = useState('');
+  const [starting, setStarting] = useState(false);
+  const [startTimedOut, setStartTimedOut] = useState(false);
   const [selected, setSelected] = useState<RosterEntry | null>(null);
   const [pin, setPin] = useState('');
   const [sending, setSending] = useState(false);
@@ -36,6 +42,15 @@ export function CharacterPicker() {
   const [lockedUntil, setLockedUntil] = useState<Record<string, number>>({});
   const [now, setNow] = useState(() => Date.now());
   const err = session.joinError;
+
+  useEffect(() => {
+    if (playerCreationError || err) setStarting(false);
+  }, [playerCreationError, err]);
+  useEffect(() => {
+    if (!starting) return;
+    const timer = setTimeout(() => { setStarting(false); setStartTimedOut(true); }, 12000);
+    return () => clearTimeout(timer);
+  }, [starting]);
 
   // Só reage a erro novo — o CLEAR_JOIN_ERROR do envio não pode destravar o campo antes da resposta
   useEffect(() => {
@@ -75,6 +90,38 @@ export function CharacterPicker() {
     if (digits.length === 4) submit(digits);
   }
 
+  if (creating) {
+    const pending = session.hostPeerId ? loadPlayerCreation(guestStorage(), session.hostPeerId) : null;
+    return (
+      <div className={styles.screen}>
+        <button className={styles.back} disabled={starting} onClick={() => setCreating(false)}>← Voltar aos personagens</button>
+        <h2 className={styles.title}>Criar novo personagem</h2>
+        <p className={styles.hint}>Você vai montar uma ficha do zero pelo guia. Não precisa pedir ao mestre uma ficha reservada.</p>
+        <form className={styles.pinCard} onSubmit={e => {
+          e.preventDefault();
+          if (starting || (!pending && !/^\d{4}$/.test(newPin))) return;
+          setStartTimedOut(false);
+          setStarting(true);
+          startPlayerCharacter(pending?.pin ?? newPin);
+        }}>
+          {pending ? <p className={styles.hint}>Retome seu pedido com o PIN que você definiu antes.</p> : <>
+            <label className={styles.pinLabel} htmlFor="new-character-pin">Escolha um PIN de 4 números</label>
+            <input id="new-character-pin" className={styles.pinInput} inputMode="numeric" autoComplete="new-password"
+              type="password" value={newPin} maxLength={4} disabled={starting}
+              onChange={e => setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4))} />
+            <p className={styles.hint}>Guarde este PIN para retomar seu personagem em outro aparelho.</p>
+          </>}
+          <button type="submit" className={styles.createButton} disabled={starting || (!pending && newPin.length !== 4)}>
+            {starting ? 'Preparando o guia…' : pending ? 'Retomar criação' : 'Começar pelo guia'}
+          </button>
+          {playerCreationError && <p className={styles.error} role="alert">{playerCreationError}</p>}
+          {err && <p className={styles.error} role="alert">{errorText(err, 0)}</p>}
+          {startTimedOut && <p className={styles.hint} role="status">O mestre ainda não respondeu. Tente retomar: o mesmo pedido não cria outra ficha.</p>}
+        </form>
+      </div>
+    );
+  }
+
   if (selected) {
     return (
       <div className={styles.screen}>
@@ -105,10 +152,14 @@ export function CharacterPicker() {
   return (
     <div className={styles.screen}>
       <h2 className={styles.title}>Escolha seu personagem</h2>
+      <button className={styles.createButton} onClick={() => { setCreating(true); setNewPin(''); setStartTimedOut(false); }}>
+        ✨ Criar novo personagem
+      </button>
+      {playerCreationError && <p className={styles.error} role="alert">{playerCreationError}</p>}
       {visibleErr && visibleErr.reason !== 'locked' && <p className={styles.error} role="alert">{errorText(visibleErr, 0)}</p>}
       {session.roster.length === 0 ? (
         <p className={styles.hint}>
-          Nenhum personagem disponível. Peça ao mestre para definir um PIN na ficha do seu personagem.
+          Ainda não há personagens disponíveis. Toque em “Criar novo personagem” para começar pelo guia.
         </p>
       ) : (
         <ul className={styles.list}>

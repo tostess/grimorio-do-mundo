@@ -23,6 +23,8 @@ export type JoinVerdict =
   | { kind: 'reject'; reason: JoinRejectReason; attemptsLeft?: number; retryInSec?: number };
 
 export interface HostHooks {
+  onBuilderStart(req: Extract<SessionMessage, { type: 'BUILDER_START' }>, connectedCount: number): Promise<
+    { characterId: string } | { message: string }>;
   onRosterRequest(): Promise<RosterEntry[]>;
   onJoinRequest(
     req: { peerId: string; characterId: string; pin: string; deviceId: string },
@@ -90,11 +92,26 @@ export class SessionHost {
 
   private _accept(conn: DataConnection) {
     conn.on('data', (raw: unknown) => {
+      if (!raw || typeof raw !== 'object' || !('type' in raw)) return;
       const msg = raw as SessionMessage;
       if (msg.type === 'ROSTER_REQUEST') {
         void this.hooks.onRosterRequest()
           .then(characters => { if (conn.open) conn.send({ type: 'ROSTER', characters } satisfies SessionMessage); })
           .catch(err => console.warn('[SessionHost] roster', err));
+      } else if (msg.type === 'BUILDER_START') {
+        void this.runJoin(async () => {
+          if (!conn.open || this.connections.has(conn.peer)) return;
+          const requestId = typeof msg.requestId === 'string' ? msg.requestId.slice(0, 80) : '';
+          try {
+            const result = await this.hooks.onBuilderStart(msg, [...this.peerInfos.values()].filter(p => p.connected).length);
+            if (!conn.open) return;
+            conn.send('characterId' in result
+              ? { type: 'BUILDER_STARTED', requestId, characterId: result.characterId } satisfies SessionMessage
+              : { type: 'BUILDER_START_REJECTED', requestId, message: result.message } satisfies SessionMessage);
+          } catch {
+            if (conn.open) conn.send({ type: 'BUILDER_START_REJECTED', requestId, message: 'Não foi possível preparar sua ficha. Tente novamente; seu pedido será retomado.' } satisfies SessionMessage);
+          }
+        }).catch(err => console.warn('[SessionHost] builder start', err));
       } else if (msg.type === 'JOIN_REQUEST') {
         void this.runJoin(() => this._handleJoin(conn, msg)).catch(err => console.warn('[SessionHost] join', err));
       } else if (this.connections.get(conn.peer) === conn) {
