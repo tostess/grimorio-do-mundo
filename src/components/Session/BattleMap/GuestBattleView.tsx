@@ -1,8 +1,11 @@
 import { useState, useRef, useEffect } from 'react';
-import { Stage, Layer, Image as KonvaImage, Rect } from 'react-konva';
+import { Stage, Layer, Image as KonvaImage, Rect, Line, Text, Group } from 'react-konva';
+import type { KonvaEventObject } from 'konva/lib/Node';
+import type { Measurement } from '../../../types/map';
 import { useSessionStore } from '../../../store/sessionContext';
 import { getMapImageUrl } from '../../../utils/mapStorage';
-import { useBattleStage, GridShape, FogShapes, BattleTokenNode, MarkerNode, FrozenBattlePreview } from './BattleCanvas';
+import { useBattleStage, GridShape, FogShapes, BattleTokenNode, MarkerNode, FrozenBattlePreview, clampCell } from './BattleCanvas';
+import { cellCenter, pointToCell, cellDistance } from '../../../utils/gridMath';
 import styles from './BattleMap.module.css';
 
 export function GuestBattleView() {
@@ -17,6 +20,35 @@ export function GuestBattleView() {
   const blobUrlRef = useRef<string | null>(null);
 
   const stage = useBattleStage(map?.width ?? 0, map?.height ?? 0);
+  const [measureMode, setMeasureMode] = useState(false);
+  const [measurement, setMeasurement] = useState<Measurement | null>(null);
+  const measureStartRef = useRef<{ col: number; row: number } | null>(null);
+
+  useEffect(() => {
+    measureStartRef.current = null;
+    setMeasurement(null);
+  }, [map?.id, map?.gridType, map?.cellSize, map?.feetPerCell]);
+
+  function handleMeasure(e: KonvaEventObject<MouseEvent | TouchEvent>, start = false) {
+    if (!measureMode || !map) return;
+    if ('touches' in e.evt && e.evt.touches.length !== 1) {
+      measureStartRef.current = null;
+      return;
+    }
+    if ('button' in e.evt && start && e.evt.button !== 0) return;
+    const pointer = stage.stageRef.current?.getPointerPosition();
+    if (!pointer) return;
+    const pt = stage.toImageCoords(pointer);
+    const end = clampCell(map, pointToCell(map.gridType, map.cellSize, pt.x, pt.y));
+    if (start) measureStartRef.current = end;
+    const origin = measureStartRef.current;
+    if (!origin) return;
+    const a = cellCenter(map.gridType, map.cellSize, origin.col, origin.row);
+    const b = cellCenter(map.gridType, map.cellSize, end.col, end.row);
+    setMeasurement({ x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+      feet: cellDistance(map.gridType, origin, end) * map.feetPerCell });
+  }
+
 
   // ── Cross-fade ao navegar entre mapas (Fase 13) — mesmo padrão do BattleMapView ──
   const prevSnapshotRef = useRef<{ id: string; record: typeof record; imageEl: HTMLImageElement | null } | null>(null);
@@ -102,6 +134,17 @@ export function GuestBattleView() {
         {myTokens.length > 0 && myTokens.every(t => t.locked) && (
           <span className={styles.transferHint}>🔒 Aguardando o mestre liberar seu token</span>
         )}
+        <button
+          className={`btn btn-sm ${styles.measureButton} ${measureMode ? styles.btnActive : ''}`}
+          onClick={() => {
+            setMeasureMode(!measureMode);
+            measureStartRef.current = null;
+            setMeasurement(null);
+          }}
+          title="Régua de medição: arraste no mapa para medir"
+          aria-label="Régua de medição"
+          aria-pressed={measureMode}
+        >📏</button>
         <button className="btn btn-sm" onClick={stage.fitToScreen} title="Ajustar à tela">🔍</button>
       </div>
 
@@ -153,10 +196,16 @@ export function GuestBattleView() {
           ref={stage.stageRef}
           width={stage.canvasSize.w}
           height={stage.canvasSize.h}
-          draggable
+          draggable={!measureMode}
           onDragEnd={stage.handleStageDragEnd}
-          onTouchMove={stage.handleTouchMove}
-          onTouchEnd={stage.handleTouchEnd}
+          onMouseDown={e => handleMeasure(e, true)}
+          onMouseMove={e => handleMeasure(e)}
+          onMouseUp={() => { measureStartRef.current = null; }}
+          onMouseLeave={() => { measureStartRef.current = null; }}
+          onTouchStart={e => handleMeasure(e, true)}
+          onTouchMove={e => { stage.handleTouchMove(e); handleMeasure(e); }}
+          onTouchEnd={() => { stage.handleTouchEnd(); measureStartRef.current = null; }}
+          onTouchCancel={() => { stage.handleTouchEnd(); measureStartRef.current = null; }}
         >
           <Layer>
             {imageEl
@@ -165,7 +214,7 @@ export function GuestBattleView() {
             <GridShape map={map} />
           </Layer>
 
-          <Layer>
+          <Layer listening={!measureMode}>
             {otherTokens.map(token => (
               <BattleTokenNode
                 key={token.id}
@@ -184,25 +233,39 @@ export function GuestBattleView() {
             </Layer>
           )}
 
-          <Layer>
+          <Layer listening={!measureMode}>
             {myTokens.map(token => (
               <BattleTokenNode
                 key={token.id}
                 token={token}
                 map={map}
                 stageScale={stage.stageScale}
-                draggable={!token.locked}
+                draggable={!measureMode && !token.locked}
                 isActiveTurn={isTokenActive(token)}
                 onMoved={(col, row) => moveBattleToken(token.id, col, row)}
               />
             ))}
           </Layer>
 
-          <Layer>
+          <Layer listening={!measureMode}>
             {revealedMarkers.map(marker => (
               <MarkerNode key={marker.id} marker={marker} map={map} stageScale={stage.stageScale} />
             ))}
           </Layer>
+          {measurement && (
+            <Layer listening={false}>
+              <Line points={[measurement.x1, measurement.y1, measurement.x2, measurement.y2]}
+                stroke="#e8c66e" strokeWidth={2 / stage.stageScale}
+                dash={[8 / stage.stageScale, 6 / stage.stageScale]} />
+              <Group x={(measurement.x1 + measurement.x2) / 2} y={(measurement.y1 + measurement.y2) / 2}
+                scaleX={1 / stage.stageScale} scaleY={1 / stage.stageScale}>
+                <Rect x={-43} y={-13} width={86} height={26} fill="#13131a"
+                  stroke="#c9a84c" strokeWidth={1} cornerRadius={4} opacity={0.9} />
+                <Text x={-43} y={-13} width={86} height={26} text={`${measurement.feet} pés`}
+                  fontSize={13} fill="#e8c66e" fontStyle="bold" align="center" verticalAlign="middle" />
+              </Group>
+            </Layer>
+          )}
         </Stage>
         </div>
       </div>
