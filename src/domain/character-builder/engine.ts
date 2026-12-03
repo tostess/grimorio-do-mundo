@@ -183,6 +183,9 @@ function abilityIssues(draft: BuilderDraft, policy: TablePolicy): BuilderIssue[]
     ({ code, severity, step: 'abilities', requirementId: null, message, correction });
   if (!base) return [issue('abilities:missing', 'error', 'Distribua os atributos.', 'Use "Sugerir pela classe" para começar.')];
   if (ABILITIES.some(ab => !Number.isInteger(base[ab]))) return [issue('abilities:invalid', 'error', 'Atributo com valor inválido.')];
+  // 0 = ainda sem valor (distribuição pela metade)
+  const empty = ABILITIES.filter(ab => base[ab] === 0);
+  if (empty.length > 0) return [issue('abilities:incomplete', 'error', `Falta dar valor a: ${empty.map(ab => ABILITY_LABELS[ab]).join(', ')}.`)];
   if (policy.abilityMethod === 'standard_array') {
     const sorted = ABILITIES.map(ab => base[ab]).sort((a, b) => b - a);
     if (sorted.join(',') !== [...STANDARD_ARRAY].join(',')) {
@@ -522,7 +525,7 @@ export function sanitizeDraft(raw: unknown): BuilderDraft {
   let base: CharacterAbilities | null = null;
   if (typeof r.baseAbilities === 'object' && r.baseAbilities !== null) {
     const b = r.baseAbilities as Record<string, unknown>;
-    if (ABILITIES.every(ab => typeof b[ab] === 'number' && Number.isInteger(b[ab]) && (b[ab] as number) >= 1 && (b[ab] as number) <= 30)) {
+    if (ABILITIES.every(ab => typeof b[ab] === 'number' && Number.isInteger(b[ab]) && (b[ab] as number) >= 0 && (b[ab] as number) <= 30)) {
       base = Object.fromEntries(ABILITIES.map(ab => [ab, b[ab] as number])) as CharacterAbilities;
     }
   }
